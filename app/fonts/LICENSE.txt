@@ -1,1 +1,8 @@
 Шрифты Montserrat, Inter, Oswald, Rubik, Caveat — лицензия SIL Open Font License 1.1 (https://openfontlicense.org), источник: Google Fonts.
+
+Шрифты Pacifico, Lobster, Marck Script, Bad Script, Neucha, Amatic SC, Pangolin, Shantell Sans, Playpen Sans, Comforter Brush,
+Great Vibes, Comforter, Comic Relief, Balsamiq Sans, Kurale, Unbounded, Russo One, Dela Gothic One, Manrope, Golos Text,
+Geologica, Nunito, Comfortaa, Raleway, Exo 2, Playfair Display, Lora, Yeseva One, Press Start 2P — лицензия
+SIL Open Font License 1.1 (https://openfontlicense.org); Roboto Slab — Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+Источник: Google Fonts (github.com/google/fonts). Здесь — облегчённые копии (один вес, латиница и кириллица), сделаны scripts/fonts.py;
+имена шрифтов и авторство сохранены в самих файлах.

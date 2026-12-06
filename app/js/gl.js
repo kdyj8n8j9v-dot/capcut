@@ -30,6 +30,36 @@ const FS_BLUR = `precision highp float; varying vec2 v; uniform sampler2D tex; u
 void main(){ vec3 a = vec3(0.); float w = 0.;
   for(int i=-12;i<=12;i++){ float k = exp(-float(i*i)/(2.*sigma*sigma)); a += k*texture2D(tex, v + dir*float(i)).rgb; w += k; }
   gl_FragColor = vec4(a/w, 1.); }`;
+// эффекты по точкам кадра (app/js/effects.mjs PFX, у сборщика — render.py apply_pfx, те же формулы).
+// yy — доля высоты сверху (в рабочих текстурах верх кадра — v.y = 1)
+const FS_FX = `precision highp float; varying vec2 v; uniform sampler2D tex, blr, prev;
+uniform int k; uniform float a, d, aspect; uniform vec2 px; uniform vec3 bands[6];
+vec3 S(vec2 u){ return texture2D(tex, clamp(u, 0., 1.)).rgb; }
+float L(vec2 u){ return dot(S(u), vec3(.2126,.7152,.0722)); }
+void main(){
+  vec2 u = v; vec3 c = S(u), o = c; float yy = 1. - v.y;
+  if (k == 0) { vec3 b = texture2D(blr, u).rgb * 0.6 * a; o = 1. - (1. - c) * (1. - b); }                        // сияние
+  else if (k == 1) o = mix(c, texture2D(blr, u).rgb, clamp(a, 0., 1.));                                          // размытие
+  else if (k == 2) { o = vec3(0.); for (int i = 0; i < 10; i++) o += S(0.5 + (u - 0.5) / (1. + 0.12 * a * float(i) / 9.)); o /= 10.; }   // зум-размытие
+  else if (k == 3) o = mix(c, texture2D(prev, u).rgb, clamp(0.8 * a, 0., 0.95));                                  // шлейф
+  else if (k == 4 || k == 5) {                                                                                    // RGB-сдвиг, глитч
+    vec2 w = u;
+    if (k == 5) for (int i = 0; i < 6; i++) if (yy >= bands[i].x && yy < bands[i].x + bands[i].y) w.x += bands[i].z;
+    o = vec3(S(w + vec2(d, 0.)).r, S(w).g, S(w - vec2(d, 0.)).b);
+  }
+  else if (k == 6) { float bw = 0.004 + 0.05 * a; vec2 n = vec2(1. / bw, aspect / bw);                            // пиксели
+    vec2 q = (floor(vec2(u.x, yy) * n) + 0.5) / n; o = S(vec2(q.x, 1. - q.y)); }
+  else if (k == 7) o = mix(c, vec3(L(u)), clamp(a, 0., 1.));                                                      // чёрно-белое
+  else if (k == 8) o = mix(c, 1. - c, clamp(a, 0., 1.));                                                          // негатив
+  else if (k == 9) { vec2 dx = vec2(2. * px.x, 0.), dy = vec2(0., 2. * px.y);                                     // неон-контур
+    float e = clamp(length(vec2(L(u + dx) - L(u - dx), L(u + dy) - L(u - dy))) * 4., 0., 1.);
+    vec3 tint = c / max(max(c.r, max(c.g, c.b)), 0.05); o = mix(c, 0.12 * c + tint * e * 1.2, clamp(a, 0., 1.)); }
+  else if (k == 10) o = mix(c, S(vec2(u.x < 0.5 ? u.x : 1. - u.x, u.y)), clamp(a, 0., 1.));                      // зеркало
+  else if (k == 11) o = mix(c, S(vec2(u.x, 1. - (0.5 + (fract(yy * 3.) - 0.5) / 3.))), clamp(a, 0., 1.));         // три экрана
+  else if (k == 12) { vec2 r2 = vec2(1. / aspect, 1.); vec2 p = (vec2(u.x, yy) - 0.5) * r2;                              // рыбий глаз
+    float r = length(p) / length(0.5 * r2); vec2 q = 0.5 + p * (1. - 0.45 * a + 0.45 * a * r * r) / r2; o = S(vec2(q.x, 1. - q.y)); }
+  gl_FragColor = vec4(clamp(o, 0., 1.), 1.);
+}`;
 const FS_GRADE = `precision highp float; varying vec2 v; uniform sampler2D tex, blur;
 uniform float g[${KEYS.length}]; uniform vec3 hsl[8]; uniform float useHsl, aspect, sharpSigma; uniform vec2 px;
 ${KEYS.map((k, i) => `#define ${k.toUpperCase()} g[${i}]`).join("\n")}
@@ -104,7 +134,7 @@ export function createRenderer(canvas) {
     const u = {};
     return { p, u: (n) => u[n] ??= gl.getUniformLocation(p, n) };
   };
-  const P = { frame: prog(FS_FRAME), mix: prog(FS_MIX), down: prog(FS_DOWN), blur: prog(FS_BLUR), grade: prog(FS_GRADE) };
+  const P = { frame: prog(FS_FRAME), mix: prog(FS_MIX), down: prog(FS_DOWN), blur: prog(FS_BLUR), grade: prog(FS_GRADE), fx: prog(FS_FX) };
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -121,6 +151,8 @@ export function createRenderer(canvas) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, o.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o.t, 0);
   };
   const src = tex(), src2 = tex(), A = target(), B = target(), C = target(), D = target(), E = target();
+  const F = target(), G = target(), Q1 = target(), Q2 = target(), T1 = target(), T2 = target();   // эффекты: кадр, промежуточный, размытый, шлейф
+  let trail = [T1, T2];
   let last2 = null, lastFrame2 = null;
   let last = null, lastFrame = null, fr0 = null;
   const small = document.createElement("canvas"), sg = small.getContext("2d", { alpha: false });
@@ -134,7 +166,9 @@ export function createRenderer(canvas) {
     // frame — номер кадра видео (если браузер его сообщает): тот же кадр второй раз в видеокарту не грузим —
     // для 4K это самое дорогое место превью
     // mix — наплыв: { video, sw, sh, fr, frame, w } второго клипа, w — доля второго (0…1)
-    draw(video, sw, sh, out, fr, g, frame, mix) {
+    canvas,
+    // pfx — эффекты по точкам кадра в этот момент (effects.mjs pfxAt): [{ k, a, d?, bands? }]
+    draw(video, sw, sh, out, fr, g, frame, mix, pfx) {
       const W = canvas.width, H = canvas.height;
       if (!video || !sw) { last = null; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return; }
       gl.bindTexture(gl.TEXTURE_2D, src);
@@ -186,12 +220,41 @@ export function createRenderer(canvas) {
         pass(P.blur, C, w8, h8, B.t, (p) => { gl.uniform2f(p.u("dir"), 1 / w8, 0); gl.uniform1f(p.u("sigma"), sigma); });
         pass(P.blur, B, w8, h8, C.t, (p) => { gl.uniform2f(p.u("dir"), 0, 1 / h8); gl.uniform1f(p.u("sigma"), sigma); });
       }
-      pass(P.grade, null, W, H, base.t, (p) => {
+      const fx = pfx && pfx.length ? pfx : null;
+      if (fx) size(F, W, H);
+      pass(P.grade, fx ? F : null, W, H, base.t, (p) => {
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, B.t); gl.uniform1i(p.u("blur"), 1);
         gl.uniform1fv(p.u("g[0]"), KEYS.map((k) => +g[k] || 0));
         const hs = HSL_BANDS.flatMap((b) => (g.hsl && g.hsl[b]) || [0, 0, 0]);
         gl.uniform3fv(p.u("hsl[0]"), hs); gl.uniform1f(p.u("useHsl"), hs.some(Boolean) ? 1 : 0);
         gl.uniform1f(p.u("aspect"), W / H); gl.uniform1f(p.u("sharpSigma"), Math.max(0.7, H / 1600)); gl.uniform2f(p.u("px"), 1 / W, 1 / H);
+      });
+      if (!fx) return;
+      let cur = F;
+      fx.forEach((e, i) => {
+        const lastOne = i === fx.length - 1;
+        if (e.k <= 1) {   // сияние, размытие: копия в ¼ размера, размытая (σ = 2 % высоты кадра)
+          const w4 = Math.max(1, W >> 2), h4 = Math.max(1, H >> 2), sg = Math.max(0.5, 0.005 * H);
+          size(Q1, w4, h4); size(Q2, w4, h4);
+          pass(P.down, Q1, w4, h4, cur.t, (p) => gl.uniform2f(p.u("px"), 0.5 / W, 0.5 / H));
+          pass(P.blur, Q2, w4, h4, Q1.t, (p) => { gl.uniform2f(p.u("dir"), 1 / w4, 0); gl.uniform1f(p.u("sigma"), sg); });
+          pass(P.blur, Q1, w4, h4, Q2.t, (p) => { gl.uniform2f(p.u("dir"), 0, 1 / h4); gl.uniform1f(p.u("sigma"), sg); });
+        }
+        let to = lastOne ? null : (cur === F ? G : F);
+        if (e.k === 3) { size(trail[0], W, H); size(trail[1], W, H); to = trail[0]; }
+        pass(P.fx, to, W, H, cur.t, (p) => {
+          gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, Q1.t); gl.uniform1i(p.u("blr"), 1);
+          gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, trail[1].t); gl.uniform1i(p.u("prev"), 2); gl.activeTexture(gl.TEXTURE0);
+          gl.uniform1i(p.u("k"), e.k); gl.uniform1f(p.u("a"), e.a); gl.uniform1f(p.u("d"), e.d || 0); gl.uniform1f(p.u("aspect"), H / W);
+          gl.uniform2f(p.u("px"), 1 / W, 1 / H);
+          const b = new Float32Array(18); (e.bands || []).forEach((x, j) => b.set(x, j * 3)); gl.uniform3fv(p.u("bands[0]"), b);
+        });
+        if (e.k === 3) {   // шлейф: итог запоминается для следующего кадра
+          const done = trail[0]; trail = [trail[1], done];   // trail[1] — прошлый кадр для следующего раза
+          if (lastOne) { pass(P.mix, null, W, H, done.t, (p) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, done.t); gl.uniform1i(p.u("tex2"), 1); gl.uniform1f(p.u("w"), 0); gl.activeTexture(gl.TEXTURE0); }); return; }
+          cur = done; return;
+        }
+        if (!lastOne) cur = to;
       });
     },
   };

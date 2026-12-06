@@ -312,6 +312,12 @@ async function run(label, viewport, scale) {
   await page.click('[aria-label="Отменить"]');
   // шрифт из MEGA
   await page.click(".panel .tabs >> text=Шрифт");
+  await page.waitForFunction(() => document.fonts.check('20px "Pacifico"') && document.fonts.check('20px "Unbounded"'), null, { timeout: 15000 });
+  const fsec = await page.evaluate(() => [...document.querySelectorAll(".panel .sec span")].map((x) => x.textContent));
+  ok(fsec.includes("Печатные") && fsec.includes("Рукописные") && await page.locator(".panel .fonts").first().locator("button").count() >= 19 && await page.locator(".panel .fonts").nth(1).locator("button").count() >= 16, "35 шрифтов с кириллицей: печатные и рукописные, названия своим шрифтом");
+  await page.click(".fonts >> text=Marck Script"); await page.waitForFunction(() => window.__ed.P.subs.style.font === "Marck Script");
+  ok(await ed(() => window.__ed.job().subs.style.font) === "Marck Script" && !(await ed(() => window.__ed.job().subs.fonts)), "рукописный шрифт выбран; сборщик возьмёт его из приложения");
+  await shot("7c2-fonts");
   await page.click(".fonts >> text=Мой шрифт");
   await page.waitForFunction(() => window.__ed.P.subs.style.font === "Мой шрифт");
   ok(await page.evaluate(() => document.fonts.check('20px "Мой шрифт"')), "свой шрифт из MEGA «Для монтажа ПАК» скачан и подключён");
@@ -485,10 +491,10 @@ async function run(label, viewport, scale) {
   await ed(() => { window.__ed.pause(); window.__ed.seek(1); });
   await tool("fx"); await page.waitForTimeout(400);
   const demo = await page.evaluate(() => { const cs = [...document.querySelectorAll(".fx-tiles canvas")], px = (c) => [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data].reduce((a, v) => a + v, 0);
-    const v = cs.find((c) => c.closest("[data-fx=vhs]")), a = px(v); return { n: cs.length, a }; });
+    const v = cs.find((c) => c.closest("[data-fx=zoom]")), a = px(v); return { n: cs.length, a, g: document.querySelectorAll(".fx-gname").length }; });
   await page.waitForTimeout(300);
-  const demo2 = await page.evaluate(() => { const c = document.querySelector(".fx-tiles [data-fx=vhs] canvas"); return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data].reduce((a, v) => a + v, 0); });
-  ok(demo.n >= 22 && demo.a > 0 && demo2 !== demo.a, `на плитках эффектов живые образцы (${demo.n} плиток, играют)`);
+  const demo2 = await page.evaluate(() => { const c = document.querySelector(".fx-tiles [data-fx=zoom] canvas"); return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data].reduce((a, v) => a + v, 0); });
+  ok(demo.n >= 41 && demo.g >= 10 && demo.a > 0 && demo2 !== demo.a, `40 эффектов и облако по ${demo.g} группам, на плитках живые образцы (играют)`);
   await shot("7m0-fxlist");
   await page.click('.fx-tiles [data-fx="flash"]');
   await page.waitForFunction(() => window.__ed.P.effects.length === 1 && document.querySelector(".fx.sel"));

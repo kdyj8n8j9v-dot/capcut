@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRAN
 import { useFont } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { cloud } from "./cloud.js";
-import { EFFECTS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen } from "./effects.mjs";
+import { EFFECTS, FX_GROUPS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
 import { openExport, buildJob } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
@@ -351,8 +351,9 @@ export async function openEditor(P, onExit) {
     const mix = eb && eb.ok ? { video: eb.v, sw: eb.w, sh: eb.h, fr: frameAt(mx.b, mx.localB), frame: playing && eb.v.__mt != null ? eb.v.__f : null, w: mx.w } : null;
     if (mix) mix.fr = withFx(mix.fr, P.effects, t);
     const fr = loc && withFx(frameAt(loc.clip, loc.local), P.effects, t);   // «Тряска», «Наезд-рывок»
-    if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fz.timestamp, mix);
-    else if (rec && rec.ok) R.draw(rec.v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), playing && rec.rvfc ? rec.v.__f : null, mix);
+    const px = P.effects.length ? pfxAt(P.effects, t) : null;   // размытие, глитч, Ч/Б, зеркало… — по точкам кадра
+    if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fz.timestamp, mix, px);
+    else if (rec && rec.ok) R.draw(rec.v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), playing && rec.rvfc ? rec.v.__f : null, mix, px);
     else R.draw(null);
     const a1 = q();
     const c2 = over.getContext("2d");
@@ -1277,28 +1278,34 @@ export async function openEditor(P, onExit) {
     panel = panel === "transition" ? null : "transition"; renderPanel(); syncBar(); layout(); requestAnimationFrame(fit);
   }
   // плитки эффектов: на каждой эффект сам играет на кадре этого видео (как плитки анимаций у субтитров)
+  // плитки эффектов по группам: на каждой эффект сам играет на кадре этого видео (как плитки анимаций у субтитров)
+  let demoGl = null; const demoCv = document.createElement("canvas");
   function fxTiles(list, cur, pick) {
     const o = out(), W = 120, H = Math.round(W * Math.min(1.25, o.h / o.w));
     const bg = newCv(240, Math.max(2, Math.round(240 * o.h / o.w))), bx = bg.getContext("2d");
     const gr = bx.createLinearGradient(0, 0, bg.width, bg.height); gr.addColorStop(0, "#3a6ea5"); gr.addColorStop(1, "#c86b3c");
     bx.fillStyle = gr; bx.fillRect(0, 0, bg.width, bg.height);
     if (P.clips.length) { draw(); try { bx.drawImage(canvas, 0, 0, bg.width, bg.height); } catch {} }   // кадр под линией (сразу после рисования)
+    demoCv.width = W; demoCv.height = H; try { demoGl ||= createRenderer(demoCv); } catch { demoGl = null; }
+    loadFont("Montserrat");
     const cvs = [], t0 = performance.now();
-    const box = h("div.tiles.anim.fx-tiles", {}, list.map(([k, n]) => {
-      const cv = h("canvas", { width: W, height: H }); cvs.push([cv, k]);
-      return h("button" + (cur === k ? ".on" : ""), { "data-fx": k, "aria-label": n, onclick: () => pick(k) }, cv, h("span", {}, n));
-    }));
+    const tileOf = ([k, n]) => { const cv = h("canvas", { width: W, height: H }); cvs.push([cv, k]); return h("button" + (cur === k ? ".on" : ""), { "data-fx": k, "aria-label": n, onclick: () => pick(k) }, cv, h("span", {}, n)); };
+    const groups = FX_GROUPS.map(([g, gn]) => [gn, list.filter((x) => (x[2] || "fade") === g)]).filter(([, l]) => l.length);
+    const extra = list.filter((x) => !x[2]);   // облако
+    const box = h("div.fx-groups", {}, ...groups.flatMap(([gn, l]) => [h("div.sl-top.fx-gname", {}, gn), h("div.tiles.anim.fx-tiles", {}, l.map(tileOf))]),
+      extra.length ? h("div.sl-top.fx-gname", {}, "Под текст") : null, extra.length ? h("div.tiles.anim.fx-tiles", {}, extra.map(tileOf)) : null);
     const cloud0 = [{ ...CLOUD_DEFAULT, start: 0, end: 1e9, y: 0.72 }];
     let odd = false;
     const frame = (now) => {
       if (!box.isConnected && now - t0 > 800) return;
       requestAnimationFrame(frame);
       if ((odd = !odd) || !box.isConnected) return;
-      const sec = (now - t0) / 1000;
+      const sec = (now - t0) / 1000, top = side.getBoundingClientRect(), y0 = top.top - 50, y1 = top.bottom + 50;
       for (const [cv, k] of cvs) {
+        const r = cv.getBoundingClientRect(); if (r.bottom < y0 || r.top > y1) continue;   // рисуем только видимые плитки
         const c = cv.getContext("2d");
         if (k === "cloud") { c.drawImage(bg, 0, (bg.height - bg.width * H / W) / 2, bg.width, bg.width * H / W, 0, 0, W, H); drawClouds(c, W, H, 1, cloud0); }
-        else drawDemo(c, W, H, bg, k, sec % fxDemoLen(k), newCv);
+        else drawDemo(c, W, H, bg, k, sec % fxDemoLen(k), newCv, demoGl);
       }
     };
     requestAnimationFrame(frame);
@@ -1565,7 +1572,7 @@ export async function openEditor(P, onExit) {
         h("p.hint", {}, "Паузы и субтитры берутся из распознанной речи. Если видео ещё не готовилось, распознавание займёт до 4 минут."));
     } else if (panel === "fx") {
       const f = P.effects.find((x) => x.id === fxSel);
-      const all = [...EFFECTS, ["cloud", "Облако"]];
+      const all = [...EFFECTS, ["cloud", "Облако"]];   // облако — без группы, отдельным рядом «Под текст»
       if (!f) return side.replaceChildren(head("Эффекты"),
         h("p.hint", {}, "Нажмите — эффект встанет с места линии и сразу покажется. На дорожке его можно двигать и растягивать за края."),
         fxTiles(all, null, (k) => (k === "cloud" ? addCloud() : addFx(k))),

@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -344,6 +345,117 @@ def fx_frame(fx, t):
     return s, x, y, r
 
 
+PFX = ["glow", "blur", "zblur", "trail", "rgb", "glitch", "pixel", "bw", "neg", "neon", "mirror", "tri", "fish"]
+
+
+def _hs(n):
+    v = math.sin(n * 127.1 + 311.7) * 43758.5453
+    return v - math.floor(v)
+
+
+def pfx_at(fx, t):
+    """effects on the frame's own pixels at film time t (app/js/effects.mjs pfxAt — same numbers)"""
+    out = []
+    for f in fx or []:
+        k = f["kind"]
+        if k not in PFX or not (f["start"] <= t < f["end"]):
+            continue
+        d = 0.05 if k in ("glitch", "rgb") else 0.2
+        a = float(f.get("amount", 1)) * min(1.0, max(0.0, min((t - f["start"]) / d, (f["end"] - t) / d)))
+        e = {"kind": k, "a": a}
+        if k == "glitch":
+            fr = math.floor(t * 15)
+            e["bands"] = []
+            for i in range(6):
+                b = fr * 7 + i
+                e["bands"].append((_hs(b), 0.02 + 0.08 * _hs(b + 0.5), (_hs(b + 0.75) - 0.5) * 0.12 * a) if _hs(b + 0.25) > 0.5 else (0, 0, 0))
+            e["d"] = 0.006 * a * (1 if _hs(fr + 0.9) > 0.5 else 0.4)
+        elif k == "rgb":
+            e["d"] = 0.012 * a
+        out.append(e)
+    return out
+
+
+def _cols(w, shift):
+    return np.clip(np.arange(w) + int(round(shift)), 0, w - 1)
+
+
+def _blur4(img, h):
+    hh, ww = img.shape[:2]
+    small = cv2.resize(img, (max(1, ww // 4), max(1, hh // 4)), interpolation=cv2.INTER_AREA)
+    small = cv2.GaussianBlur(small, (0, 0), max(0.5, 0.005 * h))
+    return cv2.resize(small, (ww, hh), interpolation=cv2.INTER_LINEAR)
+
+
+def apply_pfx(img, effects):
+    """the preview's FS_FX shader (app/js/gl.js) in numpy, on the graded RGB float frame; trail is done in order in render()"""
+    h, w = img.shape[:2]
+    lum = lambda x: x[..., 0] * 0.2126 + x[..., 1] * 0.7152 + x[..., 2] * 0.0722
+    for e in effects:
+        k, a = e["kind"], e["a"]
+        c = img
+        if k == "glow":
+            b = _blur4(c, h) * (0.6 * a)
+            img = 1 - (1 - c) * (1 - b)
+        elif k == "blur":
+            img = c + (_blur4(c, h) - c) * min(1.0, max(0.0, a))
+        elif k == "zblur":
+            acc = np.zeros_like(c)
+            for i in range(10):
+                s = 1 + 0.12 * a * i / 9
+                m = np.float32([[1 / s, 0, (w / 2) * (1 - 1 / s)], [0, 1 / s, (h / 2) * (1 - 1 / s)]])
+                acc += cv2.warpAffine(c, m, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+            img = acc / 10
+        elif k in ("rgb", "glitch"):
+            src = c
+            if k == "glitch":
+                src = c.copy()
+                for y0, bh, dx in e["bands"]:
+                    if bh <= 0:
+                        continue
+                    r0, r1 = int(math.ceil(y0 * h - 0.5)), int(math.ceil((y0 + bh) * h - 0.5))
+                    r0, r1 = max(0, r0), min(h, r1)
+                    if r1 > r0:
+                        src[r0:r1] = c[r0:r1][:, _cols(w, dx * w)]
+            d = e["d"] * w
+            img = np.stack([src[:, _cols(w, d), 0], src[..., 1], src[:, _cols(w, -d), 2]], axis=-1)
+        elif k == "pixel":
+            bw = 0.004 + 0.05 * a
+            nx, ny = 1 / bw, (h / w) / bw
+            xs = np.clip((((np.floor((np.arange(w) + 0.5) / w * nx) + 0.5) / nx) * w - 0.5).round().astype(int), 0, w - 1)
+            ys = np.clip((((np.floor((np.arange(h) + 0.5) / h * ny) + 0.5) / ny) * h - 0.5).round().astype(int), 0, h - 1)
+            img = c[ys][:, xs]
+        elif k == "bw":
+            img = c + (lum(c)[..., None] - c) * min(1.0, a)
+        elif k == "neg":
+            img = c + ((1 - c) - c) * min(1.0, a)
+        elif k == "neon":
+            L = lum(c)
+            gx = L[:, _cols(w, 2)] - L[:, _cols(w, -2)]
+            gy = L[np.clip(np.arange(h) + 2, 0, h - 1)] - L[np.clip(np.arange(h) - 2, 0, h - 1)]
+            e2 = np.clip(np.sqrt(gx * gx + gy * gy) * 4, 0, 1)[..., None]
+            tint = c / np.maximum(c.max(axis=-1, keepdims=True), 0.05)
+            img = c + ((0.12 * c + tint * e2 * 1.2) - c) * min(1.0, a)
+        elif k == "mirror":
+            m = c.copy()
+            m[:, w - w // 2:] = c[:, :w // 2][:, ::-1]
+            img = c + (m - c) * min(1.0, a)
+        elif k == "tri":
+            yy = (np.arange(h) + 0.5) / h
+            ys = np.clip(((0.5 + ((yy * 3) % 1 - 0.5) / 3) * h - 0.5).round().astype(int), 0, h - 1)
+            img = c + (c[ys] - c) * min(1.0, a)
+        elif k == "fish":
+            asp = w / h
+            X, Y = np.meshgrid((np.arange(w, dtype=np.float32) + 0.5) / w, (np.arange(h, dtype=np.float32) + 0.5) / h)
+            px, py = (X - 0.5) * asp, (Y - 0.5)
+            r = np.sqrt(px * px + py * py) / math.hypot(0.5 * asp, 0.5)
+            f = 1 - 0.45 * a + 0.45 * a * r * r
+            mx, my = ((0.5 + px * f / asp) * w - 0.5).astype(np.float32), ((0.5 + py * f) * h - 0.5).astype(np.float32)
+            img = cv2.remap(c, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        img = np.clip(img, 0, 1).astype(np.float32)
+    return img
+
+
 def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
     """Frame → detail → vignette (here); the colour steps run in the encoder as the baked LUT.
     own: some take has its own colour (seg["grade"]) — then the colour steps run here too, per take, and the encoder has no LUT."""
@@ -358,7 +470,12 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
                   "y": float(fr.get("y", 0) or 0) + fy, "rot": float(fr.get("rot", 0) or 0) + frr}
     framed = G.apply_frame(frame, fr, out_w, out_h)
     img = G.vignette(np.clip(G.detail(framed, g), 0, 1), g, uv)
-    return G.color(img, g) if own else img
+    img = G.color(img, g) if own else img
+    if own and project.get("effects"):   # effects on the frame's pixels — after the colour, as in the preview
+        pf = [e for e in pfx_at(project["effects"], tg) if e["kind"] != "trail"]
+        if pf:
+            img = apply_pfx(img.astype(np.float32), pf)
+    return img
 
 
 def render(project, out, draft=False):
@@ -381,6 +498,23 @@ def render(project, out, draft=False):
     xk = [round(float(s.get("xfade") or 0) * fps) if i < len(segs) - 1 else 0 for i, s in enumerate(segs)]
     total = sum(round(seg_len(s) * fps) for s in segs) - sum(xk)
     own = any(s.get("grade") for s in segs)   # a take with its own colour: colour per frame in process(), no LUT in the encoder
+    fxp = [f for f in project.get("effects") or [] if f.get("kind") in PFX]
+    own = own or bool(fxp)   # pixel effects come after the colour: colour per frame here too
+    trail = {"n": 0, "acc": None}   # «Шлейф»: memory of the previous frames, in film order
+
+    def wr(img):
+        if fxp:
+            tg = trail["n"] / float(fps)
+            tr = [e for e in pfx_at(fxp, tg) if e["kind"] == "trail"]
+            if tr:
+                k = min(0.95, max(0.0, 0.8 * tr[0]["a"]))
+                img = img.astype(np.float32)
+                trail["acc"] = img if trail["acc"] is None else img * (1 - k) + trail["acc"] * k
+                img = trail["acc"]
+            else:
+                trail["acc"] = img.astype(np.float32)
+        trail["n"] += 1
+        return write(p, img)
     vf = ("" if own else f"lut3d=file='{cube}':interp=tetrahedral,") + "scale=in_range=pc:out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv422p10le"
     sub_in, vmap = [], ["-map", "0:v", "-vf", vf]
     layer = dict(project.get("subs") or {})
@@ -457,7 +591,7 @@ def render(project, out, draft=False):
                 if k_out and nonlocal_j >= n - k_out:              # dissolve out: keep for the next take
                     new_tail.append(img.astype(np.float16))
                     return 0
-                return write(p, img)
+                return wr(img)
             emit.j = 0
             for fi, frame in enumerate(src):
                 pending.append(pool.submit(process, frame, project, seg, out_w, out_h, uv, own, fi / float(fps), (g0 + fi) / float(fps)))

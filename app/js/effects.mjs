@@ -4,14 +4,24 @@
 // Смешивание: наложение или эффект-свет рисуются на отдельном холсте, залитом «нейтральным» цветом режима
 // (на нём режим ничего не меняет), и этот холст смешивается с видео: в превью — CSS mix-blend-mode, у сборщика — ffmpeg blend.
 
-export const EFFECTS = [["flash", "Вспышка"], ["strobe", "Стробоскоп"], ["out", "В темноту"], ["in", "Из темноты"],
-  ["kin", "Наезд"], ["kout", "Отъезд"], ["zoom", "Наезд-рывок"], ["pulse", "Пульс"], ["shake", "Тряска"], ["sway", "Покачивание"],
-  ["vhs", "Помехи VHS"], ["old", "Старое кино"], ["grain", "Зерно"], ["vignette", "Виньетка"], ["bars", "Кино-полосы"],
-  ["leak", "Блик"], ["bokeh", "Боке"], ["warm", "Тёплый свет"], ["cold", "Холодный свет"], ["snow", "Снег"], ["confetti", "Конфетти"]];
-export const FX_LEN = { flash: 0.5, strobe: 1, out: 1, in: 1, zoom: 0.6, shake: 1, pulse: 2 };   // длина по умолчанию, с; остальные — 3 с
+// группы — в таком порядке в панели; внутри группы — от самых ходовых
+export const FX_GROUPS = [["cam", "Камера"], ["light", "Вспышки и свет"], ["fade", "Затемнения"], ["blur", "Размытие"], ["glitch", "Глитч"],
+  ["color", "Цвет и тон"], ["retro", "Ретро и плёнка"], ["frame", "Рамки"], ["mirror", "Зеркало и копии"], ["part", "Частицы"]];
+export const EFFECTS = [
+  ["kin", "Наезд", "cam"], ["pulse", "Пульс", "cam"], ["zoom", "Наезд-рывок", "cam"], ["shake", "Тряска", "cam"], ["zshake", "Зум-тряска", "cam"], ["kout", "Отъезд", "cam"], ["sway", "Покачивание", "cam"],
+  ["flash", "Вспышка", "light"], ["flare", "Блик линзы", "light"], ["leak", "Световой блик", "light"], ["strobe", "Стробоскоп", "light"], ["bflash", "Чёрная вспышка", "light"], ["glow", "Сияние", "light"], ["bokeh", "Боке", "light"], ["sparkle", "Блёстки", "light"],
+  ["out", "В темноту", "fade"], ["in", "Из темноты", "fade"],
+  ["blur", "Размытие", "blur"], ["zblur", "Зум-размытие", "blur"], ["trail", "Шлейф", "blur"],
+  ["rgb", "RGB-сдвиг", "glitch"], ["glitch", "Глитч", "glitch"], ["vhs", "Помехи VHS", "glitch"], ["pixel", "Пиксели", "glitch"],
+  ["bw", "Чёрно-белое", "color"], ["warm", "Тёплый свет", "color"], ["cold", "Холодный свет", "color"], ["neg", "Негатив", "color"], ["neon", "Неон-контур", "color"],
+  ["old", "Старое кино", "retro"], ["grain", "Зерно", "retro"],
+  ["bars", "Кино-полосы", "frame"], ["vignette", "Виньетка", "frame"], ["vf", "Видоискатель", "frame"],
+  ["mirror", "Зеркало", "mirror"], ["tri", "Три экрана", "mirror"], ["fish", "Рыбий глаз", "mirror"],
+  ["confetti", "Конфетти", "part"], ["hearts", "Сердечки", "part"], ["snow", "Снег", "part"]];
+export const FX_LEN = { flash: 0.5, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1 };   // длина по умолчанию, с; остальные — 3 с
 export const fxName = (k) => (EFFECTS.find((x) => x[0] === k) || [, "Эффект"])[1];
-const UNDER = new Set(["vignette", "grain", "bars", "vhs", "old", "snow", "confetti"]);   // под текстом; остальные рисующие — поверх всего
-export const FX_BLEND = { leak: "screen", bokeh: "screen", old: "multiply", warm: "overlay", cold: "overlay" };   // свет и тон — смешиванием
+const UNDER = new Set(["vignette", "grain", "bars", "vhs", "old", "snow", "confetti", "sparkle", "hearts", "vf"]);   // под текстом; остальные рисующие — поверх всего
+export const FX_BLEND = { leak: "screen", bokeh: "screen", flare: "screen", old: "multiply", warm: "overlay", cold: "overlay" };   // свет и тон — смешиванием
 
 // режим → [ключ, название, CSS mix-blend-mode, ffmpeg blend, нейтральный цвет, операция холста]
 export const BLENDS = [["normal", "Обычный"], ["screen", "Осветление", "screen", "screen", "#000000", "screen"], ["add", "Добавление", "plus-lighter", "addition", "#000000", "lighter"],
@@ -40,6 +50,11 @@ export function fxFrame(fx, t) {
       r += e * 1.2 * Math.sin(W2 * 4.3 * t + 0.7);
       s *= 1 + 0.07 * e;   // чуть крупнее, чтобы не было видно краёв
     } else if (k === "zoom") s *= 1 + 0.18 * a * (u < 0.2 ? ss(u / 0.2) : 1 - ss((u - 0.2) / 0.8));
+    else if (k === "zshake") {   // рывок приближения и короткая затухающая тряска
+      const e = a * (1 - ss(u));
+      s *= 1 + 0.15 * a * (u < 0.15 ? ss(u / 0.15) : 1 - ss((u - 0.15) / 0.85)) + 0.05 * e;
+      x += e * 0.03 * Math.sin(W2 * 11 * t); y += e * 0.02 * Math.sin(W2 * 9 * t + 1.1); r += e * 2 * Math.sin(W2 * 7 * t + 0.5);
+    }
     else if (k === "kin") s *= 1 + 0.15 * a * ss(u);
     else if (k === "kout") s *= 1 + 0.15 * a * (1 - ss(u));
     else if (k === "pulse") s *= 1 + 0.06 * a * Math.pow(Math.abs(Math.cos(Math.PI * 2 * (t - f.start))), 6);
@@ -93,6 +108,36 @@ export function drawEffects(ctx, W, H, t, fx, make, under) {
     if (k === "flash" || k === "out" || k === "in") {
       const al = k === "flash" ? (u < 0.25 ? ss(u / 0.25) : 1 - ss((u - 0.25) / 0.75)) : k === "out" ? ss(u) : 1 - ss(u);
       ctx.globalAlpha = clamp(al * a, 0, 1); ctx.fillStyle = k === "flash" ? "#ffffff" : "#000000"; ctx.fillRect(0, 0, W, H);
+    } else if (k === "bflash") {
+      ctx.globalAlpha = clamp(a * (u < 0.3 ? 1 : 1 - ss((u - 0.3) / 0.7)), 0, 1); ctx.fillStyle = "#000000"; ctx.fillRect(0, 0, W, H);
+    } else if (k === "sparkle") {   // мерцающие четырёхлучевые звёздочки
+      ctx.fillStyle = "#ffffff";
+      for (let i = 0; i < 36; i++) {
+        const al = Math.pow(Math.max(0, Math.sin(t * 5 + i * 1.7)), 3) * a * e;
+        if (al < 0.02) continue;
+        const x = hs(i + 13) * W, y = hs(i + 31) * H, r = (0.6 + hs(i + 2)) * m / 40;
+        ctx.globalAlpha = clamp(al, 0, 1); ctx.beginPath();
+        ctx.moveTo(x, y - r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.quadraticCurveTo(x, y, x, y + r); ctx.quadraticCurveTo(x, y, x - r, y); ctx.quadraticCurveTo(x, y, x, y - r); ctx.fill();
+      }
+    } else if (k === "hearts") {   // сердечки всплывают снизу
+      for (let i = 0; i < 22; i++) {
+        const sp = (0.12 + 0.12 * hs(i + 8)) * H, y = H + 40 - (((hs(i + 3) * (H + 80)) + (t - f.start) * sp) % (H + 80));
+        const x = hs(i + 6) * W + Math.sin(t * 1.6 + i) * W * 0.03, r = (0.7 + 0.6 * hs(i + 1)) * m / 26;
+        ctx.globalAlpha = clamp(a * e * (0.6 + 0.4 * hs(i + 4)), 0, 1); ctx.fillStyle = i % 3 ? "#ff375f" : "#ff8fab";
+        ctx.beginPath(); ctx.moveTo(x, y + r * 0.9);
+        ctx.bezierCurveTo(x - r * 1.4, y - r * 0.1, x - r * 0.6, y - r * 1.1, x, y - r * 0.4);
+        ctx.bezierCurveTo(x + r * 0.6, y - r * 1.1, x + r * 1.4, y - r * 0.1, x, y + r * 0.9); ctx.fill();
+      }
+    } else if (k === "vf") {   // видоискатель камеры: уголки, ● REC, время
+      const al = a * e, p = m * 0.06, L = m * 0.09, lw = Math.max(1, m / 220);
+      ctx.globalAlpha = clamp(al, 0, 1); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = lw;
+      for (const [cx, cy, dx, dy] of [[p, p, 1, 1], [W - p, p, -1, 1], [p, H - p, 1, -1], [W - p, H - p, -1, -1]]) { ctx.beginPath(); ctx.moveTo(cx, cy + dy * L); ctx.lineTo(cx, cy); ctx.lineTo(cx + dx * L, cy); ctx.stroke(); }
+      const fs = m / 24, tt = Math.max(0, t - f.start), sec = Math.floor(tt), fr = Math.floor((tt % 1) * 30);
+      ctx.font = `700 ${fs}px Montserrat, sans-serif`; ctx.textBaseline = "middle"; ctx.fillStyle = "#ffffff";
+      ctx.fillText("REC", p * 1.6 + fs * 0.9, p * 1.7); ctx.textAlign = "right";
+      ctx.fillText(`00:${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}:${String(fr).padStart(2, "0")}`, W - p * 1.6, p * 1.7);
+      if (Math.floor(tt * 2) % 2 === 0) { ctx.fillStyle = "#ff3b30"; ctx.beginPath(); ctx.arc(p * 1.6 + fs * 0.35, p * 1.7, fs * 0.33, 0, W2); ctx.fill(); }
+      ctx.strokeStyle = "#ffffff"; ctx.strokeRect(W - p * 1.6 - fs * 1.6, H - p * 1.7 - fs * 0.35, fs * 1.4, fs * 0.7); ctx.fillStyle = "#ffffff"; ctx.fillRect(W - p * 1.6 - fs * 1.45, H - p * 1.7 - fs * 0.22, fs * 0.9, fs * 0.44);
     } else if (k === "strobe") {
       if (Math.floor((t - f.start) * 10) % 2 === 0) { ctx.globalAlpha = clamp(0.8 * a, 0, 1); ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H); }
     } else if (k === "vignette") vignette(ctx, W, H, 0.85 * a * e);
@@ -160,10 +205,36 @@ function drawFxBlend(ctx, W, H, t, f) {
       const cx = (hs(i) + 0.03 * Math.sin(u * 0.5 + i)) * W, cy = (hs(i + 20) + 0.04 * Math.sin(u * 0.4 + i * 2)) * H;
       spot(cx, cy, R * (0.04 + 0.06 * hs(i + 40)), cols[i % 4], a * (0.35 + 0.35 * Math.sin(u * 1.5 + i) ** 2));
     }
+  } else if (k === "flare") {   // блик линзы: яркий источник, луч и кольца по линии через центр
+    ctx.globalCompositeOperation = "lighter";
+    const sx = W * (0.2 + 0.5 * ss(u / Math.max(0.1, f.end - f.start))), sy = H * 0.18, cx = W / 2, cy = H / 2;
+    spot(sx, sy, R * 0.25, "255,240,210", a); spot(sx, sy, R * 0.07, "255,255,255", a);
+    ctx.save(); ctx.translate(sx, sy); ctx.scale(1, 0.035); spot(0, 0, R * 0.6, "190,220,255", 0.7 * a); ctx.restore();
+    const rings = [[0.5, 0.05, "120,200,255"], [0.9, 0.03, "255,170,90"], [1.3, 0.07, "160,255,190"], [1.7, 0.04, "255,120,200"]];
+    for (const [d, r, col] of rings) spot(sx + (cx - sx) * d * 1.2, sy + (cy - sy) * d * 1.2, R * r, col, 0.45 * a);
   } else if (k === "old") { ctx.fillStyle = `rgba(232,196,130,${clamp(0.7 * a, 0, 1)})`; ctx.fillRect(0, 0, W, H); }
   else if (k === "warm") { ctx.fillStyle = `rgba(255,150,40,${clamp(0.4 * a, 0, 1)})`; ctx.fillRect(0, 0, W, H); }
   else if (k === "cold") { ctx.fillStyle = `rgba(40,130,255,${clamp(0.4 * a, 0, 1)})`; ctx.fillRect(0, 0, W, H); }
   ctx.restore();
+}
+
+// ——— эффекты по самим точкам кадра (после цвета, только видео — без текста и наложений). Превью — шейдер в gl.js (FS_FX),
+// сборщик — numpy в render.py apply_pfx/pfx_at (те же формулы). Порядок — как на дорожке.
+export const PFX = ["glow", "blur", "zblur", "trail", "rgb", "glitch", "pixel", "bw", "neg", "neon", "mirror", "tri", "fish"];
+export function pfxAt(fx, t) {
+  const r = [];
+  for (const f of fx || []) {
+    const id = PFX.indexOf(f.kind);
+    if (id < 0 || !on(f, t)) continue;
+    const a = amt(f) * edge(f, t, f.kind === "glitch" || f.kind === "rgb" ? 0.05 : 0.2), e = { k: id, a, kind: f.kind };
+    if (f.kind === "glitch") {   // полосы сдвигаются, меняются 15 раз в секунду
+      const fr = Math.floor(t * 15);
+      e.bands = []; for (let i = 0; i < 6; i++) { const b = fr * 7 + i; e.bands.push(hs(b + 0.25) > 0.5 ? [hs(b), 0.02 + 0.08 * hs(b + 0.5), (hs(b + 0.75) - 0.5) * 0.12 * a] : [0, 0, 0]); }
+      e.d = 0.006 * a * (hs(fr + 0.9) > 0.5 ? 1 : 0.4);
+    } else if (f.kind === "rgb") e.d = 0.012 * a;
+    r.push(e);
+  }
+  return r;
 }
 
 // какие холсты смешивания нужны в момент t: режим → что на нём рисовать
@@ -190,8 +261,12 @@ export function drawBlend(ctx, W, H, t, mode, grp, drawOv) {
 // живой образец эффекта на плитке: кадр bg (картинка/холст) + эффект в момент t (эффект идёт с 0,2 с)
 let demoTmp = null;
 export function fxDemoLen(kind) { return (FX_LEN[kind] || 2) + 0.6; }
-export function drawDemo(ctx, W, H, bg, kind, t, make) {
+export function drawDemo(ctx, W, H, bg, kind, t, make, gl) {
   const f = { kind, start: 0.2, end: 0.2 + (FX_LEN[kind] || 2), amount: 1 }, d = fxFrame([f], t);
+  if (PFX.includes(kind)) {   // по точкам кадра — тем же шейдером, что превью (gl — маленький рендерер)
+    if (gl) { gl.draw(bg, bg.width, bg.height, { w: W, h: H }, null, null, null, null, pfxAt([f], t)); ctx.drawImage(gl.canvas, 0, 0, W, H); }
+    return;
+  }
   ctx.save(); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
   if (bg && bg.width) {
     ctx.translate(W / 2 + d.x * W, H / 2 + d.y * H); ctx.rotate(d.rot * Math.PI / 180);

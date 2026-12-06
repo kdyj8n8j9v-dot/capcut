@@ -343,3 +343,5 @@ textarea.txt { font-size: 17px; }
 .view canvas.blend[hidden] { display: none; }
 .tiles.anim.fx-tiles { grid-template-columns: repeat(4, 1fr); }
 .tiles.anim.fx-tiles button { font-size: 11px; }
+.fx-groups .fx-gname { margin: 12px 0 6px; font-weight: 600; color: var(--text, #fff); }
+.fx-groups .fx-gname:first-child { margin-top: 4px; }

@@ -2,7 +2,10 @@ import { clipLen, outAt, overlapAfter } from "./speed.mjs";
 import { keyedAt, TXT_KEYS } from "./keys.mjs";
 // Субтитры: разбивка слов на строки и отрисовка. Один и тот же код рисует превью в приложении
 // и готовое видео на сборщике (worker/subs.mjs) — поэтому превью совпадает с итогом. Здесь нет ничего от браузера.
-export const FONTS = { Montserrat: "Montserrat_800ExtraBold.ttf", Inter: "Inter_800ExtraBold.ttf", Rubik: "Rubik_800ExtraBold.ttf", Oswald: "Oswald_600SemiBold.ttf", Caveat: "Caveat_700Bold.ttf" };
+// шрифты в приложении (app/fonts; новые делает scripts/fonts.py из Google Fonts): печатные и рукописные, все с кириллицей
+export const FONTS = { Montserrat: "Montserrat_800ExtraBold.ttf", Inter: "Inter_800ExtraBold.ttf", Rubik: "Rubik_800ExtraBold.ttf", Oswald: "Oswald_600SemiBold.ttf", Caveat: "Caveat_700Bold.ttf",
+  "Pacifico": "Pacifico.ttf", "Lobster": "Lobster.ttf", "Marck Script": "MarckScript.ttf", "Bad Script": "BadScript.ttf", "Neucha": "Neucha.ttf", "Amatic SC": "AmaticSC.ttf", "Pangolin": "Pangolin.ttf", "Shantell Sans": "ShantellSans_800.ttf", "Playpen Sans": "PlaypenSans_700.ttf", "Comforter Brush": "ComforterBrush.ttf", "Great Vibes": "GreatVibes.ttf", "Comforter": "Comforter.ttf", "Comic Relief": "ComicRelief.ttf", "Balsamiq Sans": "BalsamiqSans.ttf", "Kurale": "Kurale.ttf", "Unbounded": "Unbounded_800.ttf", "Russo One": "RussoOne.ttf", "Dela Gothic One": "DelaGothicOne.ttf", "Manrope": "Manrope_800.ttf", "Golos Text": "GolosText_800.ttf", "Geologica": "Geologica_800.ttf", "Nunito": "Nunito_900.ttf", "Comfortaa": "Comfortaa_700.ttf", "Raleway": "Raleway_800.ttf", "Exo 2": "Exo2_800.ttf", "Playfair Display": "PlayfairDisplay_800.ttf", "Lora": "Lora_700.ttf", "Roboto Slab": "RobotoSlab_800.ttf", "Yeseva One": "YesevaOne.ttf", "Press Start 2P": "PressStart2P.ttf" };
+export const HAND_FONTS = new Set(["Caveat", "Pacifico", "Lobster", "Marck Script", "Bad Script", "Neucha", "Amatic SC", "Pangolin", "Shantell Sans", "Playpen Sans", "Comforter Brush", "Great Vibes", "Comforter", "Comic Relief", "Balsamiq Sans", "Kurale"]);
 export const SUB_DEFAULT = {
   font: "Montserrat", size: 0.07, x: 0.5, y: 0.72, rot: 0, align: "center", ls: 0, ws: 0, lh: 1.25, sx: 1, sy: 1, wrap: 0.9, italic: false, case: "none", punct: true, maxChars: 16, shift: 0,
   color: "#ffffff", color2: "", opacity: 1,

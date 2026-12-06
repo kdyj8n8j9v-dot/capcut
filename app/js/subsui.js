@@ -2,7 +2,7 @@
 import { h, icon, sheet, toast, askText, ask, fmtTime, clamp } from "./ui.js";
 import { settings } from "./store.js";
 import { cloud } from "./cloud.js";
-import { FONTS, SUB_DEFAULT, PRESETS, ANIM_IN, ANIM_OUT, ANIM_LOOP, HL, drawSubs } from "./subs.mjs";
+import { FONTS, HAND_FONTS, SUB_DEFAULT, PRESETS, ANIM_IN, ANIM_OUT, ANIM_LOOP, HL, drawSubs } from "./subs.mjs";
 import { packFonts, useFont, fontReady, haveLocal } from "./fonts.js";
 import { favStar, favSort, easePicker } from "./fav.js";
 
@@ -164,8 +164,12 @@ export function subsPanel(api) {
     if (!packList && !packErr && cloud.signedIn()) loadPack(false);
     const q = fontQuery.trim().toLowerCase(), shown = (packList || []).filter((f) => !q || f.name.toLowerCase().includes(q));
     for (const f of shown.slice(0, 60)) if (packLocal.has(f.name) && !fontReady(f.name)) useFont(f.name).then(rerender).catch(() => {});
+    const miss = Object.keys(FONTS).filter((f) => !fontReady(f));   // названия — своим же шрифтом: догрузить разом, перерисовать один раз
+    if (miss.length) Promise.allSettled(miss.map(useFont)).then(rerender);
     body = [
-      h("div.fonts", {}, favSort("font", Object.keys(FONTS), (f) => f).map((f) => h("button" + (cur.font === f ? ".on" : ""), { style: { fontFamily: `"${f}"` }, onclick: () => setFont(f) }, f, favStar("font", f, rerender)))),
+      ...[["Печатные", (f) => !HAND_FONTS.has(f)], ["Рукописные", (f) => HAND_FONTS.has(f)]].flatMap(([title, ok]) => [h("div.sec", {}, h("span", {}, title)),
+        h("div.fonts", {}, favSort("font", Object.keys(FONTS).filter(ok), (f) => f).map((f) => {
+          return h("button" + (cur.font === f ? ".on" : ""), { style: { fontFamily: `"${f}"` }, onclick: () => setFont(f) }, f === "Press Start 2P" ? "Press Start" : f, favStar("font", f, rerender)); }))]),
       h("div.sec", {}, h("span", {}, "Мои шрифты · MEGA"), h("button.link", { onclick: () => { packList = null; rerender(); loadPack(true); } }, "Обновить")),
       !cloud.signedIn() ? h("p.hint", {}, "Войдите в MEGA в «Настройках» — здесь появятся шрифты из папки «Для монтажа ПАК».")
         : packErr ? h("p.hint", {}, packErr) : !packList ? h("p.hint", {}, "Ищу шрифты в «Для монтажа ПАК»…")
