@@ -184,7 +184,11 @@ async function run(label, viewport, scale) {
   // скорость клипа
   const T0 = await ed(() => window.__ed.total()), L0 = await ed(() => { const c = window.__ed.P.clips[0]; return c.out - c.in; });
   await ed(() => window.__ed.seek(0.2));
-  await tool("speed"); await page.click(".panel .tiles >> text=2×");
+  await tool("speed"); await page.click(".panel .tiles >> text=0,5×");
+  await page.click(".panel [data-smooth]");
+  ok(await ed(() => window.__ed.P.clips[0].smooth === true && window.__ed.job().timeline[0].smooth === true && !!document.querySelector(".clip-sm")), "«Плавное слоумо» включается у клипа и уходит сборщику");
+  await page.click(".panel [data-smooth]");
+  await page.click(".panel .tiles >> text=2×");
   ok(Math.abs(await ed(() => window.__ed.total()) - (T0 - L0 / 2)) < 0.02 && await ed(() => window.__ed.P.clips[0].speed) === 2, "скорость 2×: клип стал вдвое короче на таймлайне");
   await shot("9b-speed");
   await page.click(".panel .seg >> text=Кривая"); await page.click(".tiles.curves >> text=Герой");
@@ -249,6 +253,21 @@ async function run(label, viewport, scale) {
   await page.click('[aria-label="Отменить"]');   // «Без звука» отменяется стрелкой
   ok(await ed(() => !window.__ed.job().timeline.some((s) => s.mute)), "«Без звука» отменяется");
   await ed(() => { for (const c of window.__ed.P.clips) delete c.volume; });
+  // стабилизация: движение камеры считает сборщик (здесь — подставной), потом сила — сразу в превью
+  if (!(await page.locator("nav.clipbar:not([hidden])").count())) await page.locator(".tl-track .clip").nth(1).click();
+  await page.click("nav.clipbar [data-tool=stab]");
+  if (await page.locator(".panel >> text=Посчитать движение камеры").count()) await page.click(".panel >> text=Посчитать движение камеры");
+  await page.waitForSelector('.panel [data-stab="mid"]', { timeout: 45000 });
+  const pix = () => page.evaluate(() => { const c = document.querySelector(".view canvas"), g = c.getContext("webgl"), d = new Uint8Array(4 * c.width); g.readPixels(0, c.height >> 1, c.width, 1, g.RGBA, g.UNSIGNED_BYTE, d); return [...d].join(","); });
+  await ed(() => window.__ed.seek(window.__ed.startOf(window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel)) + 0.7)); await page.waitForTimeout(300);
+  const sp0 = await pix();
+  await page.click('.panel [data-stab="mid"]'); await page.waitForTimeout(300);
+  const sp1 = await pix();
+  const stj = await ed(() => { const i = window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel), s = window.__ed.job().timeline[i].stab; return { lvl: window.__ed.P.clips[i].stab, n: s?.c?.length, z: s?.z, badge: document.querySelectorAll(".clip-st").length }; });
+  ok(stj.lvl === "mid" && stj.n > 5 && stj.z > 1 && stj.badge === 1 && sp1 !== sp0, `стабилизация «Средне»: кадр в превью поправлен, увеличен на ${Math.round((stj.z - 1) * 100)} %, поправки ушли сборщику ${JSON.stringify({ ...stj, same: sp1 === sp0 })}`);
+  await shot("9f-stab");
+  await page.click('.panel [data-stab="off"]');
+  ok(await ed(() => !window.__ed.P.clips.some((c) => c.stab)), "стабилизация выключается");
   if (await page.locator("nav.clipbar:not([hidden])").count()) await page.click("nav.clipbar [data-tool=back]");
   ok(await page.locator("nav.clipbar[hidden]").count() === 1, "«Назад» возвращает общую строку");
   // переход на стыке клипов

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Облачный исполнитель «Студии» на GitHub Actions — работает без Claude.
 #   bash worker/run.sh prepare <файл в IN>     → прокси 1080p H.264 + субтитры (слова) → MEGA OUT/.studio/
+#   bash worker/run.sh motion  <файл в IN>     → движение камеры для стабилизации по готовой копии → MEGA OUT/.studio/
 #   bash worker/run.sh export  <номер задания>  → проект из MEGA OUT/.studio/jobs → H.265 10 бит 4:2:2 из оригиналов → MEGA OUT
 # MEGA_EMAIL / MEGA_PASSWORD — секреты репозитория (Settings → Secrets → Actions), не в git.
 set -euo pipefail
@@ -36,8 +37,19 @@ for l in sys.stdin:
     python3 worker/transcribe.py "$src" --language ru -o "work/$stem.transcript.json" 2> work/transcribe.log \
       || { echo "распознавание речи не удалось: $(tail -1 work/transcribe.log)" >&2; exit 1; }
     echo "  ✓ субтитры: $(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1]))["words"]))' "work/$stem.transcript.json") слов"
+    python3 worker/motion.py "work/$stem.proxy.mp4" "work/$stem.motion.json" || echo "движение камеры не посчиталось — стабилизацию можно запросить позже" >&2
     mega_up "work/$stem.proxy.mp4" "$STUDIO"
-    mega_up "work/$stem.transcript.json" "$STUDIO" ;;
+    mega_up "work/$stem.transcript.json" "$STUDIO"
+    [ -f "work/$stem.motion.json" ] && mega_up "work/$stem.motion.json" "$STUDIO" ;;
+  motion)
+    # стабилизация для клипа, подготовленного раньше: движение камеры по готовой копии (оригинал не нужен, ~1 мин)
+    arg=$(bash scripts/cloud.sh list | python3 worker/find.py "$arg")
+    [ -n "$arg" ] || { echo "в MEGA «$IN» нет такого файла" >&2; exit 1; }
+    echo "::add-mask::$arg"; echo "::add-mask::${arg%.*}"
+    stem="${arg%.*}"; mkdir -p work
+    mega-get "$STUDIO/$stem.proxy.mp4" "work/$stem.proxy.mp4" >/dev/null || { echo "копии для монтажа ещё нет" >&2; exit 1; }
+    python3 worker/motion.py "work/$stem.proxy.mp4" "work/$stem.motion.json"
+    mega_up "work/$stem.motion.json" "$STUDIO" ;;
   export)
     # $arg — номер задания: проект лежит в MEGA «$STUDIO/jobs/<номер>.json» (в GitHub не передаётся: репозиторий публичный).
     # «selftest» — проверка сборки без приложения: 2 секунды первого файла из IN, итог никуда не загружается.
@@ -49,7 +61,7 @@ for l in sys.stdin:
       python3 - "$first" > work/project.json <<'PY'
 import json, sys
 print(json.dumps({"id": "selftest", "name": "selftest", "output": {"w": 2160, "h": 3840}, "clips": {"a": {"file": sys.argv[1]}},
-                  "timeline": [{"clip": "a", "in": 1.0, "out": 2.0, "xfade": 0.3, "frame": {"scale": 1.2, "rot": 3}, "keys": [[0, 1.0, 0, 0, 0], [1.0, 1.6, 0.1, 0, 6]], "volume": 0.5}, {"clip": "a", "in": 3.0, "out": 4.0, "grade": {"saturation": -0.6, "contrast": 0.3}, "map": [[0, 0], [0.5, 0.5], [1, 0.75]]}],
+                  "timeline": [{"clip": "a", "in": 1.0, "out": 2.0, "xfade": 0.3, "frame": {"scale": 1.2, "rot": 3}, "keys": [[0, 1.0, 0, 0, 0], [1.0, 1.6, 0.1, 0, 6]], "volume": 0.5, "stab": {"t0": 0.9, "fps": 30, "z": 1.05, "c": [[0.01, 0, 0.01, 0], [-0.01, 0.005, -0.01, 0], [0.005, -0.004, 0, 0.01]]}}, {"clip": "a", "in": 3.0, "out": 4.0, "grade": {"saturation": -0.6, "contrast": 0.3}, "map": [[0, 0], [0.5, 0.5], [1, 0.75]]}, {"clip": "a", "in": 4.0, "out": 4.3, "speed": 0.5, "smooth": True}],
                   "grade": {"exposure": 0.2, "contrast": 0.2, "clarity": 0.3, "vignette": -0.3, "saturation": 0.1}, "audio": {"volume": 1},
                   "effects": [{"kind": "shake", "start": 0.1, "end": 0.9, "amount": 1}, {"kind": "leak", "start": 0.5, "end": 1.9}, {"kind": "flash", "start": 1.2, "end": 1.6}, {"kind": "grain", "start": 0, "end": 1.9, "amount": 0.7}, {"kind": "old", "start": 0, "end": 0.6}, {"kind": "vhs", "start": 0.6, "end": 1.2}, {"kind": "snow", "start": 0, "end": 1.9}, {"kind": "warm", "start": 1, "end": 1.9}, {"kind": "pulse", "start": 1, "end": 1.9}, {"kind": "glitch", "start": 0.2, "end": 0.7}, {"kind": "bw", "start": 0.7, "end": 1.3}, {"kind": "trail", "start": 1.1, "end": 1.9}, {"kind": "mirror", "start": 1.5, "end": 1.9}, {"kind": "flare", "start": 0, "end": 1.9}, {"kind": "vf", "start": 0, "end": 1.9}, {"kind": "hearts", "start": 0.5, "end": 1.9}, {"kind": "zshake", "start": 0.3, "end": 0.9}],
                   "overlays": [{"kind": "video", "blend": "screen", "clip": "a", "from": 1.5, "start": 0.3, "end": 1.6, "x": 0.3, "y": 0.6, "scale": 0.5}, {"kind": "video", "clip": "a", "from": 0.5, "start": 0.2, "end": 1.8, "x": 0.68, "y": 0.3, "scale": 0.45, "radius": 0.2, "in": "pop", "mask": {"shape": "ellipse", "w": 0.95, "h": 0.95, "feather": 0.1}, "keys": [{"t": 0.1, "scale": 0.45}, {"t": 1.4, "scale": 0.6, "x": 0.5}]}],

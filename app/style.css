@@ -345,3 +345,6 @@ textarea.txt { font-size: 17px; }
 .tiles.anim.fx-tiles button { font-size: 11px; }
 .fx-groups .fx-gname { margin: 12px 0 6px; font-weight: 600; color: var(--text, #fff); }
 .fx-groups .fx-gname:first-child { margin-top: 4px; }
+.smooth { margin: 8px 0 4px; } .smooth .hint { margin: 4px 0 0; }
+.clip-sm { position: absolute; left: 6px; bottom: 4px; font-size: 13px; line-height: 18px; padding: 0 5px; border-radius: 6px; background: rgba(0,0,0,.55); color: #64d2ff; pointer-events: none; }
+.clip-st { position: absolute; left: 32px; bottom: 4px; font-size: 13px; line-height: 18px; padding: 0 5px; border-radius: 6px; background: rgba(0,0,0,.55); color: #30d158; pointer-events: none; }

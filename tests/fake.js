@@ -43,6 +43,10 @@
       const r = runs[req]; if (!r) return { phase: "queued" };
       r.n++;
       if (r.n >= 3 && r.job === "prepare") { files["10 бит/.studio/Съёмка 2.proxy.mp4"] = await sample; }
+      if (r.n >= 3 && r.job === "motion") {   // движение камеры: дрожание по синусам, 20 с по 30 кадров
+        const m = [...Array(600)].map((_, i) => [0.012 * Math.sin(i * 1.7), 0.009 * Math.cos(i * 2.3), 0.006 * Math.sin(i * 0.9), 0]);
+        for (const f of Object.keys(files)) if (f.endsWith(".proxy.mp4")) files[f.replace(".proxy.mp4", ".motion.json")] = new Blob([JSON.stringify({ v: 1, fps: 30, w: 1080, h: 1920, m })]);
+      }
       if (r.n >= 3 && r.job === "export") { const j = JSON.parse(await files["10 бит/.studio/jobs/" + req + ".json"].text()); files[j.deliver === "device" ? "10 бит/.studio/out/" + req + ".mov" : "10 бит/" + j.name + "-10bit.mov"] = new Blob([new Uint8Array(1000)]); }
       return { phase: ["queued", "setup", "work", "done"][Math.min(3, r.n)] };
     },

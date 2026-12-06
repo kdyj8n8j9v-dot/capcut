@@ -63,7 +63,8 @@ python3 scripts/project.py push project.json    # положить готовы�
 id, name, created, updated, by ("app" | "claude"), format, volume, duration
 media:  { <ключ>: { name, dur, w, h } }            ключ = первые 16 знаков sha256 имени файла (NFC)
 clips:  [ { id, media: <ключ>, in, out, speed? (0,25–4), curve?, frame?, keys?, mask?, tr?, grade?, look?,
-            volume? (0–2, громкость клипа), mute? } ]
+            volume? (0–2, громкость клипа), mute?, smooth? (плавное слоумо: сборщик дорисует кадры оптическим потоком),
+            stab? ("low" | "mid" | "high" — стабилизация; движение камеры — файл «<имя>.motion.json» рядом с копией в «.studio») } ]
 voice:  { rumble, denoise, deess, mud, body, pres, air, comp, leveler, dehum, lufs }   обработка голоса (render.py audio_chain)
 grade:  { … }
 words:  { <ключ>: [ { text, start, end, em?, br?, nb?, ls?, ws? } ] }   слова во времени исходника

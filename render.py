@@ -55,16 +55,21 @@ def decode(path, t0, dur, w, h, fps=None, speed=1.0, count=None):
     speed ≠ 1 (the app's clip speed): source time is squeezed/stretched, then sampled at fps (needs fps)."""
     vf = "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb48le"
     pre = f"setpts=(PTS-STARTPTS)/{speed:.6f},fps={fps}," if speed != 1 else (f"fps={fps}," if fps else "")
-    cmd = ["ffmpeg", "-v", "error", "-ss", f"{t0:.6f}", "-i", str(path), "-t", f"{dur:.6f}", "-an",
+    # -t before -i: dur is SOURCE seconds (after -i it limited the slowed output — a slowed take froze after its first part)
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{t0:.6f}", "-t", f"{dur:.6f}", "-i", str(path), "-an",
            "-vf", pre + vf, *(["-frames:v", str(count)] if count else []), "-f", "rawvideo", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     n = w * h * 3 * 2
-    while True:
-        buf = p.stdout.read(n)
-        if len(buf) < n:
-            break
-        yield np.frombuffer(buf, "<u2").reshape(h, w, 3).astype(np.float32) / 65535.0
-    p.wait()
+    try:
+        while True:
+            buf = p.stdout.read(n)
+            if len(buf) < n:
+                break
+            yield np.frombuffer(buf, "<u2").reshape(h, w, 3).astype(np.float32) / 65535.0
+    finally:
+        if p.poll() is None:   # not all frames were needed: stop quietly
+            p.kill()
+        p.wait()
 
 
 def has_audio(path):
@@ -106,6 +111,74 @@ def curve_frames(src, m, n, fps, src_fps):
             cur, idx = nxt, idx + 1
         if cur is not None:
             yield cur
+
+
+_DIS = {}
+
+
+def _grid(h, w):
+    if (h, w) not in _DIS:
+        x, y = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+        _DIS.clear()
+        _DIS[(h, w)] = (x, y)
+    return _DIS[(h, w)]
+
+
+def pair_flow(a, b):
+    """optical flow both ways between two source frames (OpenCV DIS on a ≤960 px copy, scaled back up)"""
+    h, w = a.shape[:2]
+    k = min(1.0, 960.0 / w)
+    sw, sh = max(8, int(w * k)), max(8, int(h * k))
+    g = [cv2.resize(cv2.cvtColor((f * 255).astype(np.uint8), cv2.COLOR_RGB2GRAY), (sw, sh), interpolation=cv2.INTER_AREA) for f in (a, b)]
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    up = lambda f: cv2.resize(f, (w, h), interpolation=cv2.INTER_LINEAR) / k
+    return up(dis.calc(g[0], g[1], None)), up(dis.calc(g[1], g[0], None))
+
+
+def warp_mid(a, b, flows, t):
+    """the frame between a (t=0) and b (t=1): two linear warps (by a→b and by b→a flow), averaged"""
+    f01, f10 = flows
+    X, Y = _grid(*a.shape[:2])
+    rm = lambda img, fx, fy: cv2.remap(img, X + fx, Y + fy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    out = (1 - t) * rm(a, -t * f01[..., 0], -t * f01[..., 1]) + t * rm(b, (1 - t) * f01[..., 0], (1 - t) * f01[..., 1])
+    out += (1 - t) * rm(a, t * f10[..., 0], t * f10[..., 1]) + t * rm(b, -(1 - t) * f10[..., 0], -(1 - t) * f10[..., 1])
+    return out * 0.5
+
+
+def smooth_frames(src, times, src_fps):
+    """«Плавное слоумо»: a frame for every wanted source time (s from the take's start); between two real frames —
+    an in-between one by optical flow, close to a real frame (≤8 % of a frame step) — the real one"""
+    it, buf, got, flows = iter(src), {}, 0, (None, None)
+
+    def frame(i):
+        nonlocal got
+        while got <= i:
+            f = next(it, None)
+            if f is None:
+                break
+            buf[got] = f
+            got += 1
+        for old in [k for k in buf if k < i - 1]:
+            del buf[old]
+        return buf.get(i)
+    last = None
+    for ts in times:
+        q = max(0.0, ts * src_fps - 0.5)
+        i, f = int(q), q - int(q)
+        a, b = frame(i), frame(i + 1)
+        if a is None:   # past the end of the source: the last frame again
+            if last is not None:
+                yield last
+            continue
+        if b is None or f < 0.08:
+            last = a
+        elif f > 0.92:
+            last = b
+        else:
+            if flows[0] != i:
+                flows = (i, pair_flow(a, b))
+            last = warp_mid(a, b, flows[1], f).astype(np.float32)
+        yield last
 
 
 def atempo(speed):
@@ -456,6 +529,21 @@ def apply_pfx(img, effects):
     return img
 
 
+def stab_matrix(m, st, ts, w, h):
+    """frame matrix (output px → source px) followed by the stabilization correction at source time ts:
+    s = c + R(−a)·(p − c − (dx·w, dy·h)) / k   (same as gl.js FS_FRAME uStab)"""
+    c = st["c"]
+    q = min(len(c) - 1, max(0.0, (ts - st["t0"]) * st["fps"]))
+    i = int(q)
+    j, f = min(len(c) - 1, i + 1), q - int(q)
+    dx, dy, a, ls = (c[i][o] * (1 - f) + c[j][o] * f for o in range(4))
+    k = math.exp(ls) * st["z"]
+    R = np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]]) / k
+    cc = np.array([w / 2 - 0.5, h / 2 - 0.5])
+    A, b = m[:, :2], m[:, 2]
+    return np.hstack([R @ A, (R @ (b - cc - np.array([dx * w, dy * h])) + cc)[:, None]]).astype(np.float64)
+
+
 def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
     """Frame → detail → vignette (here); the colour steps run in the encoder as the baked LUT.
     own: some take has its own colour (seg["grade"]) — then the colour steps run here too, per take, and the encoder has no LUT."""
@@ -468,7 +556,12 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
         if fs != 1 or fx or fy or frr:
             fr = {**fr, "scale": float(fr.get("scale", 1) or 1) * fs, "x": float(fr.get("x", 0) or 0) + fx,
                   "y": float(fr.get("y", 0) or 0) + fy, "rot": float(fr.get("rot", 0) or 0) + frr}
-    framed = G.apply_frame(frame, fr, out_w, out_h)
+    if seg.get("stab"):   # стабилизация: поправка из приложения (app/js/stab.mjs), после кадра — в точках исходника
+        ts = seg["in"] + (map_src(seg["map"], t) if seg.get("map") else t * spd(seg))
+        framed = cv2.warpAffine(frame, stab_matrix(G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h), seg["stab"], ts, frame.shape[1], frame.shape[0]),
+                                (out_w, out_h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+    else:
+        framed = G.apply_frame(frame, fr, out_w, out_h)
     img = G.vignette(np.clip(G.detail(framed, g), 0, 1), g, uv)
     img = G.color(img, g) if own else img
     if own and project.get("effects"):   # effects on the frame's pixels — after the colour, as in the preview
@@ -568,7 +661,13 @@ def render(project, out, draft=False):
             info = infos[seg["clip"]]
             k_in, k_out = (xk[si - 1] if si else 0), xk[si]
             n = round(seg_len(seg) * fps)
-            if seg.get("map"):   # speed curve: native source frames, picked along the curve
+            sf = float(info["fps"])
+            slow = seg.get("smooth") and (min((s1 - s0) / max(1e-9, o1 - o0) for (s0, o0), (s1, o1) in zip(seg["map"], seg["map"][1:])) if seg.get("map") else spd(seg)) * sf < float(fps) * 0.98
+            if slow:   # «Плавное слоумо»: native source frames, in-between ones by optical flow
+                times = [map_src(seg["map"], (k + 0.5) / float(fps)) if seg.get("map") else (k + 0.5) / float(fps) * spd(seg) for k in range(n)]
+                src = exactly(smooth_frames(decode(clip_path(clips[seg["clip"]]), seg["in"], seg["out"] - seg["in"] + 0.2, info["w"], info["h"], sf),
+                                            times, sf), n)
+            elif seg.get("map"):   # speed curve: native source frames, picked along the curve
                 src = curve_frames(decode(clip_path(clips[seg["clip"]]), seg["in"], seg["out"] - seg["in"], info["w"], info["h"]),
                                    seg["map"], n, float(fps), float(info["fps"]))
                 src = exactly(src, n)

@@ -1,14 +1,12 @@
-# Сейчас (монтажная программа) — обновлено 2026-11-19
+# Сейчас (монтажная программа) — обновлено 2026-12-06
 Коротко, до 30 строк. Обновлять в конце каждой большой задачи и коммитить.
 - План — `docs/STUDIO-PLAN.md`, формат проекта — `docs/PROJECT-FORMAT.md`. Репозиторий публичный: имена роликов и речь в журнал Actions не писать.
 - Автопроверка: `bash tests/run.sh` (Chromium, `tests/fake.js`, iPad и iPhone). Плавность: `node tests/realplay.mjs копия.mp4`. Анимации: `node tests/sheet.mjs`.
 - Экспорт: проект → MEGA «/10 бит/.studio/jobs/<номер>.json», в GitHub — номер, файлы — «#<sha256>». `req=selftest` — проверка сборки. Программы сборщика — из кэша GitHub (`~/tools`). «В MEGA / На устройство / Туда и туда».
-- Один код рисования для превью и сборщика (`worker/subs.mjs`): `app/js/subs.mjs` (субтитры, титры `P.texts`, облака, маски,
-  переходы `clip.tr`, кривые движения `inEase`/`outEase`), `app/js/overlays.mjs` (`P.overlays`, картинки `P.images`).
-  Панель субтитров `app/js/subsui.js`, шрифты из ПАК (`fonts.js`), строки/слово (`ls`, `ws`), слои (`ls.layer`).
+- Один код рисования для превью и сборщика (`worker/subs.mjs`): `subs.mjs` (субтитры, титры `P.texts`, облака, маски, переходы `clip.tr`),
+  `overlays.mjs` (`P.overlays`, `P.images`), `effects.mjs`. Панель субтитров `subsui.js`, шрифты из ПАК (`fonts.js`), строки/слово (`ls`, `ws`).
 - Звук: `P.sounds`/`P.audios` (`mix_sounds`, приглушение под голос), голос `P.voice` (`audio_chain`). Звук видео-наложений не идёт.
-- Скорость: `clip.speed` и кривые `clip.curve` (`app/js/speed.mjs`; в задание — `map`; render.py `curve_frames`). Редактор кривой
-  как в CapCut: «Своя», свои шаблоны `settings.myCurves`, «+ Точка»/«Убрать точку», секунды во время перетаскивания, кадр под точкой.
+- Скорость: `clip.speed`, кривые `clip.curve` (`speed.mjs`; в задание — `map`; render.py `curve_frames`), свои шаблоны `settings.myCurves`.
 - Воспроизведение (`tick`): видео со звуком главное и при воспроизведении НЕ перематывается; часы плавные (шаг × скорость) с мягкой
   подправкой по rVFC `mediaTime`; скорость видео меняется ≤3 раз/с при расхождении >12 %; дорожка едет через `transform` (`tlMove`);
   видео настоящего размера под холстом (`sizeVids`); лёгкая копия 30 к/с заменяет 4K (`swapLight`). WebCodecs (`fastplay.mjs`) выключен
@@ -19,12 +17,14 @@
   Пресеты цвета `app/js/looks.js` (`P.look`), избранное и «Мои» (свои настройки любой вкладки, `settings.my`, `mine`/`myFor`) — `app/js/fav.js`.
 - Мост с чатом «Монтаж» (только по команде владельца; файлы чата приложение не удаляет): «.studio/from-chat», «…/projects», `sync.js`.
 - Проверено: export/prepare владельцем (11-11); selftest ok (11-19). Владельцем НЕ проверено: большие файлы с устройства, звук и касания на iPad, свои шрифты, мост с чатом.
-- Эффекты (11-19, `app/js/effects.mjs`, 21 шт., живые плитки `fxTiles`/`drawDemo` на кадре видео): `P.effects` (`.tl-fx`), движение кадра — `withFx`, render.py `fx_frame`;
+- Эффекты (12-06: 40 шт. в 10 группах, `app/js/effects.mjs`, живые плитки `fxTiles`/`drawDemo`): `P.effects` (`.tl-fx`), движение кадра — `withFx`/render.py `fx_frame`;
+  по точкам кадра (размытие, глитч, Ч/Б, зеркало…) — `pfxAt` → шейдер `FS_FX` (gl.js) и render.py `apply_pfx` (после цвета, `own`), сверены попиксельно.
+- Шрифты (12-06): 35 с кириллицей (`FONTS`, `HAND_FONTS` в subs.mjs; новые делает `scripts/fonts.py` из Google Fonts). Слоумо: `clip.smooth` → render.py
+  `smooth_frames` (DIS-поток, среднее двух линейных). Стабилизация: `worker/motion.py` (в prepare и job `motion`) → `app/js/stab.mjs` (сглаживание, `clip.stab`)
+  → превью `uStab` в FS_FRAME, сборщик `stab_matrix`. Второй экран — только советы по оборудованию (см. ответ 12-06), своей страницы нет.
   смешивание наложений `o.blend` и «Блик» — холст на режим с нейтральной заливкой: превью CSS mix-blend-mode, сборщик ffmpeg `blend` в RGB.
   Громкость клипа `clip.volume`/`mute` (`cvol`, render.py — на отрезок). Тесты: `ONLY=iphone` — одно устройство.
-- Наплыв: `tr.kind "dissolve"`, клипы перекрываются (`overlapAfter`/`clipStarts`); превью — `vid2` + `mix` в WebGL; сборщик — `xfade`.
-- Свой цвет клипа (11-19): `clip.grade`/`clip.look` (`gradeOf`), «Цвет» → «Весь ролик / Этот клип» (из строки клипа — клип), значок ◐;
-  сборщик красит такие клипы по кадрам (`own`).
+- Свой цвет клипа: `clip.grade`/`clip.look` (`gradeOf`), ◐; сборщик красит по кадрам (`own`). Наплыв `tr.kind "dissolve"`: `vid2`+`mix`, сборщик `xfade`.
 - Ключевые кадры кадра клипа (11-19): `clip.keys` [{src, scale, x, y, rot}] — `app/js/keys.mjs` (smoothstep), панель «Кадр»,
   ◆ на клипе, кнопки ◆+ ◆− у ▶ (`keyHere`); сборщик — render.py `key_frame`. Ключи наложений (x, y, scale, rot,
   opacity) и текста (x, y, size): `obj.keys` [{t,…}] → `keyedAt` в overlays.mjs/subs.mjs (и у сборщика).

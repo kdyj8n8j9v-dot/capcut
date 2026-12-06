@@ -11,10 +11,12 @@ export const FRAME_DEFAULT = { scale: 1, x: 0, y: 0, rot: 0 };
 const VS = `attribute vec2 p; varying vec2 v; void main(){ v = p*0.5+0.5; gl_Position = vec4(p,0.,1.); }`;
 // 1. кадр: точка итогового кадра → точка исходника (grade.frame_matrix), вне исходника — чёрный
 const FS_FRAME = `precision highp float; varying vec2 v; uniform sampler2D tex;
-uniform vec2 uOut, uSrc, uOff, uC; uniform float uS;
+uniform vec2 uOut, uSrc, uOff, uC; uniform float uS; uniform vec4 uStab;
 void main(){
   vec2 p = vec2(v.x, 1.-v.y)*uOut - 0.5*uOut - uOff;
   vec2 q = vec2(uC.x*p.x - uC.y*p.y, uC.y*p.x + uC.x*p.y)/uS;
+  // стабилизация (app/js/stab.mjs): q ← R(−a)·(q − сдвиг)/k, в точках исходника от его центра
+  q -= uStab.xy; float sa = sin(uStab.z), ca = cos(uStab.z); q = vec2(ca*q.x + sa*q.y, -sa*q.x + ca*q.y) / uStab.w;
   vec2 s = q/uSrc + 0.5;
   if (s.x<0.||s.y<0.||s.x>1.||s.y>1.) gl_FragColor = vec4(0.,0.,0.,1.);
   else gl_FragColor = vec4(texture2D(tex, s).rgb, 1.);
@@ -196,6 +198,7 @@ export function createRenderer(canvas) {
           gl.uniform2f(p.u("uOut"), out.w, out.h); gl.uniform2f(p.u("uSrc"), w0, h0);
           gl.uniform2f(p.u("uOff"), f.x * out.w, f.y * out.h); gl.uniform2f(p.u("uC"), Math.cos(th), Math.sin(th));
           gl.uniform1f(p.u("uS"), Math.max(out.w / w0, out.h / h0) * (f.scale || 1));
+          const st = f.stab; gl.uniform4f(p.u("uStab"), st ? st[0] * w0 : 0, st ? st[1] * h0 : 0, st ? st[2] : 0, st ? st[3] : 1);
         });
       };
       framePass(A, src, fr, sw, sh);

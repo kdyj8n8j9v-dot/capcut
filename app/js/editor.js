@@ -2,12 +2,13 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio } from "./media.js";
+import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf } from "./media.js";
 import { drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES } from "./subs.mjs";
 import { useFont } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { cloud } from "./cloud.js";
+import { STAB, stabCorr, stabAt } from "./stab.mjs";
 import { EFFECTS, FX_GROUPS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
 import { openExport, buildJob } from "./export.js";
@@ -155,9 +156,9 @@ export async function openEditor(P, onExit) {
   const clipBar = h("nav.tools.clipbar", { hidden: true },
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
     tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("cvol", "sound", "Громкость", () => openPanel("cvol")),
-    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("mask", "mask", "Маска", () => openPanel("mask")),
+    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("mask", "mask", "Маска", () => openPanel("mask")),
     tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("c-dup", "copy", "Копия", duplicate));
-  const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol"]);
+  const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab"]);
   const acts = h("div.acts", {}, h("button.round.act", { "data-tool": "split", onclick: split, "aria-label": "Разрезать" }, icon("split", 20)), h("button.round.act.act-del", { "data-tool": "delete", onclick: remove, "aria-label": "Удалить" }, icon("trash", 18)),
     // ключевые кадры кадра клипа под линией: поставить / убрать ключ здесь
     h("button.round.act", { "data-tool": "key-add", onclick: () => keyHere(true), "aria-label": "Поставить ключ" }, icon("keyplus", 20)),
@@ -350,7 +351,9 @@ export async function openEditor(P, onExit) {
     const mx = loc && mixAt(t), eb = mx && mx.i === loc.i ? mixEl(mx) : null;
     const mix = eb && eb.ok ? { video: eb.v, sw: eb.w, sh: eb.h, fr: frameAt(mx.b, mx.localB), frame: playing && eb.v.__mt != null ? eb.v.__f : null, w: mx.w } : null;
     if (mix) mix.fr = withFx(mix.fr, P.effects, t);
-    const fr = loc && withFx(frameAt(loc.clip, loc.local), P.effects, t);   // «Тряска», «Наезд-рывок»
+    let fr = loc && withFx(frameAt(loc.clip, loc.local), P.effects, t);   // «Тряска», «Наезд-рывок»
+    const st = loc && loc.clip.stab && loc.clip.stab !== "off" && stabCorr(motions.get(loc.clip.media), loc.clip.stab);
+    if (st) fr = { ...fr, stab: stabAt(st, playing && rec && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local)) };   // стабилизация — по показанному кадру
     const px = P.effects.length ? pfxAt(P.effects, t) : null;   // размытие, глитч, Ч/Б, зеркало… — по точкам кадра
     if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fz.timestamp, mix, px);
     else if (rec && rec.ok) R.draw(rec.v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), playing && rec.rvfc ? rec.v.__f : null, mix, px);
@@ -1124,7 +1127,7 @@ export async function openEditor(P, onExit) {
     const tot = total();
     track.replaceChildren(...P.clips.map((c) => {
       const el = h("div.clip" + (c.id === sel ? ".sel" : "") + (vids.has(c.media) ? "" : ".missing"), { "data-id": c.id, style: { width: len(c) * pps + "px", marginRight: -ovl(P.clips.indexOf(c)) * pps + "px" } },
-        h("canvas"), h("span.clip-len", {}, fmtTime(len(c), true)), c.grade ? h("span.clip-cc", { title: "Свой цвет" }, "◐") : null,
+        h("canvas"), h("span.clip-len", {}, fmtTime(len(c), true)), c.grade ? h("span.clip-cc", { title: "Свой цвет" }, "◐") : null, c.smooth ? h("span.clip-sm", { title: "Плавное слоумо" }, "≋") : null, c.stab && c.stab !== "off" ? h("span.clip-st", { title: "Стабилизация" }, "⌖") : null,
         ...(c.keys || []).map((k) => h("i.kf", { style: { left: clamp(outAt(c, k.src), 0, len(c)) * pps + "px" } })),
         vids.has(c.media) ? null : h("span.clip-note", {}, "нет копии на устройстве"),
         h("div.grip.l", { "data-side": "l" }), h("div.grip.r", { "data-side": "r" }));
@@ -1279,6 +1282,7 @@ export async function openEditor(P, onExit) {
   }
   // плитки эффектов: на каждой эффект сам играет на кадре этого видео (как плитки анимаций у субтитров)
   // плитки эффектов по группам: на каждой эффект сам играет на кадре этого видео (как плитки анимаций у субтитров)
+  const stabBusy = new Set();   // движение камеры, которое уже ищем на устройстве и в MEGA
   let demoGl = null; const demoCv = document.createElement("canvas");
   function fxTiles(list, cur, pick) {
     const o = out(), W = 120, H = Math.round(W * Math.min(1.25, o.h / o.w));
@@ -1583,6 +1587,21 @@ export async function openEditor(P, onExit) {
         h("button.btn.wide", { onclick: () => { const s0 = f.start; pause(); seek(Math.max(0, s0 - 0.3)); stopAt = f.end + 0.2; play(); } }, icon("play", 16), "Посмотреть"),
         h("div.sl-top", {}, "Заменить на"),
         fxTiles(EFFECTS, f.kind, (k) => ch(() => { f.kind = k; })));
+    } else if (panel === "stab") {
+      const c = target(); shown = c?.id;
+      if (!c) return side.replaceChildren(head("Стабилизация"), h("p.muted", {}, "Добавьте видео."));
+      const mo = motions.get(c.media), lvl = c.stab || "off", st = mo && stabCorr(mo, lvl), name = P.media[c.media]?.name;
+      const set = (k) => { begin(); if (k === "off") delete c.stab; else c.stab = k; layout(); draw(); renderPanel(); save(); };
+      const ask = async () => { renderPanel(); try { await motionOf(c.media, name, true); } catch (e) { toast(e.message, 5000); } if (alive) { draw(); renderPanel(); } };
+      if (!mo && !stabBusy.has(c.media)) { stabBusy.add(c.media); motionOf(c.media, name).then(() => { if (alive) { draw(); renderPanel(); } }).catch(() => {}); }
+      const job = busyOf(c.media);
+      side.replaceChildren(...[head("Стабилизация", lvl !== "off" && (() => set("off"))),
+        h("p.hint", {}, "Убирает дрожание камеры: путь камеры сглаживается, кадр чуть увеличивается, чтобы не было видно краёв. Видно и в превью, и в готовом видео."),
+        mo ? h("div.tiles", {}, STAB.map(([k, n]) => h("button" + (lvl === k ? ".on" : ""), { "data-stab": k, onclick: () => set(k) }, n)))
+          : job ? h("p.hint", {}, job.text + "…")
+          : h("button.btn.primary.wide", { onclick: ask }, "Посчитать движение камеры (1–2 минуты)"),
+        st ? h("p.hint", {}, `Кадр увеличен на ${Math.round((st.z - 1) * 100)} %` + (st.k < 0.999 ? " — сильнее нельзя: поправка ослаблена, чтобы не было видно краёв." : ".")) : null,
+        h("p.hint", {}, "Не убирает «желе» от быстрого движения (построчная съёмка) и не нужна, если на iPhone уже был режим «Экшн».")].filter(Boolean));
     } else if (panel === "cvol") {
       const c = target(); shown = c?.id;
       if (!c) return side.replaceChildren(head("Громкость"), h("p.muted", {}, "Добавьте видео."));
@@ -1623,8 +1642,13 @@ export async function openEditor(P, onExit) {
         const el = track.querySelector(`.clip[data-id="${c.id}"]`); if (el) { el.style.width = len(c) * pps + "px"; const s = el.querySelector(".clip-len"); if (s) s.textContent = fmtTime(len(c), true); }
       };
       live();
+      // плавное слоумо: недостающие кадры дорисовывает сборщик (оптический поток) — в готовом видео
+      const slowNow = c.curve ? c.curve.some(([, v]) => v < 1) : cur < 1;
+      const smooth = h("div.smooth", {}, h("button.check" + (c.smooth ? ".on" : ""), { "data-smooth": "1", onclick: () => { begin(); if (c.smooth) delete c.smooth; else c.smooth = true; renderPanel(); layout(); save(); } },
+        h("i", {}, c.smooth ? icon("check", 14) : null), h("span", {}, "Плавное слоумо")),
+        h("p.hint", {}, slowNow ? "При замедлении сборщик дорисует недостающие кадры — движение без рывков. Видно в готовом видео; сборка дольше на 2–4 минуты." : "Включите и замедлите клип — сборщик дорисует недостающие кадры."));
       if (mode === 0) {
-        side.replaceChildren(head("Скорость", (cur !== 1 || c.curve) && (() => set(1))), tabs, info,
+        side.replaceChildren(head("Скорость", (cur !== 1 || c.curve) && (() => set(1))), tabs, info, smooth,
           h("div.tiles", {}, [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((v) => h("button" + (!c.curve && Math.abs(cur - v) < 1e-6 ? ".on" : ""), { onclick: () => set(v) }, String(v).replace(".", ",") + "×"))),
           slider("Точно", () => cur, (v) => { c.speed = Math.round(v * 100) / 100; live(); }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => v.toFixed(2).replace(".", ",") + "×" }),
           h("p.hint", {}, "Для выбранного клипа. Звук ускоряется и замедляется без изменения тона."));
@@ -1643,7 +1667,7 @@ export async function openEditor(P, onExit) {
         };
         const dropMine = (k) => (e) => { e.stopPropagation(); settings.set("myCurves", mine.filter((x) => x[0] !== k)); renderPanel(); };
         side.replaceChildren(head("Скорость", c.curve && (() => set(1))), tabs,
-          ...(c.curve ? [info, graph] : [h("p.hint", {}, "Нажмите «Своя» или шаблон — появится кривая с точками.")]),
+          ...(c.curve ? [info, graph, smooth] : [h("p.hint", {}, "Нажмите «Своя» или шаблон — появится кривая с точками.")]),
           h("div.tiles.curves", {}, tile("custom", "Своя", c.curve && !preset ? c.curve : [[0, 1], [0.25, 1], [0.5, 1], [0.75, 1], [1, 1]]),
             ...mine.map(([k, n, pts]) => tile(k, n, pts, h("span.star", { onclick: dropMine(k), title: "Убрать шаблон" }, "×"))),
             ...favSort("curve", CURVES).map(([k, n, pts]) => tile(k, n, pts, favStar("curve", k, renderPanel)))),
@@ -1984,5 +2008,6 @@ export async function openEditor(P, onExit) {
   if (P.clips.length) pps = clamp((scroll.clientWidth * 0.8) / Math.max(1, total()), 3, 240);
   await loadAll();
   // для автопроверок
+  for (const c of P.clips) if (c.stab) motionOf(c.media, P.media[c.media]?.name).then(() => alive && draw()).catch(() => {});   // стабилизация после перезапуска
   window.__ed = { P, seek, layout, srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }

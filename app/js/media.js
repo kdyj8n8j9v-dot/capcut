@@ -71,6 +71,7 @@ async function fetchProxy(m) {
   // дальше превью играет лёгкую копию, а не оригинал с устройства (4K с iPhone на ускорении iPad не успевает показывать)
   files.delete(m.key); urls.delete(m.key);
   try { await db.put("blobs", await cloud.getText(PATHS.studio, stem(m.name) + ".transcript.json"), m.key + ".words"); } catch {}
+  try { await db.put("blobs", await cloud.getText(PATHS.studio, stem(m.name) + ".motion.json"), m.key + ".motion"); } catch {}   // для стабилизации
   const info = await probe(await mediaUrl(m.key));
   return saveMeta({ key: m.key, name: m.name, size: m.size, ts: m.ts, ...info });
 }
@@ -157,6 +158,29 @@ export async function ensureWords(key, name) {
   try { return await pull(); } catch {}
   if (busy.has(key)) throw new Error("Файл ещё обрабатывается. Попробуйте, когда загрузка закончится.");
   try { setBusy(key, "Распознаю речь"); await prepare({ key, name }); return await pull(); } finally { setBusy(key, null); }
+}
+
+// ——— стабилизация: движение камеры файла (worker/motion.py) — с устройства, иначе из MEGA, иначе просим сборщик (~1–2 мин)
+export const motions = new Map();   // ключ файла → движение (для превью и задания)
+export async function motionOf(key, name, ask) {
+  if (motions.has(key)) return motions.get(key);
+  let t = await db.get("blobs", key + ".motion");
+  if (!t && name) { try { t = await cloud.getText(PATHS.studio, stem(name) + ".motion.json"); await db.put("blobs", t, key + ".motion"); } catch {} }
+  if (!t && ask && name) {
+    if (busy.has(key)) throw new Error("Файл ещё обрабатывается. Попробуйте, когда загрузка закончится.");
+    try {
+      setBusy(key, "Считаю движение");
+      const req = "m" + uid();
+      await github.dispatch("motion", { file: "#" + key, req });
+      const r = await waitRun(req, () => setBusy(key, "Считаю движение"));
+      if (r.phase !== "done") throw new Error("Сборщик не смог посчитать движение камеры.");
+      await cloud.refresh();
+      t = await cloud.getText(PATHS.studio, stem(name) + ".motion.json"); await db.put("blobs", t, key + ".motion");
+    } finally { setBusy(key, null); }
+  }
+  if (!t) return null;
+  const m = JSON.parse(t); motions.set(key, m);
+  return m;
 }
 
 // ——— картинки для наложений: с устройства (копия уходит в MEGA «10 бит/.studio/media», её берёт сборщик)

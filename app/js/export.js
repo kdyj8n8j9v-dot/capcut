@@ -3,7 +3,8 @@ import { h, icon, sheet, toast, fmtTime, fmtSize, fill } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { cloud, PATHS } from "./cloud.js";
 import { github, waitRun } from "./github.js";
-import { isUploaded, busyOf } from "./media.js";
+import { isUploaded, busyOf, motions, motionOf } from "./media.js";
+import { stabCorr, stabForJob } from "./stab.mjs";
 import { buildLines, normStyle, textLines, FONTS } from "./subs.mjs";
 import { clipLen, curveMap, clipStarts, overlapAfter } from "./speed.mjs";
 import { keysForJob } from "./keys.mjs";
@@ -27,7 +28,7 @@ export function buildJob(P, out, req) {
   return {
     id: req, name: safe(P.name), output: { w: out.w, h: out.h },
     clips: Object.fromEntries(used.map((k) => [k, { file: "#" + k }])),
-    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...(c.mute ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}) })),
+    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...(c.smooth ? { smooth: true } : {}), ...(c.stab && c.stab !== "off" && motions.get(c.media) ? { stab: stabForJob(stabCorr(motions.get(c.media), c.stab), c.in, c.out) } : {}), ...(c.mute ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}) })),
     ...(effects.length ? { effects } : {}),
     grade: P.grade || {}, audio: { volume: P.volume ?? 1, ...(P.voice || {}) },
     ...((P.sounds || []).length ? { sounds: P.sounds.filter((x) => x.start < dur && P.audios?.[x.audio]?.path).map(({ id, audio, layer, ...x }) => ({ ...x, path: P.audios[audio].path, start: r3(x.start), end: r3(Math.min(x.end, dur)), from: r3(x.from || 0) })) } : {}),
@@ -85,6 +86,7 @@ export function openExport(P, out) {
       for (const k of new Set([...P.clips.map((c) => c.media), ...(P.overlays || []).filter((o) => o.kind === "video").map((o) => o.media)])) {
         if (busyOf(k)?.text?.startsWith("Загружаю") || !(await isUploaded(k))) throw new Error("Оригинал ещё загружается в MEGA. Дождитесь окончания загрузки и попробуйте снова.");
       }
+      for (const c of P.clips) if (c.stab && c.stab !== "off") await motionOf(c.media, P.media[c.media]?.name).catch(() => null);   // стабилизация: движение камеры
       const req = "e" + uid(), job = { ...buildJob(P, out, req), deliver };
       await cloud.putText(PATHS.jobs, req + ".json", JSON.stringify(job));
       await github.dispatch("export", { req });
