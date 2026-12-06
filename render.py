@@ -190,6 +190,28 @@ def reversed_frames(path, t0, t1, w, h, sf, chunk=0.5):
         e = a
 
 
+def auto_interp(path, seg, info, fo):
+    """«Авто» (app/js/retime.mjs autoInterp): по замедлению и по движению, измеренному на двух соседних кадрах середины клипа"""
+    sf = float(info["fps"])
+    v = min((s1 - s0) / max(1e-9, o1 - o0) for (s0, o0), (s1, o1) in zip(seg["map"], seg["map"][1:])) if seg.get("map") else spd(seg)
+    r = v * sf / fo
+    if r >= 0.95:
+        return "nearest"
+    mid = (seg["in"] + seg["out"]) / 2
+    fr = [f for _, f in zip(range(2), decode(path, mid, 3.0 / sf, info["w"], info["h"], sf))]
+    s = None
+    if len(fr) == 2:
+        k = min(1.0, 960.0 / fr[0].shape[1])
+        g = [cv2.resize(cv2.cvtColor((f * 255).astype(np.uint8), cv2.COLOR_RGB2GRAY), None, fx=k, fy=k, interpolation=cv2.INTER_AREA) for f in fr]
+        flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST).calc(g[0], g[1], None)
+        s = float(np.median(np.linalg.norm(flow, axis=-1))) / g[0].shape[1]
+    if s is not None and s > 0.04:
+        return "blend"
+    if r < 0.4 and (s is None or s < 0.02):
+        return "flowhq"
+    return "flow" if r < 0.75 else "blend"
+
+
 def retime_frames(src, times, sf, fo, mode="nearest", shutter=0.0):
     """Кадры ролика по времени исходника (как Retime в Resolve). src — кадры исходника подряд (sf к/с),
     times — время исходника (с от начала) для каждого кадра ролика. mode: nearest | blend | flow | flowhq.
@@ -854,6 +876,8 @@ def render(project, out, draft=False):
             n = round(seg_len(seg) * fps)
             sf = float(info["fps"])
             mode = seg.get("interp") or ("flow" if seg.get("smooth") else "nearest")
+            if mode == "auto":
+                mode = auto_interp(clip_path(clips[seg["clip"]]), seg, info, float(fps))
             shutter = float(seg.get("shutter") or 0) / 360.0
             if seg.get("freeze") is not None:   # стоп-кадр: один кадр исходника на всю длину
                 one = next(decode(clip_path(clips[seg["clip"]]), float(seg["freeze"]), 1.0 / sf, info["w"], info["h"], sf), None)

@@ -187,6 +187,8 @@ async function run(label, viewport, scale) {
   const T0 = await ed(() => window.__ed.total()), L0 = await ed(() => { const c = window.__ed.P.clips[0]; return c.out - c.in; });
   await ed(() => window.__ed.seek(0.2));
   await tool("speed"); await page.click(".panel .tiles >> text=0,5×");
+  ok(await page.locator('.panel [data-interp="auto"].on').count() === 1 && /Авто выбрал «(Поток|Смешивание кадров|Поток\+)»/.test(await page.locator(".panel div.retime").first().innerText()) && !!(await ed(() => window.__ed.job().timeline[0].interp)),
+    "«Авто» по умолчанию: при замедлении сам выбрал способ и объяснил почему");
   await page.click('.panel [data-interp="flow"]');
   ok(await ed(() => window.__ed.P.clips[0].interp === "flow" && window.__ed.job().timeline[0].interp === "flow" && !!document.querySelector(".clip-sm")), "обработка кадров «Поток» (плавное слоумо) у клипа и в задании");
   await page.click('.panel [data-interp="blend"]'); await page.click('.panel [data-pitch="natural"]');

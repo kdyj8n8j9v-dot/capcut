@@ -9,6 +9,7 @@ import { useFont } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { cloud } from "./cloud.js";
 import { STAB, stabCorr, stabAt } from "./stab.mjs";
+import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
 import { EFFECTS, FX_GROUPS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
 import { openExport, buildJob } from "./export.js";
@@ -1148,7 +1149,7 @@ export async function openEditor(P, onExit) {
     const tot = total();
     track.replaceChildren(...P.clips.map((c) => {
       const el = h("div.clip" + (c.id === sel ? ".sel" : "") + (vids.has(c.media) ? "" : ".missing"), { "data-id": c.id, style: { width: len(c) * pps + "px", marginRight: -ovl(P.clips.indexOf(c)) * pps + "px" } },
-        h("canvas"), h("span.clip-len", {}, fmtTime(len(c), true)), c.grade ? h("span.clip-cc", { title: "Свой цвет" }, "◐") : null, interpOf(c) !== "nearest" ? h("span.clip-sm", { title: "Плавные кадры в сборке" }, "≋") : null, c.reverse ? h("span.clip-rv", { title: "Обратный ход" }, "⟲") : null, c.freeze != null ? h("span.clip-rv", { title: "Стоп-кадр" }, "❚❚") : null, c.stab && c.stab !== "off" ? h("span.clip-st", { title: "Стабилизация" }, "⌖") : null,
+        h("canvas"), h("span.clip-len", {}, fmtTime(len(c), true)), c.grade ? h("span.clip-cc", { title: "Свой цвет" }, "◐") : null, interpFor(c, P, motions) !== "nearest" ? h("span.clip-sm", { title: "Плавные кадры в сборке: " + interpName(interpFor(c, P, motions)) }, "≋") : null, c.reverse ? h("span.clip-rv", { title: "Обратный ход" }, "⟲") : null, c.freeze != null ? h("span.clip-rv", { title: "Стоп-кадр" }, "❚❚") : null, c.stab && c.stab !== "off" ? h("span.clip-st", { title: "Стабилизация" }, "⌖") : null,
         ...(c.keys || []).map((k) => h("i.kf", { style: { left: clamp(outAt(c, k.src), 0, len(c)) * pps + "px" } })),
         vids.has(c.media) ? null : h("span.clip-note", {}, "нет копии на устройстве"),
         h("div.grip.l", { "data-side": "l" }), h("div.grip.r", { "data-side": "r" }));
@@ -1423,9 +1424,9 @@ export async function openEditor(P, onExit) {
   }
 
   // ——— действия
-  const interpOf = (c) => c.interp || (c.smooth ? "flow" : "nearest");
-  const mediaFps = (k) => P.media[k]?.fps || motions.get(k)?.src_fps || 0;   // частота съёмки оригинала (копия всегда 30 к/с)
-  const filmFps = () => P.fps || (P.clips[0] && mediaFps(P.clips[0].media)) || 30;   // частота ролика: задана или как у первого клипа
+  const interpOf = (c) => c.interp || (c.smooth ? "flow" : "auto");   // выбранное в «Обработке кадров» («Авто» по умолчанию)
+  const mediaFps = (k) => mfpsOf(P, motions, k);   // частота съёмки оригинала (копия всегда 30 к/с)
+  const filmFps = () => ffpsOf(P, motions);       // частота ролика: задана или как у первого клипа
   // стоп-кадр: кадр под линией стоит 1 с (дальше клип продолжается), звука нет — как Frame Hold в Premiere
   function freezeHere() {
     const loc = locate(t); if (!loc) return;
@@ -1706,14 +1707,15 @@ export async function openEditor(P, onExit) {
       const segRow = (label, opts, on, pick, attr, hint) => [h("div.sl-top", {}, label),
         h("div.seg.retime", {}, opts.map(([k, n]) => h("button" + (on === k ? ".on" : ""), { ["data-" + attr]: k, onclick: () => pick(k) }, n))), hint ? h("p.hint", {}, hint) : null];
       const im = interpOf(c), mf = mediaFps(c.media), fo = filmFps(), nat = mf && mf >= fo * 1.8 ? fo / mf : 0;
-      const IM_HINT = { nearest: "Кадры исходника повторяются (как в Resolve «Nearest»). Быстро, при сильном замедлении — рывками.",
+      const au = autoInterp(c, P, motions);
+      const IM_HINT = { auto: `Авто выбрал «${interpName(au.mode)}»: ${au.why}.`, nearest: "Кадры исходника повторяются (как в Resolve «Nearest»). Быстро, при сильном замедлении — рывками.",
         blend: "Соседние кадры плавно перетекают друг в друга. Плавнее, но с лёгким двоением.",
         flow: "Сборщик дорисовывает промежуточные кадры по движению (оптический поток). Видно в готовом видео.",
         flowhq: "Оптический поток в высоком качестве: точнее на краях и руках, сборка дольше." };
       const smooth = h("div.retime", {},
         nat ? h("button.btn.wide" + (Math.abs(cur - nat) < 1e-3 && !c.curve ? ".on" : ".primary"), { "data-natural": "1", onclick: () => set(nat) }, h("b", {}, `Естественное слоумо ×${String(Math.round(nat * 1000) / 1000).replace(".", ",")}`), h("small", {}, `снято ${mf} к/с — каждый кадр настоящий`)) : null,
-        ...segRow("Обработка кадров", [["nearest", "Повтор"], ["blend", "Смешивание"], ["flow", "Поток"], ["flowhq", "Поток+"]], im,
-          (k) => setc(() => { delete c.smooth; if (k === "nearest") delete c.interp; else c.interp = k; }), "interp", (slowNow || im !== "nearest") ? IM_HINT[im] : null),
+        ...segRow("Обработка кадров", INTERP, im,
+          (k) => setc(() => { delete c.smooth; if (k === "auto") delete c.interp; else c.interp = k; }), "interp", IM_HINT[im]),
         ...(fastNow || c.shutter ? segRow("Смаз при ускорении", [["0", "Нет"], ["180", "180°"], ["360", "360°"]], String(c.shutter || 0),
           (k) => setc(() => { if (k === "0") delete c.shutter; else c.shutter = +k; }), "shutter", "Как выдержка камеры: кадры исходника усредняются — движение смазывается, а не скачет. Видно в готовом видео.") : []),
         ...segRow("Звук", [["keep", "Голос как есть"], ["natural", "Натуральный"], ["mute", "Без звука"]], c.pitch || "keep",

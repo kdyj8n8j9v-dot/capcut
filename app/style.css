@@ -348,7 +348,8 @@ textarea.txt { font-size: 17px; }
 .smooth { margin: 8px 0 4px; } .smooth .hint { margin: 4px 0 0; }
 .clip-sm { position: absolute; left: 6px; bottom: 4px; font-size: 13px; line-height: 18px; padding: 0 5px; border-radius: 6px; background: rgba(0,0,0,.55); color: #64d2ff; pointer-events: none; }
 .clip-st { position: absolute; left: 32px; bottom: 4px; font-size: 13px; line-height: 18px; padding: 0 5px; border-radius: 6px; background: rgba(0,0,0,.55); color: #30d158; pointer-events: none; }
-.retime .seg.retime { flex-wrap: wrap; } .retime .seg.retime button { flex: 1 1 auto; }
+.retime .seg.retime { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
+.retime .seg.retime button { min-width: 0; padding: 0 4px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .retime [data-natural] { margin: 8px 0; display: flex; flex-direction: column; align-items: center; gap: 2px; white-space: normal; height: auto; min-height: 48px; padding: 6px 10px; }
 .retime [data-natural] small { font-size: 12px; opacity: .8; font-weight: 400; }
 .clip-rv { position: absolute; left: 58px; bottom: 4px; font-size: 12px; line-height: 18px; padding: 0 5px; border-radius: 6px; background: rgba(0,0,0,.55); color: #ff9f0a; pointer-events: none; }

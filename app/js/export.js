@@ -5,6 +5,13 @@ import { cloud, PATHS } from "./cloud.js";
 import { github, waitRun } from "./github.js";
 import { isUploaded, busyOf, motions, motionOf } from "./media.js";
 import { stabCorr, stabForJob } from "./stab.mjs";
+import { interpFor, autoInterp, mediaFps } from "./retime.mjs";
+// обработка кадров для сборщика: выбранная или найденная «Авто»; если о движении данных нет — «auto», сборщик решит по кадрам
+function retimeJob(c, P) {
+  const k = c.interp || (c.smooth ? "flow" : "auto"), m = interpFor(c, P, motions);
+  if (k === "auto" && m !== "nearest" && !motions.get(c.media)) return { interp: "auto" };
+  return m !== "nearest" ? { interp: m } : {};
+}
 import { buildLines, normStyle, textLines, FONTS } from "./subs.mjs";
 import { clipLen, curveMap, clipStarts, overlapAfter } from "./speed.mjs";
 import { keysForJob } from "./keys.mjs";
@@ -28,7 +35,7 @@ export function buildJob(P, out, req) {
   return {
     id: req, name: safe(P.name), output: { w: out.w, h: out.h }, ...(P.fps ? { fps: P.fps } : {}),
     clips: Object.fromEntries(used.map((k) => [k, { file: "#" + k }])),
-    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...(c.interp || c.smooth ? { interp: c.interp || "flow" } : {}), ...(c.shutter ? { shutter: c.shutter } : {}), ...(c.pitch ? { pitch: c.pitch } : {}), ...(c.reverse ? { reverse: true } : {}), ...(c.freeze != null ? { freeze: r3(c.freeze) } : {}), ...(c.stab && c.stab !== "off" && motions.get(c.media) ? { stab: stabForJob(stabCorr(motions.get(c.media), c.stab), c.in, c.out) } : {}), ...(c.mute ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}) })),
+    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...retimeJob(c, P), ...(c.shutter ? { shutter: c.shutter } : {}), ...(c.pitch ? { pitch: c.pitch } : {}), ...(c.reverse ? { reverse: true } : {}), ...(c.freeze != null ? { freeze: r3(c.freeze) } : {}), ...(c.stab && c.stab !== "off" && motions.get(c.media) ? { stab: stabForJob(stabCorr(motions.get(c.media), c.stab), c.in, c.out) } : {}), ...(c.mute ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}) })),
     ...(effects.length ? { effects } : {}),
     grade: P.grade || {}, audio: { volume: P.volume ?? 1, ...(P.voice || {}) },
     ...((P.sounds || []).length ? { sounds: P.sounds.filter((x) => x.start < dur && P.audios?.[x.audio]?.path).map(({ id, audio, layer, ...x }) => ({ ...x, path: P.audios[audio].path, start: r3(x.start), end: r3(Math.min(x.end, dur)), from: r3(x.from || 0) })) } : {}),
