@@ -6,22 +6,23 @@
 
 // группы — в таком порядке в панели; внутри группы — от самых ходовых
 export const FX_GROUPS = [["cam", "Камера"], ["light", "Вспышки и свет"], ["fade", "Затемнения"], ["blur", "Размытие"], ["glitch", "Глитч"],
-  ["color", "Цвет и тон"], ["retro", "Ретро и плёнка"], ["frame", "Рамки"], ["mirror", "Зеркало и копии"], ["part", "Частицы"]];
+  ["color", "Цвет и тон"], ["style", "Стиль"], ["retro", "Ретро и плёнка"], ["frame", "Рамки"], ["mirror", "Зеркало и копии"], ["part", "Частицы"]];
 export const EFFECTS = [
-  ["kin", "Наезд", "cam"], ["pulse", "Пульс", "cam"], ["zoom", "Наезд-рывок", "cam"], ["shake", "Тряска", "cam"], ["zshake", "Зум-тряска", "cam"], ["kout", "Отъезд", "cam"], ["sway", "Покачивание", "cam"],
-  ["flash", "Вспышка", "light"], ["flare", "Блик линзы", "light"], ["leak", "Световой блик", "light"], ["strobe", "Стробоскоп", "light"], ["bflash", "Чёрная вспышка", "light"], ["glow", "Сияние", "light"], ["bokeh", "Боке", "light"], ["sparkle", "Блёстки", "light"],
-  ["out", "В темноту", "fade"], ["in", "Из темноты", "fade"],
-  ["blur", "Размытие", "blur"], ["zblur", "Зум-размытие", "blur"], ["trail", "Шлейф", "blur"],
-  ["rgb", "RGB-сдвиг", "glitch"], ["glitch", "Глитч", "glitch"], ["vhs", "Помехи VHS", "glitch"], ["pixel", "Пиксели", "glitch"],
-  ["bw", "Чёрно-белое", "color"], ["warm", "Тёплый свет", "color"], ["cold", "Холодный свет", "color"], ["neg", "Негатив", "color"], ["neon", "Неон-контур", "color"],
+  ["kin", "Наезд", "cam"], ["pulse", "Пульс", "cam"], ["zoom", "Наезд-рывок", "cam"], ["shake", "Тряска", "cam"], ["zshake", "Зум-тряска", "cam"], ["kout", "Отъезд", "cam"], ["sway", "Покачивание", "cam"], ["spin", "Вращение", "cam"],
+  ["flash", "Вспышка", "light"], ["flare", "Блик линзы", "light"], ["leak", "Световой блик", "light"], ["strobe", "Стробоскоп", "light"], ["bflash", "Чёрная вспышка", "light"], ["glow", "Сияние", "light"], ["bokeh", "Боке", "light"], ["sparkle", "Блёстки", "light"], ["lightning", "Молния", "light"], ["rays", "Лучи света", "light"], ["spot", "Прожектор", "light"],
+  ["out", "В темноту", "fade"], ["in", "Из темноты", "fade"], ["iris", "Диафрагма", "fade"], ["open", "Раскрытие", "fade"], ["tvoff", "Выкл. ТВ", "fade"],
+  ["blur", "Размытие", "blur"], ["zblur", "Зум-размытие", "blur"], ["trail", "Шлейф", "blur"], ["mblur", "Смаз", "blur"], ["dreamy", "Дымка", "blur"],
+  ["rgb", "RGB-сдвиг", "glitch"], ["glitch", "Глитч", "glitch"], ["vhs", "Помехи VHS", "glitch"], ["pixel", "Пиксели", "glitch"], ["chroma", "Хроматика", "glitch"], ["wave", "Волна", "glitch"],
+  ["bw", "Чёрно-белое", "color"], ["warm", "Тёплый свет", "color"], ["cold", "Холодный свет", "color"], ["neg", "Негатив", "color"], ["neon", "Неон-контур", "color"], ["splash", "Цветной акцент", "color"], ["hue", "Радуга", "color"],
+  ["duo", "Дуотон", "style"], ["poster", "Постер", "style"], ["halftone", "Полутон", "style"],
   ["old", "Старое кино", "retro"], ["grain", "Зерно", "retro"],
   ["bars", "Кино-полосы", "frame"], ["vignette", "Виньетка", "frame"], ["vf", "Видоискатель", "frame"],
-  ["mirror", "Зеркало", "mirror"], ["tri", "Три экрана", "mirror"], ["fish", "Рыбий глаз", "mirror"],
-  ["confetti", "Конфетти", "part"], ["hearts", "Сердечки", "part"], ["snow", "Снег", "part"]];
-export const FX_LEN = { flash: 0.5, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1 };   // длина по умолчанию, с; остальные — 3 с
+  ["mirror", "Зеркало", "mirror"], ["tri", "Три экрана", "mirror"], ["fish", "Рыбий глаз", "mirror"], ["kaleido", "Калейдоскоп", "mirror"], ["quad", "Четыре экрана", "mirror"],
+  ["confetti", "Конфетти", "part"], ["hearts", "Сердечки", "part"], ["snow", "Снег", "part"], ["rain", "Дождь", "part"], ["fireworks", "Салют", "part"]];
+export const FX_LEN = { flash: 0.5, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1, spin: 0.6, lightning: 1.5, iris: 1, open: 1.2, tvoff: 0.6, mblur: 0.6, chroma: 1 };   // длина по умолчанию, с; остальные — 3 с
 export const fxName = (k) => (EFFECTS.find((x) => x[0] === k) || [, "Эффект"])[1];
-const UNDER = new Set(["vignette", "grain", "bars", "vhs", "old", "snow", "confetti", "sparkle", "hearts", "vf"]);   // под текстом; остальные рисующие — поверх всего
-export const FX_BLEND = { leak: "screen", bokeh: "screen", flare: "screen", old: "multiply", warm: "overlay", cold: "overlay" };   // свет и тон — смешиванием
+const UNDER = new Set(["vignette", "grain", "bars", "vhs", "old", "snow", "confetti", "sparkle", "hearts", "vf", "spot", "rain", "fireworks"]);   // под текстом; остальные рисующие — поверх всего
+export const FX_BLEND = { leak: "screen", bokeh: "screen", flare: "screen", rays: "screen", old: "multiply", warm: "overlay", cold: "overlay" };   // свет и тон — смешиванием
 
 // режим → [ключ, название, CSS mix-blend-mode, ffmpeg blend, нейтральный цвет, операция холста]
 export const BLENDS = [["normal", "Обычный"], ["screen", "Осветление", "screen", "screen", "#000000", "screen"], ["add", "Добавление", "plus-lighter", "addition", "#000000", "lighter"],
@@ -55,6 +56,7 @@ export function fxFrame(fx, t) {
       s *= 1 + 0.15 * a * (u < 0.15 ? ss(u / 0.15) : 1 - ss((u - 0.15) / 0.85)) + 0.05 * e;
       x += e * 0.03 * Math.sin(W2 * 11 * t); y += e * 0.02 * Math.sin(W2 * 9 * t + 1.1); r += e * 2 * Math.sin(W2 * 7 * t + 0.5);
     }
+    else if (k === "spin") { r += 360 * a * ss(u); s *= 1 + 0.9 * a * Math.sin(Math.PI * clamp(u, 0, 1)); }   // оборот, с приближением на середине
     else if (k === "kin") s *= 1 + 0.15 * a * ss(u);
     else if (k === "kout") s *= 1 + 0.15 * a * (1 - ss(u));
     else if (k === "pulse") s *= 1 + 0.06 * a * Math.pow(Math.abs(Math.cos(Math.PI * 2 * (t - f.start))), 6);
@@ -138,6 +140,53 @@ export function drawEffects(ctx, W, H, t, fx, make, under) {
       ctx.fillText(`00:${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}:${String(fr).padStart(2, "0")}`, W - p * 1.6, p * 1.7);
       if (Math.floor(tt * 2) % 2 === 0) { ctx.fillStyle = "#ff3b30"; ctx.beginPath(); ctx.arc(p * 1.6 + fs * 0.35, p * 1.7, fs * 0.33, 0, W2); ctx.fill(); }
       ctx.strokeStyle = "#ffffff"; ctx.strokeRect(W - p * 1.6 - fs * 1.6, H - p * 1.7 - fs * 0.35, fs * 1.4, fs * 0.7); ctx.fillStyle = "#ffffff"; ctx.fillRect(W - p * 1.6 - fs * 1.45, H - p * 1.7 - fs * 0.22, fs * 0.9, fs * 0.44);
+    } else if (k === "lightning") {   // молния: разряды 4 раза в секунду (не каждый), ствол и ветка
+      const n = Math.floor((t - f.start) * 4), fr = (t - f.start) * 4 - n;
+      if (hs(n + 0.1) > 0.35 && fr < 0.4) {
+        const kk = a * (1 - fr / 0.4), pts = [[(0.2 + 0.6 * hs(n)) * W, 0]], br = [];
+        for (let i = 1; i <= 14; i++) pts.push([pts[i - 1][0] + (hs(n * 17 + i) - 0.5) * 0.12 * W, (i / 14) * (0.5 + 0.4 * hs(n + 1)) * H]);
+        br.push(pts[5]); for (let i = 1; i <= 6; i++) br.push([br[i - 1][0] + 0.06 * W * Math.sign(hs(n + 2) - 0.5) + (hs(n * 31 + i) - 0.5) * 0.05 * W, br[i - 1][1] + 0.035 * H]);
+        ctx.fillStyle = `rgba(200,220,255,${clamp(0.3 * kk, 0, 1)})`; ctx.fillRect(0, 0, W, H);
+        ctx.lineJoin = "round"; ctx.lineCap = "round";
+        for (const [col, lw, al] of [["#9ecbff", m / 40, 0.25], ["#ffffff", m / 160, 1]]) {
+          ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.globalAlpha = clamp(al * kk, 0, 1);
+          for (const line of [pts, br]) { ctx.beginPath(); line.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); }
+        }
+      }
+    } else if (k === "spot") {   // прожектор: темно, светлый круг ходит около лица
+      const R = 0.32 * m, cx = 0.5 * W + 0.18 * W * Math.sin(0.7 * t), cy = 0.38 * H + 0.05 * H * Math.sin(1.1 * t);
+      const g = ctx.createRadialGradient(cx, cy, R * 0.75, cx, cy, R);
+      const al = clamp(0.75 * a * e, 0, 1);
+      g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, `rgba(0,0,0,${al})`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    } else if (k === "iris") {   // диафрагма: круг закрывается в чёрное и открывается
+      const R = 0.5 * Math.hypot(W, H) * Math.abs(1 - 2 * ss(u));
+      ctx.fillStyle = "#000000"; ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(0.5 * W, 0.4 * H, Math.max(0, R), 0, W2, true); ctx.fill("evenodd");
+    } else if (k === "open") {   // раскрытие: чёрные шторки уходят вверх и вниз
+      const hh = (H / 2) * (1 - ss(Math.min(u / 0.7, 1)));
+      ctx.fillStyle = "#000000"; ctx.fillRect(0, 0, W, hh); ctx.fillRect(0, H - hh, W, hh);
+    } else if (k === "rain") {   // дождь: косые штрихи и лёгкое затемнение
+      ctx.fillStyle = `rgba(20,30,50,${clamp(0.15 * a * e, 0, 1)})`; ctx.fillRect(0, 0, W, H);
+      ctx.lineWidth = Math.max(1, m / 700); ctx.lineCap = "round";
+      for (let i = 0; i < 140; i++) {
+        const L = (0.04 + 0.04 * hs(i + 2)) * H, sp = (1.1 + 0.6 * hs(i + 7)) * H, y = ((hs(i + 3) * (H + L) + (t - f.start) * sp) % (H + L)) - L, x = hs(i) * W;
+        ctx.strokeStyle = `rgba(200,220,255,${clamp((0.35 + 0.3 * hs(i + 5)) * a * e, 0, 1)})`;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 0.15 * L, y + L); ctx.stroke();
+      }
+    } else if (k === "fireworks") {   // салют: залпы над головой, искры падают и гаснут
+      ctx.globalCompositeOperation = "lighter"; ctx.lineWidth = Math.max(1, m / 250); ctx.lineCap = "round";
+      for (let kk = 0; kk < 12; kk++) {
+        const tk = f.start + 0.7 * kk + 0.2 * hs(kk), tau = t - tk;
+        if (tau < 0 || tau > 1.4) continue;
+        const cx = (0.15 + 0.7 * hs(kk + 1)) * W, cy = (0.1 + 0.25 * hs(kk + 2)) * H, col = `hsl(${Math.round(360 * hs(kk + 3))},100%,65%)`;
+        ctx.strokeStyle = col; ctx.globalAlpha = clamp(a * e * (1 - tau / 1.4) ** 2, 0, 1);
+        for (let j = 0; j < 36; j++) {
+          const th = (W2 * j) / 36 + 0.2 * hs(40 * kk + j), v = (0.18 + 0.1 * hs(40 * kk + j + 0.5)) * m;
+          const at = (q) => [cx + v * q * Math.cos(th), cy + v * q * Math.sin(th) + 0.125 * H * q * q];
+          const [x0, y0] = at(Math.max(0, tau - 0.06)), [x1, y1] = at(tau);
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        }
+      }
     } else if (k === "strobe") {
       if (Math.floor((t - f.start) * 10) % 2 === 0) { ctx.globalAlpha = clamp(0.8 * a, 0, 1); ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H); }
     } else if (k === "vignette") vignette(ctx, W, H, 0.85 * a * e);
@@ -212,6 +261,16 @@ function drawFxBlend(ctx, W, H, t, f) {
     ctx.save(); ctx.translate(sx, sy); ctx.scale(1, 0.035); spot(0, 0, R * 0.6, "190,220,255", 0.7 * a); ctx.restore();
     const rings = [[0.5, 0.05, "120,200,255"], [0.9, 0.03, "255,170,90"], [1.3, 0.07, "160,255,190"], [1.7, 0.04, "255,120,200"]];
     for (const [d, r, col] of rings) spot(sx + (cx - sx) * d * 1.2, sy + (cy - sy) * d * 1.2, R * r, col, 0.45 * a);
+  } else if (k === "rays") {   // лучи света из-за верхнего угла
+    const sx = 0.85 * W, sy = -0.05 * H, L = 1.3 * Math.hypot(W, H);
+    for (let i = 0; i < 7; i++) {
+      const th = ((100 + 70 * (i + 0.5 * hs(i)) / 7) * Math.PI) / 180, wd = ((3 + 4 * hs(i + 9)) * Math.PI) / 180;
+      const al = (0.5 + 0.5 * Math.sin(0.8 * t + 1.7 * i)) * 0.5 * a;
+      const g = ctx.createLinearGradient(sx, sy, sx + L * Math.cos(th), sy + L * Math.sin(th));
+      g.addColorStop(0, `rgba(255,241,200,${clamp(al, 0, 1)})`); g.addColorStop(1, "rgba(255,241,200,0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + L * Math.cos(th - wd / 2), sy + L * Math.sin(th - wd / 2)); ctx.lineTo(sx + L * Math.cos(th + wd / 2), sy + L * Math.sin(th + wd / 2)); ctx.closePath(); ctx.fill();
+    }
   } else if (k === "old") { ctx.fillStyle = `rgba(232,196,130,${clamp(0.7 * a, 0, 1)})`; ctx.fillRect(0, 0, W, H); }
   else if (k === "warm") { ctx.fillStyle = `rgba(255,150,40,${clamp(0.4 * a, 0, 1)})`; ctx.fillRect(0, 0, W, H); }
   else if (k === "cold") { ctx.fillStyle = `rgba(40,130,255,${clamp(0.4 * a, 0, 1)})`; ctx.fillRect(0, 0, W, H); }
@@ -220,7 +279,16 @@ function drawFxBlend(ctx, W, H, t, f) {
 
 // ——— эффекты по самим точкам кадра (после цвета, только видео — без текста и наложений). Превью — шейдер в gl.js (FS_FX),
 // сборщик — numpy в render.py apply_pfx/pfx_at (те же формулы). Порядок — как на дорожке.
-export const PFX = ["glow", "blur", "zblur", "trail", "rgb", "glitch", "pixel", "bw", "neg", "neon", "mirror", "tri", "fish"];
+export const PFX = ["glow", "blur", "zblur", "trail", "rgb", "glitch", "pixel", "bw", "neg", "neon", "mirror", "tri", "fish",
+  "tvoff", "mblur", "dreamy", "chroma", "wave", "splash", "hue", "duo", "poster", "halftone", "kaleido", "quad"];
+export const PFX_BLUR = new Set(["glow", "blur", "dreamy"]);   // нужен размытый кадр
+// поворот оттенка (YIQ) на угол th: матрица 3×3 по строкам
+export function hueMatrix(th) {
+  const Y = [[0.299, 0.587, 0.114], [0.596, -0.274, -0.322], [0.211, -0.523, 0.312]], Yi = [[1, 0.956, 0.621], [1, -0.272, -0.647], [1, -1.106, 1.703]];
+  const c = Math.cos(th), s = Math.sin(th), Rm = [[1, 0, 0], [0, c, -s], [0, s, c]];
+  const mul = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+  return mul(Yi, mul(Rm, Y));
+}
 export function pfxAt(fx, t) {
   const r = [];
   for (const f of fx || []) {
@@ -232,6 +300,14 @@ export function pfxAt(fx, t) {
       e.bands = []; for (let i = 0; i < 6; i++) { const b = fr * 7 + i; e.bands.push(hs(b + 0.25) > 0.5 ? [hs(b), 0.02 + 0.08 * hs(b + 0.5), (hs(b + 0.75) - 0.5) * 0.12 * a] : [0, 0, 0]); }
       e.d = 0.006 * a * (hs(fr + 0.9) > 0.5 ? 1 : 0.4);
     } else if (f.kind === "rgb") e.d = 0.012 * a;
+    else if (f.kind === "tvoff") {   // сжатие в полосу, потом в точку
+      const p = ss((t - f.start) / Math.max(0.05, f.end - f.start));
+      e.d = p < 0.6 ? 1 - 0.995 * ss(p / 0.6) : 0.005; e.sx = p < 0.6 ? 1 : Math.max(1e-3, 1 - ss((p - 0.6) / 0.4)); e.a = 1;
+    } else if (f.kind === "mblur") e.d = 0.03 * a;
+    else if (f.kind === "chroma") e.d = 0.012 * a * (0.6 + 0.4 * Math.abs(Math.sin(W2 * 2.5 * t)));
+    else if (f.kind === "wave") { e.d = 0.012 * a; e.ph = 0.8 * (t - f.start); }
+    else if (f.kind === "hue") e.m = hueMatrix(Math.PI * (t - f.start));
+    else if (f.kind === "kaleido") e.ph = 0.3 * (t - f.start);
     r.push(e);
   }
   return r;

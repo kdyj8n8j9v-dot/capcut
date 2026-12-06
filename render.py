@@ -469,6 +469,15 @@ def fx_frame(fx, t):
             s *= 1 + 0.07 * e
         elif k == "zoom":
             s *= 1 + 0.18 * a * (ss(u / 0.2) if u < 0.2 else 1 - ss((u - 0.2) / 0.8))
+        elif k == "zshake":
+            e = a * (1 - ss(u))
+            s *= 1 + 0.15 * a * (ss(u / 0.15) if u < 0.15 else 1 - ss((u - 0.15) / 0.85)) + 0.05 * e
+            x += e * 0.03 * math.sin(w * 11 * t)
+            y += e * 0.02 * math.sin(w * 9 * t + 1.1)
+            r += e * 2 * math.sin(w * 7 * t + 0.5)
+        elif k == "spin":
+            r += 360 * a * ss(u)
+            s *= 1 + 0.9 * a * math.sin(math.pi * min(1.0, max(0.0, u)))
         elif k == "kin":
             s *= 1 + 0.15 * a * ss(u)
         elif k == "kout":
@@ -486,7 +495,16 @@ def fx_frame(fx, t):
     return s, x, y, r
 
 
-PFX = ["glow", "blur", "zblur", "trail", "rgb", "glitch", "pixel", "bw", "neg", "neon", "mirror", "tri", "fish"]
+PFX = ["glow", "blur", "zblur", "trail", "rgb", "glitch", "pixel", "bw", "neg", "neon", "mirror", "tri", "fish",
+       "tvoff", "mblur", "dreamy", "chroma", "wave", "splash", "hue", "duo", "poster", "halftone", "kaleido", "quad"]
+
+
+def hue_matrix(th):
+    """поворот оттенка в YIQ (app/js/effects.mjs hueMatrix)"""
+    Y = np.array([[0.299, 0.587, 0.114], [0.596, -0.274, -0.322], [0.211, -0.523, 0.312]])
+    Yi = np.array([[1, 0.956, 0.621], [1, -0.272, -0.647], [1, -1.106, 1.703]])
+    c, s = math.cos(th), math.sin(th)
+    return Yi @ np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) @ Y
 
 
 def _hs(n):
@@ -513,6 +531,22 @@ def pfx_at(fx, t):
             e["d"] = 0.006 * a * (1 if _hs(fr + 0.9) > 0.5 else 0.4)
         elif k == "rgb":
             e["d"] = 0.012 * a
+        elif k == "tvoff":
+            pp = (lambda v: v * v * (3 - 2 * v))(min(1.0, max(0.0, (t - f["start"]) / max(0.05, f["end"] - f["start"]))))
+            sm = lambda v: (lambda x: x * x * (3 - 2 * x))(min(1.0, max(0.0, v)))
+            e["d"] = 1 - 0.995 * sm(pp / 0.6) if pp < 0.6 else 0.005
+            e["sx"] = 1.0 if pp < 0.6 else max(1e-3, 1 - sm((pp - 0.6) / 0.4))
+            e["a"] = 1.0
+        elif k == "mblur":
+            e["d"] = 0.03 * a
+        elif k == "chroma":
+            e["d"] = 0.012 * a * (0.6 + 0.4 * abs(math.sin(2 * math.pi * 2.5 * t)))
+        elif k == "wave":
+            e["d"], e["ph"] = 0.012 * a, 0.8 * (t - f["start"])
+        elif k == "hue":
+            e["m"] = hue_matrix(math.pi * (t - f["start"]))
+        elif k == "kaleido":
+            e["ph"] = 0.3 * (t - f["start"])
         out.append(e)
     return out
 
@@ -526,6 +560,29 @@ def _blur4(img, h):
     small = cv2.resize(img, (max(1, ww // 4), max(1, hh // 4)), interpolation=cv2.INTER_AREA)
     small = cv2.GaussianBlur(small, (0, 0), max(0.5, 0.005 * h))
     return cv2.resize(small, (ww, hh), interpolation=cv2.INTER_LINEAR)
+
+
+def _ss(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _hsv(c):
+    """как hsv() в шейдере FS_FX: оттенок 0…1, насыщенность, яркость"""
+    r, g, b = c[..., 0], c[..., 1], c[..., 2]
+    c1 = g >= b
+    px, py, pz, pw = np.where(c1, g, b), np.where(c1, b, g), np.where(c1, 0.0, -1.0), np.where(c1, -1 / 3, 2 / 3)
+    c2 = r >= px
+    qx, qy, qz, qw = np.where(c2, r, px), py, np.where(c2, pz, pw), np.where(c2, px, r)
+    d = qx - np.minimum(qw, qy)
+    return np.abs(qz + (qw - qy) / (6 * d + 1e-10)), d / (qx + 1e-10), qx
+
+
+def _sample(c, ux, uy):
+    """точка кадра по долям (u — от левого края, y — от верха), как S() в шейдере"""
+    h, w = c.shape[:2]
+    return cv2.remap(c, (np.clip(ux, 0, 1) * w - 0.5).astype(np.float32), (np.clip(uy, 0, 1) * h - 0.5).astype(np.float32),
+                     cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
 def apply_pfx(img, effects):
@@ -593,6 +650,69 @@ def apply_pfx(img, effects):
             f = 1 - 0.45 * a + 0.45 * a * r * r
             mx, my = ((0.5 + px * f / asp) * w - 0.5).astype(np.float32), ((0.5 + py * f) * h - 0.5).astype(np.float32)
             img = cv2.remap(c, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        else:
+            X, Y = np.meshgrid((np.arange(w, dtype=np.float32) + 0.5) / w, (np.arange(h, dtype=np.float32) + 0.5) / h)
+            am = min(1.0, max(0.0, a))
+            mixa = lambda x: c + (x - c) * am
+            if k == "tvoff":
+                sx, sy = e["sx"], e["d"]
+                qx, qy = 0.5 + (X - 0.5) / sx, 0.5 + (Y - 0.5) / sy
+                inside = ((qx >= 0) & (qx <= 1) & (qy >= 0) & (qy <= 1))[..., None]
+                img = np.where(inside, _sample(c, qx, qy) * (1 + 2 * (1 - sy)), 0)
+            elif k == "mblur":
+                img = sum(_sample(c, X + (i - 4) * e["d"] / 8, Y) for i in range(9)) / 9
+            elif k == "dreamy":
+                b = _blur4(c, h)
+                x = c + (b - c) * (0.45 * a)
+                x = 1 - (1 - x) * (1 - 0.35 * a * b)
+                x = x * (1 - 0.08 * a) + 0.08 * a
+                x = x + (lum(x)[..., None] - x) * (0.15 * a)
+                img = x * (np.array([1, 1, 1]) + (np.array([1.0, 0.96, 1.03]) - 1) * a)
+            elif k == "chroma":
+                dd = e["d"]
+                rch = _sample(c, 0.5 + (X - 0.5) * (1 - dd), 0.5 + (Y - 0.5) * (1 - dd))[..., 0]
+                bch = _sample(c, 0.5 + (X - 0.5) * (1 + dd), 0.5 + (Y - 0.5) * (1 + dd))[..., 2]
+                img = np.stack([rch, c[..., 1], bch], axis=-1)
+            elif k == "wave":
+                img = _sample(c, X + e["d"] * np.sin(2 * np.pi * (3 * Y + e["ph"])), Y)
+            elif k == "splash":
+                hh, ss_, vv = _hsv(c)
+                dh = np.abs(np.mod(hh * 360 + 180, 360) - 180)
+                keep = ((1 - _ss(18, 32, dh)) * _ss(0.35, 0.5, ss_) * _ss(0.1, 0.2, vv))[..., None]
+                L = lum(c)[..., None]
+                img = mixa(L + (c - L) * keep)
+            elif k == "hue":
+                img = mixa(np.clip(c @ np.asarray(e["m"], np.float32).T, 0, 1))
+            elif k == "duo":
+                t2 = _ss(0.05, 0.95, lum(c))[..., None]
+                A, B = np.array([0.106, 0.078, 0.392], np.float32), np.array([1.0, 0.494, 0.714], np.float32)
+                img = mixa(A + (B - A) * t2)
+            elif k == "poster":
+                img = mixa(np.floor(c * 4 + 0.5) / 4)
+            elif k == "halftone":
+                sc = max(6.0, h / 110.0)
+                P = np.stack([X * w, Y * h], axis=-1)
+                cs = 0.70710678
+                R = np.array([[cs, -cs], [cs, cs]], np.float32)
+                Q = (P @ R.T) / sc
+                ci = np.floor(Q) + 0.5
+                f2 = Q - np.floor(Q) - 0.5
+                cp = (ci @ R) * sc
+                c0 = _sample(c, cp[..., 0] / w, cp[..., 1] / h)
+                rr = 0.5 * np.sqrt(np.clip(1 - lum(c0), 0, 1)) * 1.1
+                dt = (1 - _ss(rr - 1 / sc, rr + 1 / sc, np.linalg.norm(f2, axis=-1)))[..., None]
+                img = mixa(np.array([1.0, 0.98, 0.92], np.float32) + (c0 * 0.6 - np.array([1.0, 0.98, 0.92], np.float32)) * dt)
+            elif k == "kaleido":
+                asp = h / w
+                px_, py_ = X - 0.5, (Y - 0.5) * asp
+                r = np.sqrt(px_ * px_ + py_ * py_)
+                sg = 2 * np.pi / 6
+                an = np.abs(np.mod(np.arctan2(py_, px_) + e["ph"], sg) - sg / 2)
+                qx, qy = 0.5 + r * np.cos(an), 0.4 + r * np.sin(an) / asp
+                qx, qy = 1 - np.abs(1 - np.mod(qx, 2)), 1 - np.abs(1 - np.mod(qy, 2))
+                img = mixa(_sample(c, qx, qy))
+            elif k == "quad":
+                img = mixa(_sample(c, np.mod(X * 2, 1), np.mod(Y * 2, 1)))
         img = np.clip(img, 0, 1).astype(np.float32)
     return img
 

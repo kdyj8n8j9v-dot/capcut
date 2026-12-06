@@ -35,7 +35,10 @@ void main(){ vec3 a = vec3(0.); float w = 0.;
 // эффекты по точкам кадра (app/js/effects.mjs PFX, у сборщика — render.py apply_pfx, те же формулы).
 // yy — доля высоты сверху (в рабочих текстурах верх кадра — v.y = 1)
 const FS_FX = `precision highp float; varying vec2 v; uniform sampler2D tex, blr, prev;
-uniform int k; uniform float a, d, aspect; uniform vec2 px; uniform vec3 bands[6];
+uniform int k; uniform float a, d, aspect, ph, sx; uniform vec2 px; uniform vec3 bands[6]; uniform mat3 hm;
+vec3 hsv(vec3 c){ vec4 K = vec4(0., -1./3., 2./3., -1.); vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r)); float dd = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6. * dd + 1e-10)), dd / (q.x + 1e-10), q.x); }
 vec3 S(vec2 u){ return texture2D(tex, clamp(u, 0., 1.)).rgb; }
 float L(vec2 u){ return dot(S(u), vec3(.2126,.7152,.0722)); }
 void main(){
@@ -60,6 +63,29 @@ void main(){
   else if (k == 11) o = mix(c, S(vec2(u.x, 1. - (0.5 + (fract(yy * 3.) - 0.5) / 3.))), clamp(a, 0., 1.));         // три экрана
   else if (k == 12) { vec2 r2 = vec2(1. / aspect, 1.); vec2 p = (vec2(u.x, yy) - 0.5) * r2;                              // рыбий глаз
     float r = length(p) / length(0.5 * r2); vec2 q = 0.5 + p * (1. - 0.45 * a + 0.45 * a * r * r) / r2; o = S(vec2(q.x, 1. - q.y)); }
+  else if (k == 13) { vec2 q = 0.5 + (vec2(u.x, yy) - 0.5) / vec2(sx, d);                                       // выкл. ТВ
+    o = (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.) ? vec3(0.) : S(vec2(q.x, 1. - q.y)) * (1. + 2. * (1. - d)); }
+  else if (k == 14) { o = vec3(0.); for (int i = 0; i < 9; i++) o += S(u + vec2((float(i) - 4.) * d / 8., 0.)); o /= 9.; }   // смаз
+  else if (k == 15) { vec3 b = texture2D(blr, u).rgb; vec3 x = mix(c, b, 0.45 * a); x = 1. - (1. - x) * (1. - 0.35 * a * b);  // дымка
+    x = x * (1. - 0.08 * a) + 0.08 * a; x = mix(x, vec3(dot(x, vec3(.2126,.7152,.0722))), 0.15 * a); o = x * mix(vec3(1.), vec3(1., .96, 1.03), a); }
+  else if (k == 16) o = vec3(S(0.5 + (u - 0.5) * (1. - d)).r, c.g, S(0.5 + (u - 0.5) * (1. + d)).b);              // хроматика
+  else if (k == 17) o = S(vec2(u.x + d * sin(6.2831853 * (3. * yy + ph)), u.y));                                  // волна
+  else if (k == 18) { vec3 h = hsv(c); float dh = abs(mod(h.x * 360. + 180., 360.) - 180.);                       // цветной акцент
+    float keep = (1. - smoothstep(18., 32., dh)) * smoothstep(0.35, 0.5, h.y) * smoothstep(0.1, 0.2, h.z);
+    o = mix(c, mix(vec3(L(u)), c, keep), clamp(a, 0., 1.)); }
+  else if (k == 19) o = mix(c, clamp(hm * c, 0., 1.), clamp(a, 0., 1.));                                           // радуга
+  else if (k == 20) o = mix(c, mix(vec3(.106, .078, .392), vec3(1., .494, .714), smoothstep(0.05, 0.95, L(u))), clamp(a, 0., 1.));   // дуотон
+  else if (k == 21) o = mix(c, floor(c * 4. + 0.5) / 4., clamp(a, 0., 1.));                                        // постер
+  else if (k == 22) { float s = max(6., 1. / px.y / 110.); vec2 P = vec2(u.x / px.x, yy / px.y);                   // полутон
+    mat2 R = mat2(0.70710678, 0.70710678, -0.70710678, 0.70710678); vec2 Q = (R * P) / s, ci = floor(Q) + 0.5, f = fract(Q) - 0.5;
+    vec2 cp = (vec2(R[0][0], R[1][0]) * ci.x + vec2(R[0][1], R[1][1]) * ci.y) * s * px;
+    vec3 c0 = S(vec2(cp.x, 1. - cp.y)); float rr = 0.5 * sqrt(1. - dot(c0, vec3(.2126,.7152,.0722))) * 1.1;
+    float dt = 1. - smoothstep(rr - 1. / s, rr + 1. / s, length(f)); o = mix(c, mix(vec3(1., .98, .92), c0 * 0.6, dt), clamp(a, 0., 1.)); }
+  else if (k == 23) { vec2 p = (vec2(u.x, yy) - 0.5) * vec2(1., aspect); float r = length(p);                     // калейдоскоп
+    float an = atan(p.y, p.x) + ph, sg = 6.2831853 / 6.; an = abs(mod(an, sg) - sg / 2.);
+    vec2 q = vec2(0.5, 0.4) + r * vec2(cos(an), sin(an)) / vec2(1., aspect); q = 1. - abs(1. - mod(q, 2.));
+    o = mix(c, S(vec2(q.x, 1. - q.y)), clamp(a, 0., 1.)); }
+  else if (k == 24) { vec2 q = fract(vec2(u.x, yy) * 2.); o = mix(c, S(vec2(q.x, 1. - q.y)), clamp(a, 0., 1.)); }  // четыре экрана
   gl_FragColor = vec4(clamp(o, 0., 1.), 1.);
 }`;
 const FS_GRADE = `precision highp float; varying vec2 v; uniform sampler2D tex, blur;
@@ -236,7 +262,7 @@ export function createRenderer(canvas) {
       let cur = F;
       fx.forEach((e, i) => {
         const lastOne = i === fx.length - 1;
-        if (e.k <= 1) {   // сияние, размытие: копия в ¼ размера, размытая (σ = 2 % высоты кадра)
+        if (e.k <= 1 || e.k === 15) {   // сияние, размытие, дымка: копия в ¼ размера, размытая (σ = 2 % высоты кадра)
           const w4 = Math.max(1, W >> 2), h4 = Math.max(1, H >> 2), sg = Math.max(0.5, 0.005 * H);
           size(Q1, w4, h4); size(Q2, w4, h4);
           pass(P.down, Q1, w4, h4, cur.t, (p) => gl.uniform2f(p.u("px"), 0.5 / W, 0.5 / H));
@@ -249,7 +275,8 @@ export function createRenderer(canvas) {
           gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, Q1.t); gl.uniform1i(p.u("blr"), 1);
           gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, trail[1].t); gl.uniform1i(p.u("prev"), 2); gl.activeTexture(gl.TEXTURE0);
           gl.uniform1i(p.u("k"), e.k); gl.uniform1f(p.u("a"), e.a); gl.uniform1f(p.u("d"), e.d || 0); gl.uniform1f(p.u("aspect"), H / W);
-          gl.uniform2f(p.u("px"), 1 / W, 1 / H);
+          gl.uniform2f(p.u("px"), 1 / W, 1 / H); gl.uniform1f(p.u("ph"), e.ph || 0); gl.uniform1f(p.u("sx"), e.sx || 1);
+          const m = e.m || [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; gl.uniformMatrix3fv(p.u("hm"), false, [m[0][0], m[1][0], m[2][0], m[0][1], m[1][1], m[2][1], m[0][2], m[1][2], m[2][2]]);
           const b = new Float32Array(18); (e.bands || []).forEach((x, j) => b.set(x, j * 3)); gl.uniform3fv(p.u("bands[0]"), b);
         });
         if (e.k === 3) {   // шлейф: итог запоминается для следующего кадра

@@ -1,0 +1,27 @@
+"""Сверка превью и сборщика (после node tests/parity.mjs <папка>): python3 tests/parity.py <папка> — печатает расхождения, код 1 при ошибке."""
+import json, math, sys
+from pathlib import Path
+import cv2, numpy as np
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import grade as G, render
+d = Path(sys.argv[1]); bad = 0
+rd = lambda n: cv2.imread(str(d / n))[..., ::-1].astype(np.float32) / 255
+src = rd("gl_src.png")
+for k in render.PFX:
+    if k == "trail":
+        continue
+    py = render.apply_pfx(src.copy(), render.pfx_at([{"kind": k, "start": 0, "end": 10, "amount": 0.8}], 1.03))
+    m = np.abs(py - rd(f"gl_{k}.png")).mean() * 255
+    bad += m > 2.5
+    print(f"{'✗' if m > 2.5 else '✓'} {k:9s} {m:5.2f}/255")
+M = render.stab_matrix(G.frame_matrix({"scale": 1.1, "x": 0.03, "y": -0.02, "rot": 4}, 270, 480, 270, 480),
+                       {"t0": 0, "fps": 30, "z": 1.0, "c": [[0.02, -0.03, 0.05, math.log(1.08)]]}, 0, 270, 480)
+m = np.abs(cv2.warpAffine(src, M, (270, 480), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP) - rd("gl_stab.png")).mean() * 255
+bad += m > 2.5; print(f"{'✗' if m > 2.5 else '✓'} стабилизация {m:.2f}/255")
+worst = {}
+for k, t, s, x, y, r in json.load(open(d / "motion.json")):
+    p = render.fx_frame([{"kind": k, "start": 0.1, "end": 3.1, "amount": 1.2}], t)
+    worst[k] = max(worst.get(k, 0), abs(p[0] - s), abs(p[1] - x), abs(p[2] - y), abs(p[3] - r))
+off = [k for k, v in worst.items() if v > 1e-6]
+bad += len(off); print(("✗ движение кадра расходится: " + ", ".join(off)) if off else f"✓ движение кадра: {len(worst)} эффектов совпадают")
+sys.exit(1 if bad else 0)
