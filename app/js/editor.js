@@ -427,10 +427,11 @@ export async function openEditor(P, onExit) {
       rec.stream = new Stream(rec.fast, src);
     }, 150);
   }
-  const cvol = (c) => (!c ? 1 : c.mute ? 0 : c.volume ?? 1);   // громкость клипа («Громкость» в строке клипа)
+  const cvol = (c) => (!c ? 1 : c.mute || c.pitch === "mute" || c.freeze != null || c.reverse ? 0 : c.volume ?? 1);   // громкость клипа; у стоп-кадра и обратного хода в превью звука нет
   function setVolume() {
     const c = playing ? P.clips[pi] : locate(t)?.clip, vol = P.volume * cvol(c);
-    for (const r of [...vids.values(), ...vids2.values()]) for (const m of [r.v, r.a]) if (m) { m.volume = clamp(vol, 0, 1); m.muted = vol <= 0; }
+    const keep = !(c && c.pitch === "natural");   // «Натуральный» звук: высота меняется вместе со скоростью, как у плёнки
+    for (const r of [...vids.values(), ...vids2.values()]) for (const m of [r.v, r.a]) if (m) { m.volume = clamp(vol, 0, 1); m.muted = vol <= 0; m.preservesPitch = keep; m.webkitPreservesPitch = keep; }
   }
   function play() {
     if (!P.clips.length) return;
@@ -444,6 +445,7 @@ export async function openEditor(P, onExit) {
     // iPad: звук каждого <audio> тоже надо один раз запустить касанием
     for (const [k, r] of vids) if (r.a && !r.aUnlocked && k !== loc.clip.media) { r.aUnlocked = true; const p = r.a.play(); p && p.then(() => { if (!playing || P.clips[pi]?.media !== k) r.a.pause(); }).catch(() => {}); }
     if (rec && fastOn(rec)) { rec.unlocked = rec.aUnlocked = true; rec.v.pause(); startFast(rec, loc.clip, loc.local); }
+    else if (rec && (loc.clip.freeze != null || loc.clip.reverse)) { rec.unlocked = true; rec.v.pause(); }   // стоп-кадр и обратный ход: видео не играет, кадр ставится по часам
     else if (rec) { rec.unlocked = true; rec.vt = undefined; rec.v.__mt = null; rec.rateT = 0; setRate(rec.v, rateAt(loc.clip, loc.local)); rec.v.play().catch(() => {}); }
     for (const [id, r] of ovVids) if (!r.unlocked) { r.unlocked = true; const p = r.v.play(); p && p.then(() => syncOv()).catch(() => {}); }
     for (const a of sndEls.values()) if (a.el && !a.unlocked) { a.unlocked = true; const p = a.el.play(); p && p.then(() => syncSnd()).catch(() => {}); }
@@ -499,7 +501,8 @@ export async function openEditor(P, onExit) {
     // Не успевает устройство — таймлайн чуть притормозит, но кадры и звук идут подряд.
     const step = Math.min(dt, 0.1), prev = t - startOf(pi);
     const fast = rec && rec.ok && fastOn(rec) && rec.stream;
-    const clk = rec && rec.ok ? (fast ? rec.a : rec.v) : null;   // по чему идёт время: звук быстрого пути или видео
+    const still = c.freeze != null || !!c.reverse;   // стоп-кадр / обратный ход: время идёт по часам, видео стоит на нужном кадре
+    const clk = rec && rec.ok && !still ? (fast ? rec.a : rec.v) : null;   // по чему идёт время: звук быстрого пути или видео
     if (fast && !rec.stream.cur && !rec.stream.ready(srcAt(c, prev))) local = prev;   // декодер ещё не дал первый кадр — ждём
     else if (clk) {
       const v = clk, vt = v.currentTime;
@@ -524,6 +527,10 @@ export async function openEditor(P, onExit) {
       else local = prev + Math.max(0, nominal + clamp(err * 0.15, -0.6 * nominal, 0.6 * nominal));
       if (v.paused && !v.ended && !v.seeking && now - (rec.playT || 0) > 300) { rec.playT = now; v.play().catch(() => {}); }
     } else local = prev + step;   // нет копии — чёрный кадр, время идёт по часам
+    if (still && rec && rec.ok) {   // обратный ход в превью — по кадрам (≈12 в секунду), в готовом видео — плавно
+      if (!rec.v.paused) rec.v.pause();
+      if (c.reverse && !rec.v.seeking && now - (rec.revT || 0) > 80) { rec.revT = now; rec.v.currentTime = Math.max(c.in, Math.min(c.out - 0.001, srcAt(c, local))); }
+    }
     // страховка: если декодер не успевает за звуком (кадр отстаёт больше 0,3 с исходника дольше 1,2 с) — до конца
     // этого воспроизведения переходим на прежний путь (плеер браузера), чтобы картинка не отставала
     if (fast && rec.stream.cur) {
@@ -548,6 +555,7 @@ export async function openEditor(P, onExit) {
         nr.v.__on = false; nr.vt = undefined; nr.rateT = 0; setVolume();
         t = Math.max(t, endA);
       } else if (nr && nr.ok && fastOn(nr)) startFast(nr, n, 0);
+      else if (nr && nr.ok && (n.freeze != null || n.reverse)) { nr.v.pause(); nr.v.currentTime = Math.min(srcAt(n, 0), n.out - 0.001); }
       else if (nr && nr.ok) { nr.vt = undefined; nr.v.__mt = null; nr.rateT = 0; nr.v.currentTime = n.in; setRate(nr.v, rateAt(n, 0)); nr.v.play().catch(() => {}); }
     } else {
       t = startOf(pi) + Math.max(0, local);
@@ -1127,7 +1135,7 @@ export async function openEditor(P, onExit) {
     const tot = total();
     track.replaceChildren(...P.clips.map((c) => {
       const el = h("div.clip" + (c.id === sel ? ".sel" : "") + (vids.has(c.media) ? "" : ".missing"), { "data-id": c.id, style: { width: len(c) * pps + "px", marginRight: -ovl(P.clips.indexOf(c)) * pps + "px" } },
-        h("canvas"), h("span.clip-len", {}, fmtTime(len(c), true)), c.grade ? h("span.clip-cc", { title: "Свой цвет" }, "◐") : null, c.smooth ? h("span.clip-sm", { title: "Плавное слоумо" }, "≋") : null, c.stab && c.stab !== "off" ? h("span.clip-st", { title: "Стабилизация" }, "⌖") : null,
+        h("canvas"), h("span.clip-len", {}, fmtTime(len(c), true)), c.grade ? h("span.clip-cc", { title: "Свой цвет" }, "◐") : null, interpOf(c) !== "nearest" ? h("span.clip-sm", { title: "Плавные кадры в сборке" }, "≋") : null, c.reverse ? h("span.clip-rv", { title: "Обратный ход" }, "⟲") : null, c.freeze != null ? h("span.clip-rv", { title: "Стоп-кадр" }, "❚❚") : null, c.stab && c.stab !== "off" ? h("span.clip-st", { title: "Стабилизация" }, "⌖") : null,
         ...(c.keys || []).map((k) => h("i.kf", { style: { left: clamp(outAt(c, k.src), 0, len(c)) * pps + "px" } })),
         vids.has(c.media) ? null : h("span.clip-note", {}, "нет копии на устройстве"),
         h("div.grip.l", { "data-side": "l" }), h("div.grip.r", { "data-side": "r" }));
@@ -1385,15 +1393,34 @@ export async function openEditor(P, onExit) {
   }
 
   // ——— действия
+  const interpOf = (c) => c.interp || (c.smooth ? "flow" : "nearest");
+  const mediaFps = (k) => P.media[k]?.fps || motions.get(k)?.src_fps || 0;   // частота съёмки оригинала (копия всегда 30 к/с)
+  const filmFps = () => P.fps || (P.clips[0] && mediaFps(P.clips[0].media)) || 30;   // частота ролика: задана или как у первого клипа
+  // стоп-кадр: кадр под линией стоит 1 с (дальше клип продолжается), звука нет — как Frame Hold в Premiere
+  function freezeHere() {
+    const loc = locate(t); if (!loc) return;
+    const c = loc.clip, ts = srcAt(c, loc.local);
+    const fz = { id: uid(), media: c.media, in: ts, out: ts + 1, freeze: ts, ...(c.frame ? { frame: { ...c.frame } } : {}), ...(c.grade ? { grade: JSON.parse(JSON.stringify(c.grade)) } : {}) };
+    let at;
+    if (loc.local > MIN_LEN && len(c) - loc.local > MIN_LEN) { split(); at = loc.i + 1; }
+    else { begin(); pause(); at = loc.local <= MIN_LEN ? loc.i : loc.i + 1; }
+    P.clips.splice(at, 0, fz); sel = fz.id; layout(); seek(startOf(at) + 0.01); renderPanel(); syncBar(); save();
+    toast("Стоп-кадр 1 с — тяните край клипа, чтобы изменить длину");
+  }
   function split() {
     const loc = locate(t);
     if (!loc || loc.local < MIN_LEN || len(loc.clip) - loc.local < MIN_LEN) return toast("Поставьте линию туда, где нужно разрезать");
     begin(); pause();
     const c = loc.clip, cut = srcAt(c, loc.local);
     const b = { ...c, id: uid(), in: cut, frame: c.frame && { ...c.frame }, ...(c.grade ? { grade: JSON.parse(JSON.stringify(c.grade)) } : {}), ...(c.mask ? { mask: { ...c.mask } } : {}) };
-    if (c.curve) { const [ca, cb] = splitCurve(c.curve, (cut - c.in) / (c.out - c.in)); c.curve = ca; b.curve = cb; }   // кривая делится вместе с клипом
-    splitKeys(c, b, cut);
-    c.out = cut; delete c.tr;   // стык справа (и его переход) теперь у правой половины
+    if (c.freeze != null) { c.out = c.in + loc.local; b.in = c.out; }   // стоп-кадр: две части того же кадра
+    else if (c.reverse) { b.in = c.in; b.out = cut; c.in = cut; }      // обратный ход: сначала идёт конец исходника
+    else {
+      if (c.curve) { const [ca, cb] = splitCurve(c.curve, (cut - c.in) / (c.out - c.in)); c.curve = ca; b.curve = cb; }   // кривая делится вместе с клипом
+      splitKeys(c, b, cut);
+      c.out = cut;
+    }
+    delete c.tr;   // стык справа (и его переход) теперь у правой половины
     P.clips.splice(loc.i + 1, 0, b);
     sel = b.id; layout(); seek(t); save();
   }
@@ -1642,11 +1669,31 @@ export async function openEditor(P, onExit) {
         const el = track.querySelector(`.clip[data-id="${c.id}"]`); if (el) { el.style.width = len(c) * pps + "px"; const s = el.querySelector(".clip-len"); if (s) s.textContent = fmtTime(len(c), true); }
       };
       live();
-      // плавное слоумо: недостающие кадры дорисовывает сборщик (оптический поток) — в готовом видео
-      const slowNow = c.curve ? c.curve.some(([, v]) => v < 1) : cur < 1;
-      const smooth = h("div.smooth", {}, h("button.check" + (c.smooth ? ".on" : ""), { "data-smooth": "1", onclick: () => { begin(); if (c.smooth) delete c.smooth; else c.smooth = true; renderPanel(); layout(); save(); } },
-        h("i", {}, c.smooth ? icon("check", 14) : null), h("span", {}, "Плавное слоумо")),
-        h("p.hint", {}, slowNow ? "При замедлении сборщик дорисует недостающие кадры — движение без рывков. Видно в готовом видео; сборка дольше на 2–4 минуты." : "Включите и замедлите клип — сборщик дорисует недостающие кадры."));
+      // как в Resolve/Premiere: обработка кадров, смаз при ускорении, звук, обратный ход, стоп-кадр, естественное слоумо
+      const slowNow = c.curve ? c.curve.some(([, v]) => v < 1) : cur < 1, fastNow = c.curve ? c.curve.some(([, v]) => v > 1) : cur > 1;
+      const setc = (fn) => { begin(); fn(); layout(); setVolume(); renderPanel(); save(); };
+      const segRow = (label, opts, on, pick, attr, hint) => [h("div.sl-top", {}, label),
+        h("div.seg.retime", {}, opts.map(([k, n]) => h("button" + (on === k ? ".on" : ""), { ["data-" + attr]: k, onclick: () => pick(k) }, n))), hint ? h("p.hint", {}, hint) : null];
+      const im = interpOf(c), mf = mediaFps(c.media), fo = filmFps(), nat = mf && mf >= fo * 1.8 ? fo / mf : 0;
+      const IM_HINT = { nearest: "Кадры исходника повторяются (как в Resolve «Nearest»). Быстро, при сильном замедлении — рывками.",
+        blend: "Соседние кадры плавно перетекают друг в друга. Плавнее, но с лёгким двоением.",
+        flow: "Сборщик дорисовывает промежуточные кадры по движению (оптический поток). Видно в готовом видео.",
+        flowhq: "Оптический поток в высоком качестве: точнее на краях и руках, сборка дольше." };
+      const smooth = h("div.retime", {},
+        nat ? h("button.btn.wide" + (Math.abs(cur - nat) < 1e-3 && !c.curve ? ".on" : ".primary"), { "data-natural": "1", onclick: () => set(nat) }, h("b", {}, `Естественное слоумо ×${String(Math.round(nat * 1000) / 1000).replace(".", ",")}`), h("small", {}, `снято ${mf} к/с — каждый кадр настоящий`)) : null,
+        ...segRow("Обработка кадров", [["nearest", "Повтор"], ["blend", "Смешивание"], ["flow", "Поток"], ["flowhq", "Поток+"]], im,
+          (k) => setc(() => { delete c.smooth; if (k === "nearest") delete c.interp; else c.interp = k; }), "interp", (slowNow || im !== "nearest") ? IM_HINT[im] : null),
+        ...(fastNow || c.shutter ? segRow("Смаз при ускорении", [["0", "Нет"], ["180", "180°"], ["360", "360°"]], String(c.shutter || 0),
+          (k) => setc(() => { if (k === "0") delete c.shutter; else c.shutter = +k; }), "shutter", "Как выдержка камеры: кадры исходника усредняются — движение смазывается, а не скачет. Видно в готовом видео.") : []),
+        ...segRow("Звук", [["keep", "Голос как есть"], ["natural", "Натуральный"], ["mute", "Без звука"]], c.pitch || "keep",
+          (k) => setc(() => { if (k === "keep") delete c.pitch; else c.pitch = k; }), "pitch", c.pitch === "natural" ? "Как у плёнки: медленнее — ниже, быстрее — выше." : null),
+        h("div.row-btns", {}, h("button.btn.sm" + (c.reverse ? ".on" : ""), { "data-reverse": "1", onclick: () => setc(() => { if (c.reverse) delete c.reverse; else c.reverse = true; }) }, "⟲ Обратный ход"),
+          h("button.btn.sm", { "data-freeze": "1", onclick: freezeHere }, "❚❚ Стоп-кадр здесь")),
+        c.reverse ? h("p.hint", {}, "В превью обратный ход идёт по кадрам и без звука, в готовом видео — плавно, звук задом наперёд.") : null,
+        ...(!mf ? segRow("Снято с частотой (к/с)", [["24", "24"], ["25", "25"], ["30", "30"], ["50", "50"], ["60", "60"], ["120", "120"]], "",
+          (k) => setc(() => { (P.media[c.media] ||= {}).fps = +k; }), "srcfps", "Скажите, с какой частотой снят клип, — появится «Естественное слоумо».") : []),
+        ...segRow("Частота ролика (к/с)", [["", "Как съёмка"], ["24", "24"], ["25", "25"], ["30", "30"], ["50", "50"], ["60", "60"]], String(P.fps || ""),
+          (k) => setc(() => { if (k) P.fps = +k; else delete P.fps; }), "fps"));
       if (mode === 0) {
         side.replaceChildren(head("Скорость", (cur !== 1 || c.curve) && (() => set(1))), tabs, info, smooth,
           h("div.tiles", {}, [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((v) => h("button" + (!c.curve && Math.abs(cur - v) < 1e-6 ? ".on" : ""), { onclick: () => set(v) }, String(v).replace(".", ",") + "×"))),

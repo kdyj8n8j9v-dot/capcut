@@ -185,10 +185,20 @@ async function run(label, viewport, scale) {
   const T0 = await ed(() => window.__ed.total()), L0 = await ed(() => { const c = window.__ed.P.clips[0]; return c.out - c.in; });
   await ed(() => window.__ed.seek(0.2));
   await tool("speed"); await page.click(".panel .tiles >> text=0,5×");
-  await page.click(".panel [data-smooth]");
-  ok(await ed(() => window.__ed.P.clips[0].smooth === true && window.__ed.job().timeline[0].smooth === true && !!document.querySelector(".clip-sm")), "«Плавное слоумо» включается у клипа и уходит сборщику");
-  await page.click(".panel [data-smooth]");
+  await page.click('.panel [data-interp="flow"]');
+  ok(await ed(() => window.__ed.P.clips[0].interp === "flow" && window.__ed.job().timeline[0].interp === "flow" && !!document.querySelector(".clip-sm")), "обработка кадров «Поток» (плавное слоумо) у клипа и в задании");
+  await page.click('.panel [data-interp="blend"]'); await page.click('.panel [data-pitch="natural"]');
+  ok(await ed(() => { const j = window.__ed.job().timeline[0]; return j.interp === "blend" && j.pitch === "natural"; }), "«Смешивание» кадров и «Натуральный» звук уходят сборщику");
+  await page.click('.panel [data-srcfps="50"]');
+  await page.click('.panel [data-fps="25"]');
+  await page.click('.panel [data-natural]');
+  ok(await ed(() => window.__ed.P.clips[0].speed === 0.5 && window.__ed.job().fps === 25), "снято 50 к/с, ролик 25 к/с: «Естественное слоумо ×0,5» одним касанием");
+  await shot("9b2-retime");
+  await page.click('.panel [data-interp="nearest"]'); await page.click('.panel [data-pitch="keep"]'); await page.click('.panel [data-fps=""]');
   await page.click(".panel .tiles >> text=2×");
+  await page.click('.panel [data-shutter="180"]');
+  ok(await ed(() => window.__ed.job().timeline[0].shutter === 180), "смаз при ускорении (выдержка 180°)");
+  await page.click('.panel [data-shutter="0"]');
   ok(Math.abs(await ed(() => window.__ed.total()) - (T0 - L0 / 2)) < 0.02 && await ed(() => window.__ed.P.clips[0].speed) === 2, "скорость 2×: клип стал вдвое короче на таймлайне");
   await shot("9b-speed");
   await page.click(".panel .seg >> text=Кривая"); await page.click(".tiles.curves >> text=Герой");
@@ -253,6 +263,21 @@ async function run(label, viewport, scale) {
   await page.click('[aria-label="Отменить"]');   // «Без звука» отменяется стрелкой
   ok(await ed(() => !window.__ed.job().timeline.some((s) => s.mute)), "«Без звука» отменяется");
   await ed(() => { for (const c of window.__ed.P.clips) delete c.volume; });
+  // стоп-кадр и обратный ход (Скорость)
+  if (!(await page.locator("nav.clipbar:not([hidden])").count())) await page.locator(".tl-track .clip").nth(1).click();
+  await page.click("nav.clipbar [data-tool=speed]");
+  const nc0 = await ed(() => window.__ed.P.clips.length), tt0 = await ed(() => window.__ed.total());
+  await ed(() => { const i = window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel); window.__ed.seek(window.__ed.startOf(i) + 0.5); });
+  await page.click(".panel [data-freeze]");
+  const fz = await ed(() => ({ n: window.__ed.P.clips.length, f: window.__ed.P.clips.filter((c) => c.freeze != null).length, j: window.__ed.job().timeline.filter((s) => s.freeze != null).length, T: window.__ed.total() }));
+  ok(fz.f === 1 && fz.j === 1 && fz.n >= nc0 + 1 && Math.abs(fz.T - tt0 - 1) < 0.05, `стоп-кадр 1 с встал под линией (ролик ${tt0.toFixed(1)} → ${fz.T.toFixed(1)} с)`);
+  await page.click('[aria-label="Отменить"]');
+  ok(await ed(() => window.__ed.P.clips.length) === nc0, "стоп-кадр отменяется одной стрелкой");
+  if (!(await page.locator("nav.clipbar:not([hidden])").count())) await page.locator(".tl-track .clip").nth(1).click();
+  if (!(await page.locator(".panel [data-reverse]").count())) await page.click("nav.clipbar [data-tool=speed]");
+  await page.click(".panel [data-reverse]");
+  ok(await ed(() => window.__ed.job().timeline.some((s) => s.reverse)) && Math.abs(await ed(() => window.__ed.total()) - tt0) < 0.02, "обратный ход: длина та же, уходит сборщику");
+  await page.click(".panel [data-reverse]");
   // стабилизация: движение камеры считает сборщик (здесь — подставной), потом сила — сразу в превью
   if (!(await page.locator("nav.clipbar:not([hidden])").count())) await page.locator(".tl-track .clip").nth(1).click();
   await page.click("nav.clipbar [data-tool=stab]");

@@ -49,9 +49,12 @@ const interp = (xs, ys, x) => {
 // длина клипа на таймлайне
 export const clipLen = (c) => (c.curve ? table(c).out[N] : (c.out - c.in) / (c.speed || 1));
 // секунда исходника для момента local от начала клипа на таймлайне
-export const srcAt = (c, local) => c.in + (c.curve ? interp(table(c).out, table(c).src, local) : local * (c.speed || 1));
+// стоп-кадр (c.freeze — секунда исходника) стоит на месте; обратный ход (c.reverse) идёт от конца куска к началу
+const fwdSrc = (c, local) => c.in + (c.curve ? interp(table(c).out, table(c).src, local) : local * (c.speed || 1));
+export const srcAt = (c, local) => (c.freeze != null ? c.freeze : c.reverse ? c.out - (fwdSrc(c, local) - c.in) : fwdSrc(c, local));
 // момент на таймлайне (от начала клипа) для секунды исходника
-export const outAt = (c, src) => (c.curve ? interp(table(c).src, table(c).out, src - c.in) : (src - c.in) / (c.speed || 1));
+const fwdOut = (c, src) => (c.curve ? interp(table(c).src, table(c).out, src - c.in) : (src - c.in) / (c.speed || 1));
+export const outAt = (c, src) => (c.freeze != null ? 0 : fwdOut(c, c.reverse ? c.in + (c.out - src) : src));
 // скорость в момент local (для playbackRate в превью)
 export const rateAt = (c, local) => (c.curve ? speedAt(c.curve, (srcAt(c, local) - c.in) / Math.max(1e-6, c.out - c.in)) : c.speed || 1);
 // таблица для сборщика: [[секунда исходника, секунда ролика], …] от начала клипа

@@ -145,9 +145,55 @@ def warp_mid(a, b, flows, t):
     return out * 0.5
 
 
-def smooth_frames(src, times, src_fps):
-    """«Плавное слоумо»: a frame for every wanted source time (s from the take's start); between two real frames —
-    an in-between one by optical flow, close to a real frame (≤8 % of a frame step) — the real one"""
+def pair_flow_hq(a, b):
+    """«Высокое качество»: поток на копии до 1920 px (DIS MEDIUM с уточнением)"""
+    h, w = a.shape[:2]
+    k = min(1.0, 1920.0 / w)
+    sw, sh = max(8, int(w * k)), max(8, int(h * k))
+    g = [cv2.resize(cv2.cvtColor((f * 255).astype(np.uint8), cv2.COLOR_RGB2GRAY), (sw, sh), interpolation=cv2.INTER_AREA) for f in (a, b)]
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    dis.setVariationalRefinementIterations(10)
+    f01, f10 = dis.calc(g[0], g[1], None), dis.calc(g[1], g[0], None)
+    # проверка «туда-обратно»: где поток не сходится (перекрытие) — там берём одну сторону, а не смесь двух искажений
+    X, Y = np.meshgrid(np.arange(sw, dtype=np.float32), np.arange(sh, dtype=np.float32))
+    back = cv2.remap(f10, X + f01[..., 0], Y + f01[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    occ = (np.linalg.norm(f01 + back, axis=-1) > 1.5).astype(np.float32)
+    occ = cv2.GaussianBlur(occ, (0, 0), 2)
+    up = lambda f: cv2.resize(f, (w, h), interpolation=cv2.INTER_LINEAR) / k
+    return up(f01), up(f10), cv2.resize(occ, (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
+
+
+def warp_mid_hq(a, b, flows, t):
+    f01, f10, occ = flows
+    X, Y = _grid(*a.shape[:2])
+    rm = lambda img, fx, fy: cv2.remap(img, X + fx, Y + fy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    wa = rm(a, -t * f01[..., 0], -t * f01[..., 1]) * 0.5 + rm(a, t * f10[..., 0], t * f10[..., 1]) * 0.5
+    wb = rm(b, (1 - t) * f01[..., 0], (1 - t) * f01[..., 1]) * 0.5 + rm(b, -(1 - t) * f10[..., 0], -(1 - t) * f10[..., 1]) * 0.5
+    mix = (1 - t) * wa + t * wb
+    side = wa if t < 0.5 else wb
+    return mix * (1 - occ) + side * occ
+
+
+GAMMA = 2.2   # смешивание и смаз — в линейном свете (как свет на матрице), иначе тёмные «призраки»
+lin = lambda x: np.power(np.clip(x, 0, 1), GAMMA)
+unlin = lambda x: np.power(np.clip(x, 0, 1), 1 / GAMMA)
+
+
+def reversed_frames(path, t0, t1, w, h, sf, chunk=0.5):
+    """кадры исходника [t0, t1) в обратном порядке: куски по 0.5 с с конца (весь клип в памяти не держим)"""
+    e = t1
+    while e > t0 + 1e-6:
+        a = max(t0, e - chunk)
+        part = [f.astype(np.float16) for f in decode(path, a, e - a, w, h, sf)]
+        for f in reversed(part):
+            yield f.astype(np.float32)
+        e = a
+
+
+def retime_frames(src, times, sf, fo, mode="nearest", shutter=0.0):
+    """Кадры ролика по времени исходника (как Retime в Resolve). src — кадры исходника подряд (sf к/с),
+    times — время исходника (с от начала) для каждого кадра ролика. mode: nearest | blend | flow | flowhq.
+    shutter — выдержка (доля: 0.5 = 180°): при ускорении усредняются кадры исходника в окне [p − s·r/2, p + s·r/2]."""
     it, buf, got, flows = iter(src), {}, 0, (None, None)
 
     def frame(i):
@@ -158,26 +204,45 @@ def smooth_frames(src, times, src_fps):
                 break
             buf[got] = f
             got += 1
-        for old in [k for k in buf if k < i - 1]:
-            del buf[old]
         return buf.get(i)
     last = None
-    for ts in times:
-        q = max(0.0, ts * src_fps - 0.5)
-        i, f = int(q), q - int(q)
+    for k, ts in enumerate(times):
+        dt = abs((times[k + 1] - ts) if k + 1 < len(times) else (ts - times[k - 1]) if k else 1 / fo)
+        r = dt * sf   # кадров исходника на один кадр ролика
+        p = max(0.0, ts * sf - 0.5)
+        lo = int(p - shutter * r / 2) - 1
+        for old in [q for q in buf if q < lo - 1]:
+            del buf[old]
+        if shutter > 0 and shutter * r > 1.5:   # смаз движения при ускорении
+            a0, a1 = p - shutter * r / 2, p + shutter * r / 2
+            acc, wsum = None, 0.0
+            for i in range(int(math.floor(a0 + 0.5)), int(math.floor(a1 + 0.5)) + 1):
+                f = frame(max(0, i))
+                if f is None:
+                    break
+                wgt = min(a1, i + 0.5) - max(a0, i - 0.5)   # доля кадра внутри окна
+                if wgt <= 0:
+                    continue
+                acc = lin(f) * wgt if acc is None else acc + lin(f) * wgt
+                wsum += wgt
+            if acc is not None:
+                last = unlin(acc / wsum).astype(np.float32)
+                yield last
+                continue
+        i, f = int(p), p - int(p)
         a, b = frame(i), frame(i + 1)
-        if a is None:   # past the end of the source: the last frame again
+        if a is None:
             if last is not None:
                 yield last
             continue
-        if b is None or f < 0.08:
-            last = a
-        elif f > 0.92:
-            last = b
+        if mode == "nearest" or b is None or r >= 0.95 or f < 0.08 or f > 0.92:
+            last = a if (b is None or f < 0.5) else b
+        elif mode == "blend":
+            last = unlin((1 - f) * lin(a) + f * lin(b)).astype(np.float32)
         else:
             if flows[0] != i:
-                flows = (i, pair_flow(a, b))
-            last = warp_mid(a, b, flows[1], f).astype(np.float32)
+                flows = (i, pair_flow_hq(a, b) if mode == "flowhq" else pair_flow(a, b))
+            last = (warp_mid_hq if mode == "flowhq" else warp_mid)(a, b, flows[1], f).astype(np.float32)
         yield last
 
 
@@ -282,8 +347,13 @@ def build_audio(project, out_wav):
         path = clip_path(clips[s["clip"]])
         inputs += ["-i", str(path)]
         d = seg_len(s)
-        vol = 0.0 if s.get("mute") else float(s.get("volume", 1.0))
-        if has_audio(path) and s.get("map"):   # speed curve: short pieces, each at its own tempo, joined
+        vol = 0.0 if s.get("mute") or s.get("pitch") == "mute" else float(s.get("volume", 1.0))
+        natural = s.get("pitch") == "natural"   # «как плёнка»: быстрее — выше, медленнее — ниже (без сохранения тона)
+        tempo = (lambda v: f"asetrate={48000 * v:.3f},aresample=48000") if natural else atempo
+        rev = ",areverse" if s.get("reverse") else ""
+        if s.get("freeze") is not None or not has_audio(path):   # стоп-кадр или съёмка без звука — тишина той же длины
+            parts.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{d:.6f},{fmt}[a{i}]")
+        elif s.get("map"):   # speed curve: short pieces, each at its own tempo, joined
             m, k = s["map"], 12
             step = max(1, (len(m) - 1) // k)
             pts = m[::step] if m[::step][-1] == m[-1] else m[::step] + [m[-1]]
@@ -291,17 +361,15 @@ def build_audio(project, out_wav):
             for j, ((s0, o0), (s1, o1)) in enumerate(zip(pts, pts[1:])):
                 if o1 - o0 < 1e-3:
                     continue
-                tempo = max(0.1, min(10.0, (s1 - s0) / (o1 - o0)))
-                parts.append(f"[{i}:a]atrim={s['in'] + s0:.6f}:{s['in'] + s1:.6f},asetpts=PTS-STARTPTS,{fmt},{atempo(tempo)}[c{i}_{j}]")
+                tp = max(0.1, min(10.0, (s1 - s0) / (o1 - o0)))
+                parts.append(f"[{i}:a]atrim={s['in'] + s0:.6f}:{s['in'] + s1:.6f},asetpts=PTS-STARTPTS,{fmt},{tempo(tp)}[c{i}_{j}]")
                 pieces.append(f"[c{i}_{j}]")
             parts.append("".join(pieces) + f"concat=n={len(pieces)}:v=0:a=1,atrim=0:{d:.6f},apad=whole_dur={d:.6f},"
                          f"afade=t=in:d={FADE},afade=t=out:st={max(0, d - FADE):.6f}:d={FADE},volume={vol:.4f}[a{i}]")
-        elif has_audio(path):
-            parts.append(f"[{i}:a]atrim={s['in']:.6f}:{s['out']:.6f},asetpts=PTS-STARTPTS,{fmt},"
-                         + (atempo(spd(s)) + "," if spd(s) != 1 else "") +
+        else:
+            parts.append(f"[{i}:a]atrim={s['in']:.6f}:{s['out']:.6f},asetpts=PTS-STARTPTS,{fmt}{rev},"
+                         + (tempo(spd(s)) + "," if spd(s) != 1 else "") +
                          f"afade=t=in:d={FADE},afade=t=out:st={max(0, d - FADE):.6f}:d={FADE},volume={vol:.4f}[a{i}]")
-        else:  # take without sound (screen recording, drone): silence of the same length
-            parts.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{d:.6f},{fmt}[a{i}]")
     # takes joined one by one: a dissolve (xfade) crossfades the sound over its length, a plain cut just follows
     chain = "[a0]"
     for i in range(1, len(segs)):
@@ -557,7 +625,8 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
             fr = {**fr, "scale": float(fr.get("scale", 1) or 1) * fs, "x": float(fr.get("x", 0) or 0) + fx,
                   "y": float(fr.get("y", 0) or 0) + fy, "rot": float(fr.get("rot", 0) or 0) + frr}
     if seg.get("stab"):   # стабилизация: поправка из приложения (app/js/stab.mjs), после кадра — в точках исходника
-        ts = seg["in"] + (map_src(seg["map"], t) if seg.get("map") else t * spd(seg))
+        ts = (map_src(seg["map"], t) if seg.get("map") else t * spd(seg))
+        ts = float(seg["freeze"]) if seg.get("freeze") is not None else (seg["out"] - ts if seg.get("reverse") else seg["in"] + ts)
         framed = cv2.warpAffine(frame, stab_matrix(G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h), seg["stab"], ts, frame.shape[1], frame.shape[0]),
                                 (out_w, out_h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
     else:
@@ -578,6 +647,8 @@ def render(project, out, draft=False):
     infos = {k: probe(clip_path(clips[k])) for k in dict.fromkeys(s["clip"] for s in segs)}
     first = infos[segs[0]["clip"]]
     fps = first["fps"]
+    if project.get("fps"):   # частота ролика задана в приложении (24/25/30/50/60) — иначе как у первого клипа
+        fps = Fraction(str(project["fps"])).limit_denominator(1001)
     out_w, out_h = output_size(project, first)
     if draft:
         out_w, out_h = out_w // 2 // 2 * 2, out_h // 2 // 2 * 2
@@ -662,11 +733,17 @@ def render(project, out, draft=False):
             k_in, k_out = (xk[si - 1] if si else 0), xk[si]
             n = round(seg_len(seg) * fps)
             sf = float(info["fps"])
-            slow = seg.get("smooth") and (min((s1 - s0) / max(1e-9, o1 - o0) for (s0, o0), (s1, o1) in zip(seg["map"], seg["map"][1:])) if seg.get("map") else spd(seg)) * sf < float(fps) * 0.98
-            if slow:   # «Плавное слоумо»: native source frames, in-between ones by optical flow
+            mode = seg.get("interp") or ("flow" if seg.get("smooth") else "nearest")
+            shutter = float(seg.get("shutter") or 0) / 360.0
+            if seg.get("freeze") is not None:   # стоп-кадр: один кадр исходника на всю длину
+                one = next(decode(clip_path(clips[seg["clip"]]), float(seg["freeze"]), 1.0 / sf, info["w"], info["h"], sf), None)
+                src = (one for _ in range(n)) if one is not None else iter(())
+            elif mode != "nearest" or shutter > 0 or seg.get("reverse"):   # Retime: смешивание, поток, смаз, обратный ход
                 times = [map_src(seg["map"], (k + 0.5) / float(fps)) if seg.get("map") else (k + 0.5) / float(fps) * spd(seg) for k in range(n)]
-                src = exactly(smooth_frames(decode(clip_path(clips[seg["clip"]]), seg["in"], seg["out"] - seg["in"] + 0.2, info["w"], info["h"], sf),
-                                            times, sf), n)
+                path = clip_path(clips[seg["clip"]])
+                frames = reversed_frames(path, seg["in"], seg["out"], info["w"], info["h"], sf) if seg.get("reverse") \
+                    else decode(path, seg["in"], seg["out"] - seg["in"] + 0.2, info["w"], info["h"], sf)
+                src = exactly(retime_frames(frames, times, sf, float(fps), mode, shutter), n)
             elif seg.get("map"):   # speed curve: native source frames, picked along the curve
                 src = curve_frames(decode(clip_path(clips[seg["clip"]]), seg["in"], seg["out"] - seg["in"], info["w"], info["h"]),
                                    seg["map"], n, float(fps), float(info["fps"]))

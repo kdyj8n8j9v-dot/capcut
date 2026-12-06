@@ -1,5 +1,5 @@
 """Движение камеры для стабилизации: по лёгкой копии (30 к/с) — сдвиг, поворот и масштаб между соседними кадрами.
-  python3 worker/motion.py <копия.mp4> <out.motion.json>
+  python3 worker/motion.py <копия.mp4> <out.motion.json> [частота оригинала, напр. 50/1]
 Выход: {"v":1, "fps":30, "w":…, "h":…, "m":[[dx, dy, da, ds], …]} — для кадра i движение от кадра i−1 к i:
 dx, dy — доли ширины/высоты кадра, da — поворот (радианы, вокруг центра), ds — log масштаба. Сглаживание и поправки
 считает приложение (app/js/stab.mjs) — сила меняется сразу в превью; сборщик получает готовые поправки в задании."""
@@ -23,7 +23,7 @@ def frames(path, w, h):
     p.wait()
 
 
-def main(src, out):
+def main(src, out, src_fps=None):
     info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                                       "-of", "json", src], capture_output=True, text=True, check=True).stdout)["streams"][0]
     W, H = int(info["width"]), int(info["height"])
@@ -61,9 +61,16 @@ def main(src, out):
             a = next((m[j] for j in range(i - 1, -1, -1) if m[j] is not None), [0, 0, 0, 0])
             b = next((m[j] for j in range(i + 1, len(m)) if m[j] is not None), a)
             m[i] = [(x + y) / 2 for x, y in zip(a, b)]
-    json.dump({"v": 1, "fps": 30, "w": W, "h": H, "m": [[round(x, 6) for x in s] for s in m]}, open(out, "w"), separators=(",", ":"))
+    sf = None
+    if src_fps:   # частота оригинала (копия всегда 30 к/с): для «Естественного слоумо»
+        try:
+            a, b = (src_fps.split("/") + ["1"])[:2]
+            sf = round(float(a) / float(b), 3) if float(b) else None
+        except ValueError:
+            sf = None
+    json.dump({"v": 1, "fps": 30, "w": W, "h": H, **({"src_fps": sf} if sf else {}), "m": [[round(x, 6) for x in s] for s in m]}, open(out, "w"), separators=(",", ":"))
     print(f"  ✓ движение камеры: {len(m)} кадров")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
