@@ -301,10 +301,10 @@ textarea.txt { font-size: 17px; }
 }
 @media (max-height: 520px) { .panel { height: 170px; } }
 /* строка действий выбранного клипа: «Назад» отделена, «Удалить» — красным */
-.clipbar { background: var(--s2); }
-.clipbar .tool[data-tool=back] { border-right: 1px solid var(--line); border-radius: 0; color: var(--muted); }
+.clipbar, .ctxbar { background: var(--s2); }
+.clipbar .tool[data-tool=back], .ctxbar .tool[data-tool=back] { border-right: 1px solid var(--line); border-radius: 0; color: var(--muted); }
 .clipbar .tool[data-tool=c-delete] { color: var(--danger); }
-@media (max-width: 480px) { .clipbar .tool, .tools .tool { flex: 0 0 auto; padding: 0 7px; } }
+@media (max-width: 480px) { .clipbar .tool, .ctxbar .tool, .tools .tool { flex: 0 0 auto; padding: 0 7px; } }
 .speed-info { margin: 6px 0 8px; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; } .speed-info b { color: var(--text); }
 .curve-box .row-btns { margin-top: 8px; }
 .hud { position: absolute; left: 8px; top: 8px; right: 8px; z-index: 5; pointer-events: none; font: 600 11px/1.35 -apple-system, sans-serif; color: #ffd60a; background: rgba(0,0,0,.6); padding: 4px 8px; border-radius: 8px; font-variant-numeric: tabular-nums; }
@@ -352,3 +352,4 @@ textarea.txt { font-size: 17px; }
 .retime [data-natural] { margin: 8px 0; display: flex; flex-direction: column; align-items: center; gap: 2px; white-space: normal; height: auto; min-height: 48px; padding: 6px 10px; }
 .retime [data-natural] small { font-size: 12px; opacity: .8; font-weight: 400; }
 .clip-rv { position: absolute; left: 58px; bottom: 4px; font-size: 12px; line-height: 18px; padding: 0 5px; border-radius: 6px; background: rgba(0,0,0,.55); color: #ff9f0a; pointer-events: none; }
+.cscope { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 8px; font-size: 13px; color: var(--muted); }

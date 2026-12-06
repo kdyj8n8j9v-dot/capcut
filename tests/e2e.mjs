@@ -24,6 +24,8 @@ async function run(label, viewport, scale) {
   // нажать кнопку нижней строки; если её нет в видимой строке (выбран клип) — сперва «Назад»
   const tool = async (id) => {
     const vis = page.locator(`nav.tools:not([hidden]) [data-tool=${id}]`);
+    const ctxBack = page.locator("nav.ctxbar:not([hidden]) [data-tool=back]");   // выбран текст, наложение, звук, эффект — «‹» к общей строке
+    if (!(await vis.count()) && await ctxBack.count()) await ctxBack.click();
     if (!(await vis.count())) await page.click(await page.locator("nav.clipbar[hidden]").count() ? "nav.tools [data-tool=clip]" : "nav.clipbar [data-tool=back]");
     await page.click(`nav.tools:not([hidden]) [data-tool=${id}]`);
   };
@@ -412,7 +414,7 @@ async function run(label, viewport, scale) {
   await ed(() => window.__ed.subApi.clearSel());
   const wi = await ed(() => window.__ed.lines.findIndex((l) => l.words.length > 1));
   await page.locator(".sub").nth(wi).click();
-  await page.click(".scope >> text=Изменить только одно слово");
+  await page.click('.scope [data-scope="word"]');
   await page.locator(".scope .wchip").first().click();
   ok(await ed(() => window.__ed.subApi.scope()) === "word", "можно выбрать одно слово");
   await page.click(".panel .tabs >> text=Цвет");
@@ -434,7 +436,7 @@ async function run(label, viewport, scale) {
   ok(await page.evaluate((wi) => window.__ed.lines[wi].end, wi) > e0 + 0.05, "и удлиняется за край");
   await page.evaluate((wi) => window.__ed.seek(window.__ed.lines[wi].start + 0.3), wi); await page.waitForTimeout(300);
   await shot("7g2-layers");
-  await page.locator(".scope .check").click();
+  await page.click('.scope [data-scope="all"]');
   ok(await ed(() => window.__ed.subApi.scope()) === "all", "галочка возвращает режим «все субтитры»");
   ok(await page.locator(".sub i.ain").count() > 0, "на плашках субтитров видна длительность анимации");
   // облако — отдельный объект на своей дорожке
@@ -478,10 +480,10 @@ async function run(label, viewport, scale) {
   ok(ok2.n === 2 && ok2.a === 0.3 && ok2.b === 0.7 && ok2.kf === 2, `ключи у наложения: размер ${ok2.a} → ${ok2.b}, ◆ на плашке`);
   await shot("10k-ovkeys");
   await ed(() => { delete window.__ed.P.overlays[0].keys; window.__ed.seek(window.__ed.P.overlays[0].start + 0.5); });
-  await page.click(".panel .tabs >> text=Анимация"); await page.click(".tiles >> text=Прыжок");
-  await page.click(".panel .tabs >> text=Маска"); await page.click(".panel .tiles >> text=Круг");
+  await page.click("nav.ctxbar:not([hidden]) [data-tool=o-anim]"); await page.click(".tiles >> text=Прыжок");
+  await page.click("nav.ctxbar:not([hidden]) [data-tool=o-mask]"); await page.click(".panel .tiles >> text=Круг");
   ok(await ed(() => window.__ed.P.overlays[0].in === "pop" && window.__ed.P.overlays[0].mask?.shape === "ellipse"), "у наложения своя анимация и маска");
-  await page.click(".panel .tabs >> text=Вид"); await page.click(".panel .tiles >> text=Осветление"); await page.waitForTimeout(250);
+  await page.click("nav.ctxbar:not([hidden]) [data-tool=o-view]"); await page.click(".panel .tiles >> text=Осветление"); await page.waitForTimeout(250);
   const ob = await page.evaluate(() => { const b = document.querySelector("canvas.blend:not([hidden])"); return { m: window.__ed.P.overlays[0].blend, css: b && getComputedStyle(b).mixBlendMode, job: window.__ed.job().overlays[0].blend }; });
   ok(ob.m === "screen" && ob.css === "screen" && ob.job === "screen", "режим смешивания наложения: «Осветление» в превью и у сборщика");
   await shot("10l-blend");
@@ -503,12 +505,13 @@ async function run(label, viewport, scale) {
   await page.click('.panel-head >> text=Готово');
   await tool("text");   // одно касание — текст уже стоит здесь
   await page.waitForFunction(() => window.__ed.P.texts.length === 1 && document.querySelector(".tx.sel"));
+  ok(await page.locator("nav.ctxbar:not([hidden]) [data-tool=t-font]").count() === 1 && await page.locator("nav.tools:not(.ctxbar):not([hidden]) [data-tool=media]").count() === 0, "выбран текст: внизу его строка (Стиль, Шрифт, Цвет, Анимация, Копия)");
   await page.fill("textarea.txt", "ЗАГОЛОВОК\nвторая строка");
   const tx0 = await ed(() => window.__ed.P.texts[0]);
   await ed(() => window.__ed.seek(window.__ed.P.texts[0].start + 1)); await page.waitForTimeout(300);
   ok(tx0.text === "ЗАГОЛОВОК\nвторая строка" && await alphaAt(0.5, 0.3) >= 0, "титр добавлен, текст правится, Enter — новая строка");
   const subs0 = await ed(() => JSON.stringify(window.__ed.P.subs.style));
-  await page.click(".panel .tabs >> text=Стили"); await page.click('.presets [aria-label="Неон"]'); await page.waitForTimeout(200);
+  await page.click("nav.ctxbar:not([hidden]) [data-tool=t-style]"); await page.click('.presets [aria-label="Неон"]'); await page.waitForTimeout(200);
   ok(await ed(() => window.__ed.P.texts[0].style.glow) > 0 && await ed(() => JSON.stringify(window.__ed.P.subs.style)) === subs0, "стиль титра меняется, субтитры не задеты");
   await page.waitForFunction(() => !window.__ed.playing, null, { timeout: 8000 });
   const vb3 = await page.locator(".view canvas").first().boundingBox();
@@ -522,12 +525,12 @@ async function run(label, viewport, scale) {
   ok(tk.n === 2 && tk.y1 > tk.y0 + 0.2 && tk.kf === 2, `ключи у текста: место ${tk.y0?.toFixed(2)} → ${tk.y1?.toFixed(2)}, ◆ на плашке`);
   ok(await ed(() => window.__ed.job().subs.lines.some((l) => l.keys?.length === 2)), "ключи текста уходят сборщику");
   await ed(() => { delete window.__ed.P.texts[0].keys; });
-  await page.click(".panel .tabs >> text=Анимация"); await page.click(".panel .seg >> text=Появление"); await page.click(".panel .tiles.anim button[aria-label='Печать']");
+  await page.click("nav.ctxbar:not([hidden]) [data-tool=t-anim]"); await page.click(".panel .seg >> text=Появление"); await page.click(".panel .tiles.anim button[aria-label='Печать']");
   ok(await ed(() => window.__ed.P.texts[0].style.in) === "type", "у титра своя анимация");
   await ed(() => window.__ed.seek(window.__ed.P.texts[0].start + 1.5)); await page.waitForTimeout(300);
   await shot("7l-text");
   // «Копия» текста — одной кнопкой
-  await page.click(".panel-head .copy-obj");
+  await page.click("nav.ctxbar:not([hidden]) [data-tool=dup]");
   ok(await ed(() => window.__ed.P.texts.length === 2 && window.__ed.P.texts[1].start > window.__ed.P.texts[0].start && window.__ed.txtSel === window.__ed.P.texts[1].id), "«Копия» текста встаёт после него и выбрана");
   await page.click('[aria-label="Отменить"]');
   // эффекты: касание — эффект здесь; вспышка белит кадр, тряска двигает кадр, всё уходит сборщику
@@ -553,12 +556,14 @@ async function run(label, viewport, scale) {
   const jf = await ed(() => window.__ed.job().effects);
   ok(jf?.length === 1 && jf[0].kind === "shake" && jf[0].amount === 1.2, "эффект и его сила уходят сборщику");
   await shot("7m-fx");
-  await page.click(".panel-head .copy-obj");
+  await page.click("nav.ctxbar:not([hidden]) [data-tool=dup]");
   ok(await ed(() => window.__ed.P.effects.length) === 2, "«Копия» эффекта");
   await page.click('[data-tool="delete"]');
   ok(await ed(() => window.__ed.P.effects.length) === 1 && await page.locator(".fx-tiles [data-fx=leak]").count() === 1, "эффект удаляется, видно все эффекты");
-  await page.locator(".tl-fx .fx").first().click(); await page.click('[data-tool="fx"]');   // выбран эффект: «Эффекты» ещё раз — снова список
-  ok(await page.locator(".fx-tiles [data-fx=leak]:not(.on)").count() === 1 && !(await page.locator(".panel-head .copy-obj").count()), "«Эффекты» при выбранном эффекте — снова все эффекты");
+  await page.locator(".tl-fx .fx").first().click();
+  ok(await page.locator("nav.ctxbar:not([hidden]) [data-tool=f-edit]").count() === 1 && await page.locator("nav.ctxbar:not([hidden]) [data-tool=dup]").count() === 1, "выбран эффект: внизу его строка (Эффект, Копия)");
+  await page.click("nav.ctxbar:not([hidden]) [data-tool=back]"); await page.click('[data-tool="fx"]');   // «‹» и «Эффекты» — снова список
+  ok(await page.locator(".fx-tiles [data-fx=leak]:not(.on)").count() === 1, "«‹» и «Эффекты» — снова все эффекты");
   await page.click('.fx-tiles [data-fx="leak"]'); await ed(() => window.__ed.pause());
   await ed(() => window.__ed.seek(window.__ed.P.effects[1].start + 1)); await page.waitForTimeout(250);
   const bl = await page.evaluate(() => { const b = document.querySelector("canvas.blend:not([hidden])"); return b && getComputedStyle(b).mixBlendMode; });

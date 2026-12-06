@@ -158,6 +158,17 @@ export async function openEditor(P, onExit) {
     tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("cvol", "sound", "Громкость", () => openPanel("cvol")),
     tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("mask", "mask", "Маска", () => openPanel("mask")),
     tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("c-dup", "copy", "Копия", duplicate));
+  // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
+  const ctxBars = {
+    text: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("t-style", "magic", "Стиль", () => openText(0)),
+      tool("t-font", "type", "Шрифт", () => openText(2)), tool("t-color", "color", "Цвет", () => openText(3)), tool("t-anim", "speed", "Анимация", () => openText(4)), tool("dup", "copy", "Копия", copyObj)),
+    overlay: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("o-view", "crop", "Вид", () => openOv(0)),
+      tool("o-anim", "speed", "Анимация", () => openOv(1)), tool("o-mask", "mask", "Маска", () => openOv(2)), tool("dup", "copy", "Копия", copyObj)),
+    sound: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("s-vol", "sound", "Громкость", () => openObj("sound")),
+      tool("s-duck", "sound", "Под голос", toggleDuck), tool("dup", "copy", "Копия", copyObj)),
+    fx: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("f-edit", "fx", "Эффект", () => openObj("fx")), tool("dup", "copy", "Копия", copyObj)),
+    cloud: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("cl-edit", "cloud", "Облако", () => openObj("cloud")), tool("dup", "copy", "Копия", copyObj)),
+  };
   const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab"]);
   const acts = h("div.acts", {}, h("button.round.act", { "data-tool": "split", onclick: split, "aria-label": "Разрезать" }, icon("split", 20)), h("button.round.act.act-del", { "data-tool": "delete", onclick: remove, "aria-label": "Удалить" }, icon("trash", 18)),
     // ключевые кадры кадра клипа под линией: поставить / убрать ключ здесь
@@ -172,7 +183,7 @@ export async function openEditor(P, onExit) {
       h("div.zoom", {}, acts, h("button.round", { onclick: () => zoom(1 / 1.5), "aria-label": "Мельче" }, icon("zoomout", 18)),
         h("button.round", { onclick: () => zoom(1.5), "aria-label": "Крупнее" }, icon("zoomin", 18)))),
     h("div.tl", {}, h("div.tl-grab", { title: "Потяните, чтобы изменить высоту дорожек" }), scroll, h("div.tl-head")),
-    tools, clipBar);
+    tools, clipBar, ...Object.values(ctxBars));
   root.replaceChildren(ed);
 
   function syncBar() {
@@ -181,14 +192,16 @@ export async function openEditor(P, onExit) {
     empty.hidden = !none; canvas.hidden = over.hidden = guideBtn.hidden = fullBtn.hidden = none;
     fsPlay.replaceChildren(icon(playing ? "pause" : "play", 22)); fsUpd();
     if (full) { if (playing) fsHide(); else fsShow(true); }
-    const clipMode = !!sel && (!panel || CLIP_PANELS.has(panel) || panel === "color");
-    tools.hidden = clipMode; clipBar.hidden = !clipMode;
-    const bar = clipMode ? clipBar : tools;
+    const ok = objKind(), clipMode = !ok && !!sel && (!panel || CLIP_PANELS.has(panel) || panel === "color");
+    tools.hidden = clipMode || !!ok; clipBar.hidden = !clipMode;
+    for (const [k, b] of Object.entries(ctxBars)) b.hidden = k !== ok;
+    const bar = ok ? ctxBars[ok] : clipMode ? clipBar : tools;
     for (const b of [...bar.children, ...acts.children]) {
       const id = b.dataset.tool;
       if (id === "key-add" || id === "key-del") { syncKeys(); continue; }
       if (bar === clipBar && id !== "delete") { b.disabled = false; b.classList.toggle("on", id === panel); continue; }
-      b.disabled = id !== "media" && none || id === "delete" && !sel && !(panel === "cloud" && cloudSel) && !(panel === "fx" && fxSel) && !(panel === "overlay" && ovSel) && !(panel === "sound" && sndSel) && !(panel === "text" && txtSel);
+      if (ok && bar.contains(b)) { b.disabled = false; b.classList.toggle("on", !!panel && b.dataset.tool === objView); continue; }
+      b.disabled = id !== "media" && none || id === "delete" && !sel && !ok;
       b.classList.toggle("on", id === panel || id === "fx" && panel === "cloud");
       if (id === panel && b.scrollIntoView && bar.scrollWidth > bar.clientWidth) b.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
@@ -677,7 +690,7 @@ export async function openEditor(P, onExit) {
     const tot = total(), len = Math.min(o.end - o.start, Math.max(0.5, tot));
     o.start = Math.max(0, Math.min(t, tot - len)); o.end = Math.min(tot, o.start + len);
     o.layer = freeLayer(o.start, o.end);
-    P.overlays.push(o); ovSel = o.id; loadOv(o);
+    clearObjSel("overlay"); ovTab = 0; objView = "o-view"; P.overlays.push(o); ovSel = o.id; loadOv(o);
     if (panel !== "overlay") { panel = "overlay"; requestAnimationFrame(fit); }
     layoutOvs(); syncOv(); draw(); renderPanel(); syncBar(); save();
   }
@@ -706,7 +719,7 @@ export async function openEditor(P, onExit) {
     autoTl(); reveal(ovRow.querySelector(".ov.sel"));
   }
   function selectOverlay(id) {
-    ovSel = id; pause();
+    clearObjSel("overlay"); ovSel = id; pause(); objView = "o-view"; ovTab = 0;
     const o = P.overlays.find((x) => x.id === id);
     if (o && (t < o.start || t >= o.end)) seek(o.start + Math.min(0.3, (o.end - o.start) / 2));
     if (panel !== "overlay") { panel = "overlay"; requestAnimationFrame(fit); }
@@ -774,7 +787,7 @@ export async function openEditor(P, onExit) {
     const tot = total(), start = Math.max(0, Math.min(t, tot - 0.3)), end = Math.min(tot, start + rec.dur);
     const music = rec.dur > 20, x = { id: uid(), audio: rec.key, from: 0, start, end, volume: music ? 0.35 : 1, fadeIn: music ? 1 : 0, fadeOut: music ? 1.5 : 0, duck: music };
     x.layer = freeSndLayer(start, end);
-    P.sounds.push(x); sndSel = x.id; loadSnd(x);
+    clearObjSel("sound"); objView = "s-vol"; P.sounds.push(x); sndSel = x.id; loadSnd(x);
     if (panel !== "sound") { panel = "sound"; requestAnimationFrame(fit); }
     layoutSnds(); renderPanel(); syncBar(); save();
   }
@@ -793,7 +806,7 @@ export async function openEditor(P, onExit) {
     autoTl(); reveal(sndRow.querySelector(".sn.sel"));
   }
   function selectSound(id) {
-    sndSel = id; pause();
+    clearObjSel("sound"); sndSel = id; pause(); objView = "s-vol";
     const x = P.sounds.find((y) => y.id === id);
     if (x && (t < x.start || t >= x.end)) seek(x.start);
     if (panel !== "sound") { panel = "sound"; requestAnimationFrame(fit); }
@@ -828,7 +841,7 @@ export async function openEditor(P, onExit) {
     const tot = total(), start = Math.max(0, Math.min(t, tot - 0.5)), end = Math.min(tot, start + 3);
     const x = { id: uid(), text: "Текст", start, end, style: { ...TEXT_DEFAULT } };
     x.layer = freeTxtLayer(start, end);
-    P.texts.push(x); txtSel = x.id; loadFont(TEXT_DEFAULT.font);
+    clearObjSel("text"); openSubsTab(0); objView = null; P.texts.push(x); txtSel = x.id; loadFont(TEXT_DEFAULT.font);
     if (panel !== "text") { panel = "text"; requestAnimationFrame(fit); }
     layoutTexts(); draw(); renderPanel(); syncBar(); save();
     requestAnimationFrame(() => { const ta = side.querySelector("textarea.txt"); if (ta) { ta.focus(); ta.select(); } });
@@ -845,7 +858,7 @@ export async function openEditor(P, onExit) {
     autoTl(); reveal(txtRow.querySelector(".tx.sel"));
   }
   function selectText(id) {
-    txtSel = id; pause();
+    clearObjSel("text"); txtSel = id; pause(); objView = null;
     const x = P.texts.find((y) => y.id === id);
     if (x && (t < x.start || t >= x.end)) seek(x.start + Math.min(0.5, (x.end - x.start) / 2));
     if (panel !== "text") { panel = "text"; requestAnimationFrame(fit); }
@@ -925,22 +938,22 @@ export async function openEditor(P, onExit) {
   }
   // ——— облака: отдельные объекты на своей дорожке
   let cloudSel = null;
-  const layoutClouds = spanRow(cloudRow, () => P.clouds, () => cloudSel, (id) => { cloudSel = id; }, "cl", () => "Облако", "cloud");
+  const layoutClouds = spanRow(cloudRow, () => P.clouds, () => cloudSel, (id) => { clearObjSel("cloud"); cloudSel = id; objView = "cl-edit"; }, "cl", () => "Облако", "cloud");
   function addCloud() {
     begin(); pause();
     const start = Math.min(t, Math.max(0, total() - 0.5)), c = { id: uid(), start, end: Math.min(total(), start + 3), ...CLOUD_DEFAULT, y: subStyle().y };
-    P.clouds.push(c); cloudSel = c.id; fxSel = null;
+    clearObjSel("cloud"); P.clouds.push(c); cloudSel = c.id; objView = "cl-edit";
     if (panel !== "cloud") { panel = "cloud"; requestAnimationFrame(fit); }
     layoutClouds(); draw(); renderPanel(); syncBar(); save();
   }
   function removeCloud() { begin(); P.clouds = P.clouds.filter((c) => c.id !== cloudSel); cloudSel = null; layoutClouds(); draw(); renderPanel(); syncBar(); save(); }
   // ——— эффекты: своя дорожка (вспышка, затемнение, зерно, блик, тряска…)
   let fxSel = null;
-  const layoutFx = spanRow(fxRow, () => P.effects, () => fxSel, (id) => { fxSel = id; }, "fx", (f) => fxName(f.kind), "fx");
+  const layoutFx = spanRow(fxRow, () => P.effects, () => fxSel, (id) => { clearObjSel("fx"); fxSel = id; objView = "f-edit"; }, "fx", (f) => fxName(f.kind), "fx");
   function addFx(kind) {
     begin(); pause();
     const tot = total(), d = FX_LEN[kind] || 3, start = Math.max(0, Math.min(t, tot - 0.3)), f = { id: uid(), kind, start, end: Math.min(tot, start + d), amount: 1 };
-    P.effects.push(f); fxSel = f.id;
+    clearObjSel("fx"); P.effects.push(f); fxSel = f.id; objView = "f-edit";
     if (panel !== "fx") { panel = "fx"; requestAnimationFrame(fit); }
     layoutFx(); draw(); renderPanel(); syncBar(); save();
     if (!playing && f.end - f.start > 0.2) { stopAt = f.end; play(); }   // сразу показать, как выглядит
@@ -1268,13 +1281,30 @@ export async function openEditor(P, onExit) {
 
   // ——— выбор клипа: внизу появляются его действия, открытая панель клипа сразу показывает его
   function selectClip(id) {
-    sel = id; trSel = null; pause();
+    clearObjSel(null); sel = id; trSel = null; pause();
     const i = P.clips.findIndex((c) => c.id === id), a = startOf(i), b = a + len(P.clips[i]);
     if (t < a || t >= b - 0.02) seek(a + Math.min(0.05, (b - a) / 2));   // линию — в начало клипа, чтобы видеть, что меняем
     if (panel && !CLIP_PANELS.has(panel) && panel !== "color") panel = null;
     if (panel === "transition") panel = null;
     renderPanel(); layout(); syncBar(); requestAnimationFrame(fit);
   }
+  // какой объект выбран (его строка внизу): текст, наложение, звук, эффект, облако — пока открыта его панель или никакая
+  function objKind() {
+    const m = { text: txtSel, overlay: ovSel, sound: sndSel, fx: fxSel, cloud: cloudSel };
+    if (panel && m[panel]) return panel;
+    if (!panel) for (const k of ["text", "overlay", "sound", "fx", "cloud"]) if (m[k]) return k;
+    return null;
+  }
+  let objView = null;   // какая кнопка строки объекта сейчас открыта
+  function clearObjSel(keep) {
+    if (keep !== "text") txtSel = null; if (keep !== "overlay") ovSel = null; if (keep !== "sound") sndSel = null;
+    if (keep !== "fx") fxSel = null; if (keep !== "cloud") cloudSel = null; if (keep) sel = null;
+  }
+  function unselectObj() { clearObjSel(null); panel = null; objView = null; layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); renderPanel(); syncBar(); requestAnimationFrame(fit); }
+  function openObj(p, view) { objView = view || ({ sound: "s-vol", fx: "f-edit", cloud: "cl-edit" })[p]; if (panel !== p) { panel = p; requestAnimationFrame(fit); } renderPanel(); syncBar(); }
+  function openText(i) { openSubsTab(i); openObj("text", ["t-style", , "t-font", "t-color", "t-anim"][i]); }
+  function openOv(i) { ovTab = i; openObj("overlay", ["o-view", "o-anim", "o-mask"][i]); }
+  function toggleDuck() { const x = P.sounds.find((y) => y.id === sndSel); if (!x) return; begin(); x.duck = !x.duck; layoutSnds(); syncSnd(); renderPanel(); save(); toast(x.duck ? "Приглушается, когда говорят" : "Не приглушается"); }
   function unselect() {
     sel = null; trSel = null;
     if (CLIP_PANELS.has(panel)) panel = null;
@@ -1327,15 +1357,15 @@ export async function openEditor(P, onExit) {
   // «Копия» выбранного текста, наложения, звука, облака, эффекта: встаёт сразу после него (или на свободный ряд)
   function copyObj() {
     const kinds = { text: [P.texts, txtSel], overlay: [P.overlays, ovSel], sound: [P.sounds, sndSel], cloud: [P.clouds, cloudSel], fx: [P.effects, fxSel] };
-    const [list, id] = kinds[panel] || [];
+    const kind = objKind() || panel, [list, id] = kinds[kind] || [];
     const o = list && list.find((x) => x.id === id); if (!o) return;
     begin(); pause();
     const b = JSON.parse(JSON.stringify(o)), ln = o.end - o.start, tot = total();
     b.id = uid(); b.start = Math.max(0, Math.min(o.end, tot - ln)); b.end = Math.min(tot, b.start + ln);
-    if (panel === "text") { b.layer = freeTxtLayer(b.start, b.end); P.texts.push(b); txtSel = b.id; layoutTexts(); }
-    else if (panel === "overlay") { b.layer = freeLayer(b.start, b.end); P.overlays.push(b); ovSel = b.id; loadOv(b); layoutOvs(); syncOv(); }
-    else if (panel === "sound") { b.layer = freeSndLayer(b.start, b.end); P.sounds.push(b); sndSel = b.id; loadSnd(b); layoutSnds(); }
-    else if (panel === "cloud") { P.clouds.push(b); cloudSel = b.id; layoutClouds(); }
+    if (kind === "text") { b.layer = freeTxtLayer(b.start, b.end); P.texts.push(b); txtSel = b.id; layoutTexts(); }
+    else if (kind === "overlay") { b.layer = freeLayer(b.start, b.end); P.overlays.push(b); ovSel = b.id; loadOv(b); layoutOvs(); syncOv(); }
+    else if (kind === "sound") { b.layer = freeSndLayer(b.start, b.end); P.sounds.push(b); sndSel = b.id; loadSnd(b); layoutSnds(); }
+    else if (kind === "cloud") { P.clouds.push(b); cloudSel = b.id; layoutClouds(); }
     else { P.effects.push(b); fxSel = b.id; layoutFx(); }
     seek(b.start + Math.min(0.3, ln / 2)); draw(); renderPanel(); syncBar(); save();
     toast("Копия — сразу после");
@@ -1425,11 +1455,12 @@ export async function openEditor(P, onExit) {
     sel = b.id; layout(); seek(t); save();
   }
   function remove() {
-    if (panel === "overlay" && ovSel) return removeOverlay();
-    if (panel === "sound" && sndSel) return removeSound();
-    if (panel === "text" && txtSel) return removeText();
-    if (panel === "cloud" && cloudSel) return removeCloud();
-    if (panel === "fx" && fxSel) return removeFx();
+    const ok = objKind();
+    if (ok === "overlay") return removeOverlay();
+    if (ok === "sound") return removeSound();
+    if (ok === "text") return removeText();
+    if (ok === "cloud") return removeCloud();
+    if (ok === "fx") return removeFx();
     const i = P.clips.findIndex((c) => c.id === sel);
     if (i < 0) return;
     begin(); pause();
@@ -1517,11 +1548,9 @@ export async function openEditor(P, onExit) {
     ed.classList.toggle("tall", panel === "subs" && !!P.subs);
     requestAnimationFrame(autoTl);
     if (!panel) return side.replaceChildren();
-    // у выбранного текста, наложения, звука, облака, эффекта в шапке — «Копия» (удалить — корзина у ▶, одна на всё)
-    const copyable = { text: txtSel, overlay: ovSel, sound: sndSel, cloud: cloudSel, fx: fxSel }[panel];
+    // «Копия» и «Удалить» выбранного объекта — в его строке внизу и корзиной у ▶ (одно место на всё)
     const head = (title, onReset) => h("div.panel-head", {}, h("b", {}, title),
       h("div", {}, onReset && h("button.link", { onclick: onReset }, "Сбросить"),
-        copyable && h("button.link.copy-obj", { onclick: copyObj }, icon("copy", 15), "Копия"),
         h("button.link.strong", { onclick: () => openPanel(panel) }, "Готово")));
     if (panel === "frame") {
       const c = target(); shown = c?.id;
@@ -1558,7 +1587,9 @@ export async function openEditor(P, onExit) {
       const cur = () => S.grade || P.grade, look = own ? (cc.grade ? cc.look : P.look) : P.look;
       const g = new Proxy({}, { get: (_, k) => cur()[k], set: (_, k, v) => { if (own && !cc.grade) { cc.grade = JSON.parse(JSON.stringify(P.grade)); if (P.look) cc.look = { ...P.look }; layout(); } S.grade[k] = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v; return true; }, has: (_, k) => k in cur() });
       const tabs = ["Пресеты", ...GROUPS.map((x) => x[0]), "Оттенки"];
-      const scope = cc ? h("div.seg.cscope", {}, ["Весь ролик", "Этот клип"].map((n, i) => h("button" + (colorScope === i ? ".on" : ""), { onclick: () => { colorScope = i; renderPanel(); } }, n))) : null;
+      // что красим — подписью, а переключить — одной ссылкой (без отдельной вкладки)
+      const scope = cc ? h("div.cscope", {}, h("span", {}, own ? "Красим этот клип" : "Красим весь ролик"),
+        h("button.link", { onclick: () => { colorScope = own ? 0 : 1; renderPanel(); } }, own ? "Весь ролик" : "Только этот клип")) : null;
       let body;
       if (colorTab === 0) {
         const lk = look && LOOKS.find((x) => x[0] === look.id);
@@ -1575,7 +1606,7 @@ export async function openEditor(P, onExit) {
           ...["Тон", "Насыщенность", "Светлота"].map((label, i) => slider(label, () => (cur().hsl?.[b] || [0, 0, 0])[i], (v) => { g.hsl = g.hsl || {}; arr()[i] = v; }))];
       }
       // «Сбросить»: у ролика — без цвета; у клипа — снова как у ролика
-      side.replaceChildren(head("Цвет", () => { begin(); if (own) { delete cc.grade; delete cc.look; layout(); } else { P.grade = {}; delete P.look; } renderPanel(); draw(); save(); }),
+      side.replaceChildren(head(own ? "Цвет · этот клип" : "Цвет", () => { begin(); if (own) { delete cc.grade; delete cc.look; layout(); } else { P.grade = {}; delete P.look; } renderPanel(); draw(); save(); }),
         scope,
         h("div.seg.scroll", {}, tabs.map((n, i) => h("button" + (i === colorTab ? ".on" : ""), { onclick: () => { colorTab = i; renderPanel(); } }, n))),
         h("div.sliders", {}, body), h("p.hint", {}, own ? (cc.grade ? "У этого клипа свой цвет; остальные — по цвету ролика. «Сбросить» вернёт ему цвет ролика." : "Сейчас клип в цвете ролика. Любая правка здесь даст ему свой цвет.")
@@ -1786,9 +1817,8 @@ export async function openEditor(P, onExit) {
           slider("Растушёвка края", () => o.mask.feather, (v) => { o.mask.feather = v; }, { min: 0, max: 0.5, def: MASK_DEFAULT.feather }),
           slider("Поворот маски", () => o.mask.rot, (v) => { o.mask.rot = v; }, { min: -180, max: 180, step: 1, def: 0, show: (v) => Math.round(v) + "°" }),
           h("button.check" + (m.invert ? ".on" : ""), { onclick: () => ch(() => { o.mask.invert = !m.invert; }) }, h("i", {}, m.invert ? icon("check", 14) : null), "Наоборот: убрать то, что внутри")] : [])];
-      side.replaceChildren(head("Наложение"),
+      side.replaceChildren(head("Наложение · " + ["Вид", "Анимация", "Маска"][ovTab]),
         h("div.ov-name", {}, icon(o.kind === "video" ? "film" : "photo", 16), h("span", {}, ovName(o))),
-        h("div.seg.scroll.tabs", {}, ["Вид", "Анимация", "Маска"].map((n, i) => h("button" + (i === ovTab ? ".on" : ""), { onclick: () => { ovTab = i; renderPanel(); } }, n))),
         h("div.sliders", {}, body.filter(Boolean)));
     } else if (panel === "cloud") {
       const c = P.clouds.find((x) => x.id === cloudSel);
@@ -1937,21 +1967,24 @@ export async function openEditor(P, onExit) {
   const ptrs = new Map(); let g0 = null;
   canvas.addEventListener("pointerdown", (e) => {
     if (full) return;   // на полном экране видео только смотрим
-    const cl = panel === "cloud" && P.clouds.find((x) => x.id === cloudSel);
+    const cl = objKind() === "cloud" && P.clouds.find((x) => x.id === cloudSel);
     const mk = panel === "mask" && target()?.mask;
-    if (panel === "overlay" && ptrs.size === 0) {   // выбрать наложение пальцем прямо на видео
+    const free = !panel;   // без панели касание по видео выбирает наложение или текст под пальцем (иначе — пуск/пауза)
+    if ((panel === "overlay" || free) && ptrs.size === 0) {   // выбрать наложение пальцем прямо на видео
       const r = canvas.getBoundingClientRect(), hit = ovAt(P.overlays, t, r.width, r.height, e.clientX - r.left, e.clientY - r.top, ovSize);
       if (hit && hit.id !== ovSel) selectOverlay(hit.id);
     }
-    if (panel === "text" && ptrs.size === 0) {   // выбрать титр пальцем: ближайший к точке из видимых сейчас
+    if ((panel === "text" || free) && ptrs.size === 0) {   // выбрать титр пальцем: ближайший к точке из видимых сейчас
       const r = canvas.getBoundingClientRect(), px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
       let best = null, bd = 0.12;
       for (const x of P.texts) if (t >= x.start && t < x.end) { const st = normStyle({ ...TEXT_DEFAULT, ...x.style }), d = Math.hypot((px - st.x) * 0.5, py - st.y); if (d < bd) { bd = d; best = x; } }
       if (best && best.id !== txtSel) selectText(best.id);
     }
-    const tx = panel === "text" && P.texts.find((x) => x.id === txtSel && t >= x.start && t < x.end);
-    const ov = panel === "overlay" && P.overlays.find((x) => x.id === ovSel && t >= x.start && t < x.end);
-    const mode = panel === "frame" ? "frame" : tx ? "txt" : ov ? "ov" : mk ? "mask" : cl ? "cloud" : panel === "subs" && P.subs?.on && lines.length ? "subs" : null;
+    const ok = objKind();   // выбранный объект двигается пальцем и без открытой панели
+    const tx = ok === "text" && P.texts.find((x) => x.id === txtSel && t >= x.start && t < x.end);
+    const ov = ok === "overlay" && P.overlays.find((x) => x.id === ovSel && t >= x.start && t < x.end);
+    const clipFree = !panel && !ok && !!sel && !target()?.keys?.length;   // (с ключами кадр правится в «Кадре»)   // выбран клип, панели нет — его кадр двигается пальцем, касание без движения — пуск
+    const mode = panel === "frame" || clipFree ? "frame" : tx ? "txt" : ov ? "ov" : mk ? "mask" : cl ? "cloud" : panel === "subs" && P.subs?.on && lines.length ? "subs" : null;
     if (!mode) { if (ptrs.size === 0) toggle(); return; }
     const c = mode === "frame" ? target() : null; if (mode === "frame" && !c) return;
     canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e);
@@ -2000,7 +2033,7 @@ export async function openEditor(P, onExit) {
     if (!ptrs.delete(e.pointerId)) return;
     const g = g0; if (!ptrs.size) g0 = null;
     if (ptrs.size) return;
-    if ((g?.mode === "subs" || g?.mode === "cloud") && !g.moved) return toggle();
+    if ((g?.mode === "subs" || g?.mode === "cloud" || (g?.mode === "frame" && panel !== "frame")) && !g.moved) return toggle();
     if ((g?.mode === "ov" || g?.mode === "txt") && !g.moved) return;
     renderPanel(); save();
   };

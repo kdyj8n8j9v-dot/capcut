@@ -219,16 +219,23 @@ export function subsPanel(api) {
   const cut = (x) => (x.length > 26 ? x.slice(0, 25) + "…" : x);
   const info = !sel.length ? "Нажмите на субтитр на дорожке внизу" : wordMode ? `Слово: «${cut(P.words[api.word.key][api.word.idx].text)}»` : one ? `Выбрано: «${cut(one.raw)}»` : `Выбрано субтитров: ${sel.length}`;
   const scopeBox = h("div.scope", {},
-    h("button.check" + (api.all ? ".on" : ""), { onclick: () => api.setAll(!api.all) }, h("i", {}, api.all ? icon("check", 14) : null), "Менять все субтитры сразу"),
+    // что меняем — одним рядом: все субтитры / выбранные на дорожке / одно слово (вместо галочки и ссылки внутри)
+    h("div.seg.scope-seg", {}, [["all", "Все"], ["sel", "Выбранные"], ["word", "Одно слово"]].map(([k, n]) =>
+      h("button" + ((api.all ? "all" : wordMode || wordsOpen ? "word" : "sel") === k ? ".on" : ""), { "data-scope": k, onclick: () => {
+        if (k === "all") { wordsOpen = false; return api.setAll(true); }
+        wordsOpen = k === "word"; if (k === "sel" && api.word) api.setWord(null);
+        if (api.all) api.setAll(false); else rerender();
+      } }, n))),
+    !api.all && wordsOpen && !one ? h("p.hint", {}, "Нажмите на строку субтитров на дорожке — появятся её слова.") : null,
     !api.all && h("div.scope-info", {}, h("span", {}, info), own && h("button.link", { onclick: () => change(() => api.resetOwn()) }, "Вернуть общий вид")),
     !api.all && sel.length > 0 && !wordMode && h("div.layers", {}, h("small.muted", {}, "Слой"),
       [0, 1, 2, 3].map((n) => h("button" + ((sel[0].layer | 0) === n ? ".on" : ""), { onclick: () => change(() => api.setLayer(n)), "aria-label": "Слой " + (n + 1) }, n + 1)),
       h("small.muted", {}, sel[0].layer ? "поверх" : "основной")),
     !api.all && one && (wordsOpen || wordMode
       ? h("div.wrow", {}, P.words[one.key].slice(one.i0, one.i1 + 1).map((w, k) => h("button.wchip.sm" + (api.word && api.word.idx === one.i0 + k ? ".on" : ""), { onclick: () => api.setWord(api.word && api.word.idx === one.i0 + k ? null : one.i0 + k) }, w.text)))
-      : one.i1 > one.i0 && h("button.link.sm", { onclick: () => { wordsOpen = true; rerender(); } }, "Изменить только одно слово")));
-  if (api.kind === "text") return [head("Текст"), ...(api.top || []),
-    h("div.seg.scroll.tabs", {}, TABS.map((n, i) => allowed.includes(i) && h("button" + (i === tab ? ".on" : ""), { onclick: () => { tab = i; rerender(); } }, n))),
+      : null));
+  // у текста разделы выбираются кнопками строки внизу (Стиль, Шрифт, Цвет, Анимация) — без вкладок внутри
+  if (api.kind === "text") return [head("Текст · " + (tab === 0 ? "Стиль" : TABS[tab])), ...(api.top || []),
     h("div.sliders", {}, body), ...(api.bottom || [])];
   return [head("Субтитры"), scopeBox,
     h("div.seg.scroll.tabs", {}, TABS.map((n, i) => allowed.includes(i) && h("button" + (i === tab ? ".on" : ""), { onclick: () => { tab = i; rerender(); } }, n))),
