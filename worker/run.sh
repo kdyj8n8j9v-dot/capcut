@@ -78,7 +78,8 @@ PY
   track)
     # слежение за точкой для стабилизации по объекту: задание (точка, секунда, размер) — в MEGA «jobs/<номер>.json»
     req="$arg"; case "$req" in *[!A-Za-z0-9]*|"") echo "плохой номер задания" >&2; exit 2 ;; esac
-    mkdir -p work; mega-get "$STUDIO/jobs/$req.json" "work/$req.job.json" >/dev/null
+    bash scripts/cloud.sh status >/dev/null   # вход в MEGA (без него mega-get — «Not logged in»)
+    mkdir -p work; mega-get "$STUDIO/jobs/$req.json" "work/$req.job.json" >/dev/null || { echo "задание слежения не найдено в MEGA" >&2; exit 1; }
     f=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["file"])' "work/$req.job.json")
     name=$(bash scripts/cloud.sh list | python3 worker/find.py "$f"); [ -n "$name" ] || { echo "в MEGA «$IN» нет такого файла" >&2; exit 1; }
     echo "::add-mask::$name"; echo "::add-mask::${name%.*}"; stem="${name%.*}"
