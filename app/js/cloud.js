@@ -47,7 +47,8 @@ const real = {
       } catch (e) { opening = null; throw new Error(explain(e)); }
     })();
   },
-  async refresh() { if (st) { try { await st.reload(true); } catch (e) { throw new Error(explain(e)); } } else await this.open(); },
+  // дерево заново: иначе megajs оставляет в списке удалённые и не видит переименованные
+  async refresh() { if (st) { try { st.files = {}; await st.reload(true); } catch (e) { throw new Error(explain(e)); } } else await this.open(); },
   async folder(path, create) {
     const s = await this.open();
     let f = s.root;

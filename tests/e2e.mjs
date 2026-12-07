@@ -730,9 +730,11 @@ async function run(label, viewport, scale) {
   // очистка списка «Медиа»: один файл — только с устройства, потом весь список — из MEGA (в Корзину)
   await tool("media"); await page.waitForSelector(".lib .item >> text=Съёмка 1.mov");
   await page.click('.lib .item-x[aria-label="Убрать Съёмка 1.mov"]'); await page.click("[data-clean-local]");
-  await page.waitForFunction(() => [...document.querySelectorAll(".lib .item")].some((i) => i.textContent.includes("Съёмка 1") && !i.textContent.includes("на устройстве")), null, { timeout: 10000 });
-  ok(await page.evaluate(() => Object.keys(window.__fakeFiles).some((k) => k === "Исходники/Съёмка 1.mov")), "«Убрать с устройства»: копия убрана, оригинал в MEGA остался");
+  await page.waitForSelector(".lib [data-show-hidden]", { timeout: 10000 });
+  ok(await page.evaluate(() => ![...document.querySelectorAll(".lib .item")].some((i) => i.textContent.includes("Съёмка 1")) && Object.keys(window.__fakeFiles).some((k) => k === "Исходники/Съёмка 1.mov")), "«Убрать из списка»: пропало из списка, оригинал в MEGA остался");
   await shot("5b-clean");
+  await page.click(".lib [data-show-hidden]"); await page.waitForSelector(".lib .item >> text=Съёмка 1.mov");
+  ok(true, "«Показать убранные» возвращает в список");
   await page.click('.lib [data-clean="all"]'); await page.click("[data-clean-cloud]");
   await page.waitForSelector(".sheet >> text=Видео есть в проектах", { timeout: 5000 });   // предупреждает: видео в проектах
   ok(true, "перед удалением из MEGA предупреждает, что видео есть в проектах");

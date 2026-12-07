@@ -15,6 +15,11 @@ const setBusy = (key, text, p) => { text == null ? busy.delete(key) : busy.set(k
 export const busyOf = (key) => busy.get(key);
 
 // Список для окна «Медиа»: файлы MEGA «Исходники» + то, что уже есть на устройстве.
+// убранные из списка «Медиа» (очистка «с устройства»): в MEGA остаются, в списке не видны, пока не понадобятся снова
+const hidden = () => settings.get("hiddenMedia") || [];
+export const hiddenCount = () => hidden().length;
+export function showHidden() { settings.set("hiddenMedia", []); emit(); }
+function hide(key, on) { const h = hidden().filter((k) => k !== key); if (on) h.push(key); settings.set("hiddenMedia", h.slice(-500)); }
 export async function library(refresh) {
   if (refresh) await cloud.refresh();
   const [src, studio, known, have] = await Promise.all([cloud.list(PATHS.in), cloud.list(PATHS.studio), db.all("media"), db.keys("blobs")]);
@@ -29,7 +34,8 @@ export async function library(refresh) {
     byKey.delete(key); out.push(m);
   }
   for (const m of byKey.values()) out.push({ ...m, local: have.includes(m.key) || files.has(m.key), inCloud: !!m.uploaded });
-  return out.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  const hid = new Set(hidden());
+  return out.filter((m) => !hid.has(m.key)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 
 // Очистка списка «Медиа». С устройства: копия, слова, движение камеры, запись — освобождает место (в MEGA всё остаётся).
@@ -42,6 +48,7 @@ export async function forgetLocal(key) {
 // И из MEGA: оригинал из «Исходников» и служебные файлы (копия, слова, движение) — в Корзину MEGA, их можно вернуть.
 export async function removeMedia(m, fromCloud) {
   await forgetLocal(m.key);
+  hide(m.key, !fromCloud);
   if (!fromCloud) return;
   await cloud.trash(PATHS.in, m.name);
   for (const ext of [".proxy.mp4", ".transcript.json", ".motion.json"]) await cloud.trash(PATHS.studio, stem(m.name) + ext).catch(() => {});
@@ -139,6 +146,7 @@ export async function resumePending() {
 // Файл с устройства: превью сразу (если устройство умеет его показать), оригинал — в MEGA «Исходники» для сборщика.
 export async function addFromDevice(file) {
   const key = await nameKey(file.name);
+  hide(key, false);
   files.set(key, file); urls.delete(key);
   let info = null;
   try { info = await probe(await mediaUrl(key)); } catch { files.delete(key); urls.delete(key); }

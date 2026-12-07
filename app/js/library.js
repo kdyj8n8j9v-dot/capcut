@@ -3,7 +3,7 @@ import { h, icon, sheet, toast, fmtSize, fmtTime } from "./ui.js";
 import { cloud } from "./cloud.js";
 import { github } from "./github.js";
 import { ask } from "./ui.js";
-import { library, ensure, addFromDevice, onMedia, busyOf, removeMedia, projectsUsing, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl } from "./media.js";
+import { library, ensure, addFromDevice, onMedia, busyOf, removeMedia, projectsUsing, hiddenCount, showHidden, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl } from "./media.js";
 
 export function openLibrary({ onPick }) {
   let items = null, error = null, picked = [];
@@ -27,13 +27,13 @@ export function openLibrary({ onPick }) {
       let bad = 0;
       for (const m of ms) { try { await removeMedia(m, cloudToo); } catch { bad++; } }
       picked = picked.filter((k) => !ms.some((m) => m.key === k));
-      toast(bad ? `Не удалось удалить: ${bad}` : cloudToo ? "Удалено. В MEGA файлы лежат в Корзине — их можно вернуть 30 дней" : "Копии убраны с устройства. В MEGA всё осталось");
+      toast(bad ? `Не удалось удалить: ${bad}` : cloudToo ? "Удалено. В MEGA файлы лежат в Корзине — их можно вернуть 30 дней" : "Убрано из списка и с устройства. В MEGA всё осталось");
       load(cloudToo);
     };
     const c = sheet(one ? "Убрать видео" : "Очистить список", [
       h("p.muted", {}, `Что сделать с ${what}?`),
-      h("button.btn.wide", { "data-clean-local": "1", onclick: () => run(false) }, "Убрать с устройства"),
-      h("p.hint", {}, "Освободит место на iPad. Оригиналы в MEGA останутся — видео можно снова скачать."),
+      h("button.btn.wide", { "data-clean-local": "1", onclick: () => run(false) }, "Убрать из списка"),
+      h("p.hint", {}, "Пропадёт из списка и освободит место на iPad. Оригиналы в MEGA останутся — их можно вернуть ссылкой «Показать убранные»."),
       h("button.btn.wide.danger", { "data-clean-cloud": "1", onclick: () => run(true) }, "Удалить из MEGA и с устройства"),
       h("p.hint", {}, "Оригиналы и копии уйдут в Корзину MEGA (их можно вернуть в приложении MEGA)."),
       h("button.btn.wide", { onclick: () => c.close() }, "Отмена")]);
@@ -58,10 +58,11 @@ export function openLibrary({ onPick }) {
     if (!cloud.signedIn()) return list.replaceChildren(h("p.muted.pad", {}, "Чтобы видеть свои видео из MEGA, войдите в MEGA в «Настройках» на главном экране."));
     if (!items) return list.replaceChildren(h("p.muted.pad", {}, "Загружаю список…"));
     if (error) return list.replaceChildren(h("p.muted.pad", {}, error));
-    if (!items.length) return list.replaceChildren(h("p.muted.pad", {}, "В папке «Исходники» пока нет видео."));
-    list.replaceChildren(...items.map((m) => h("div.item-row", {}, h("button.item" + (picked.includes(m.key) ? ".picked" : ""), { onclick: () => tap(m) },
+    const nh = hiddenCount(), more = nh ? [h("button.link.pad", { "data-show-hidden": "1", onclick: () => { showHidden(); load(); } }, `Показать убранные (${nh})`)] : [];
+    if (!items.length) return list.replaceChildren(h("p.muted.pad", {}, nh ? "Список пуст." : "В папке «Исходники» пока нет видео."), ...more);
+    list.replaceChildren(...more.slice(0, 0), ...items.map((m) => h("div.item-row", {}, h("button.item" + (picked.includes(m.key) ? ".picked" : ""), { onclick: () => tap(m) },
       icon("film"), h("span.item-main", {}, h("b", {}, m.name), h("small", {}, fmtSize(m.size) + (m.local ? " · на устройстве" : m.proxy ? " · в MEGA" : " · нужна подготовка, около 4 минут"))), state(m)),
-      h("button.item-x", { "aria-label": "Убрать " + m.name, onclick: () => clean([m]) }, icon("close", 16)))));
+      h("button.item-x", { "aria-label": "Убрать " + m.name, onclick: () => clean([m]) }, icon("close", 16)))), ...more);
   }
   async function tap(m) {
     if (busyOf(m.key)) return;
