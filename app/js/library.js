@@ -93,17 +93,25 @@ export function openLibrary({ onPick }) {
 // Окно выбора из MEGA «Исходники»: отметить видео → «Взять»; × — удалить из MEGA (в Корзину MEGA, сразу пропадает из списка).
 export function openMegaPicker({ onPick }) {
   let items = null, error = null, sel = [];
+  const upd = h("button.link", { "data-mega-refresh": "1", onclick: () => load(true) }, "Обновить");
   const list = h("div.list"), take = h("button.btn.primary.wide", { "data-mega-take": "1", onclick: () => { const ms = items.filter((m) => sel.includes(m.key)); s.close(); onPick(ms); } }, "Взять");
   const body = h("div.lib.mega", {},
-    h("div.sec", {}, h("span", {}, "MEGA · Исходники"), h("span.sec-links", {}, h("button.link", { onclick: () => load(true) }, "Обновить"))),
+    h("div.sec", {}, h("span", {}, "MEGA · Исходники"), h("span.sec-links", {}, upd)),
+    cloud.account() ? h("p.hint.pad", {}, "Аккаунт MEGA: " + cloud.account()) : null,
     list, h("div.lib-foot", {}, take));
   const s = sheet("Из MEGA", body, { wide: true });
+  // список — всегда свежий из MEGA (удалили или добавили файл в приложении MEGA — сразу видно); пока идёт — прежний с пометкой
+  let fresh = false;
   async function load(refresh) {
-    error = null; if (refresh || !items) { items = null; render(); }
-    try { items = cloud.signedIn() ? await library(refresh) : []; } catch (e) { error = e.message; items = []; }
+    error = null; fresh = false; render();
+    try {
+      if (!items && cloud.signedIn()) { items = await library(false); render(); }   // сразу то, что уже знаем
+      items = cloud.signedIn() ? await library(true) : []; fresh = true;
+    } catch (e) { error = e.message; items = items || []; }
     render();
   }
   function render() {
+    upd.textContent = fresh || error ? "Обновить" : "Обновляю…";
     take.hidden = !sel.length; take.textContent = sel.length > 1 ? `Взять ${sel.length}` : "Взять";
     if (!cloud.signedIn()) return list.replaceChildren(h("p.muted.pad", {}, "Войдите в MEGA в «Настройках» на главном экране."));
     if (!items) return list.replaceChildren(h("p.muted.pad", {}, "Загружаю список из MEGA…"));
