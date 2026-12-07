@@ -1748,7 +1748,11 @@ export async function openEditor(P, onExit) {
         h("div.sliders", {}, slider("Сила", () => f.amount ?? 1, (v) => { f.amount = v; }, { min: 0.1, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }),
           // «Частота»: разовый эффект повторяется N раз за свою длину, у эффекта с ритмом ритм быстрее или медленнее
           ONE_SHOT.has(f.kind) ? slider("Частота (повторов)", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 1, max: 8, step: 1, def: 1, show: (v) => "×" + v })
-            : slider("Частота", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") })),
+            : slider("Частота", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") }),
+          // «Выстрел»: где вспышка (доли кадра); несколько повторов — очередь
+          ...(f.kind === "shot" ? [slider("Место: влево — вправо", () => f.x ?? 0.5, (v) => { f.x = v; }, { min: 0, max: 1, step: 0.01, def: 0.5, show: (v) => Math.round(v * 100) + " %" }),
+            slider("Место: вверх — вниз", () => f.y ?? 0.55, (v) => { f.y = v; }, { min: 0, max: 1, step: 0.01, def: 0.55, show: (v) => Math.round(v * 100) + " %" })] : [])),
+        ...(f.kind === "shot" ? [h("p.hint", {}, "Поставьте вспышку на дуло ползунками «Место». «Частота (повторов)» больше 1 — очередь выстрелов.")] : []),
         h("button.btn.wide", { onclick: () => { const s0 = f.start; pause(); seek(Math.max(0, s0 - 0.3)); stopAt = f.end + 0.2; play(); } }, icon("play", 16), "Посмотреть"),
         // замена — по кнопке, чтобы ползунки «Сила» и «Частота» всегда были на виду
         fxReplace ? h("div.sl-top", {}, "Заменить на") : h("button.btn.wide", { "data-fx-replace": "1", onclick: () => { fxReplace = true; renderPanel(); } }, "Заменить эффект…"),

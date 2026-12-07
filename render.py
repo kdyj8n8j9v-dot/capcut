@@ -472,7 +472,7 @@ def key_frame(keys, t):
     return dict(zip(names, keys[-1][1:]))
 
 
-ONE_SHOT = {"flash", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"}
+ONE_SHOT = {"flash", "shot", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"}
 
 
 def fx_time(f, t):

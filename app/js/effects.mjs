@@ -9,7 +9,7 @@ export const FX_GROUPS = [["cam", "Камера"], ["light", "Вспышки и 
   ["color", "Цвет и тон"], ["style", "Стиль"], ["retro", "Ретро и плёнка"], ["frame", "Рамки"], ["mirror", "Зеркало и копии"], ["part", "Частицы"]];
 export const EFFECTS = [
   ["kin", "Наезд", "cam"], ["pulse", "Пульс", "cam"], ["zoom", "Наезд-рывок", "cam"], ["shake", "Тряска", "cam"], ["zshake", "Зум-тряска", "cam"], ["kout", "Отъезд", "cam"], ["sway", "Покачивание", "cam"], ["spin", "Вращение", "cam"],
-  ["flash", "Вспышка", "light"], ["flare", "Блик линзы", "light"], ["leak", "Световой блик", "light"], ["strobe", "Стробоскоп", "light"], ["bflash", "Чёрная вспышка", "light"], ["glow", "Сияние", "light"], ["photo", "Фотовспышка", "light"], ["flash2", "Двойная вспышка", "light"], ["cflash", "Цветная вспышка", "light"], ["sweep", "Световая полоса", "light"],
+  ["flash", "Вспышка", "light"], ["shot", "Выстрел", "light"], ["flare", "Блик линзы", "light"], ["leak", "Световой блик", "light"], ["strobe", "Стробоскоп", "light"], ["bflash", "Чёрная вспышка", "light"], ["glow", "Сияние", "light"], ["photo", "Фотовспышка", "light"], ["flash2", "Двойная вспышка", "light"], ["cflash", "Цветная вспышка", "light"], ["sweep", "Световая полоса", "light"],
   ["lpulse", "Пульс света", "light"], ["flicker", "Мерцание", "light"], ["bokeh", "Боке", "light"], ["sparkle", "Блёстки", "light"], ["lightning", "Молния", "light"], ["rays", "Лучи света", "light"], ["spot", "Прожектор", "light"],
   ["out", "В темноту", "fade"], ["in", "Из темноты", "fade"], ["iris", "Диафрагма", "fade"], ["open", "Раскрытие", "fade"], ["tvoff", "Выкл. ТВ", "fade"],
   ["blur", "Размытие", "blur"], ["zblur", "Зум-размытие", "blur"], ["trail", "Шлейф", "blur"], ["mblur", "Смаз", "blur"], ["dreamy", "Дымка", "blur"],
@@ -20,7 +20,7 @@ export const EFFECTS = [
   ["bars", "Кино-полосы", "frame"], ["vignette", "Виньетка", "frame"], ["vf", "Видоискатель", "frame"],
   ["mirror", "Зеркало", "mirror"], ["tri", "Три экрана", "mirror"], ["fish", "Рыбий глаз", "mirror"], ["kaleido", "Калейдоскоп", "mirror"], ["quad", "Четыре экрана", "mirror"],
   ["confetti", "Конфетти", "part"], ["hearts", "Сердечки", "part"], ["snow", "Снег", "part"], ["rain", "Дождь", "part"], ["fireworks", "Салют", "part"]];
-export const FX_LEN = { flash: 0.5, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1, spin: 0.6, lightning: 1.5, iris: 1, open: 1.2, tvoff: 0.6, mblur: 0.6, chroma: 1,
+export const FX_LEN = { flash: 0.5, shot: 0.35, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1, spin: 0.6, lightning: 1.5, iris: 1, open: 1.2, tvoff: 0.6, mblur: 0.6, chroma: 1,
   photo: 0.8, flash2: 0.6, cflash: 1.5, sweep: 1, lpulse: 2, flicker: 1.5 };   // длина по умолчанию, с; остальные — 3 с
 export const fxName = (k) => (EFFECTS.find((x) => x[0] === k) || [, "Эффект"])[1];
 const UNDER = new Set(["vignette", "grain", "bars", "vhs", "old", "snow", "confetti", "sparkle", "hearts", "vf", "spot", "rain", "fireworks"]);   // под текстом; остальные рисующие — поверх всего
@@ -37,7 +37,7 @@ const ss = (u) => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
 const on = (f, t) => t >= f.start && t < f.end;
 // «Частота» (f.rate): у эффектов с ритмом время идёт быстрее/медленнее; разовые (вспышка, рывок, затемнение) повторяются rate раз
 // за свою длину. Возвращает [эффект, время] для расчёта — так считают все функции ниже (и render.py fx_time).
-export const ONE_SHOT = new Set(["flash", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"]);
+export const ONE_SHOT = new Set(["flash", "shot", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"]);
 export function fxTime(f, t) {
   const R = f.rate || 1;
   if (R === 1 || !(t >= f.start && t < f.end)) return [f, t];
@@ -128,6 +128,32 @@ export function drawEffects(ctx, W, H, t0, fx, make, under) {
     if (k === "flash" || k === "out" || k === "in") {
       const al = k === "flash" ? (u < 0.25 ? ss(u / 0.25) : 1 - ss((u - 0.25) / 0.75)) : k === "out" ? ss(u) : 1 - ss(u);
       ctx.globalAlpha = clamp(al * a, 0, 1); ctx.fillStyle = k === "flash" ? "#ffffff" : "#000000"; ctx.fillRect(0, 0, W, H);
+    } else if (k === "shot") {   // выстрел: бело-жёлто-оранжевая вспышка в точке (f.x, f.y), лучи, искры, тёплый свет на кадр
+      const I = u < 0.05 ? ss(u / 0.05) : Math.exp(-(u - 0.05) / 0.16), n = Math.round(((f.start - f0.start) / Math.max(0.01, f.end - f.start)) * 1) + 1;
+      const x = (f.x ?? 0.5) * W, y = (f.y ?? 0.55) * H, R = m * 0.2 * (0.55 + 0.45 * I) * Math.min(1.5, a), sd = 7.3 * n + 0.17 * (f.seed || 0);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = clamp(0.28 * I * a, 0, 1); ctx.fillStyle = "#ffa646"; ctx.fillRect(0, 0, W, H);   // тёплый свет на весь кадр
+      ctx.globalAlpha = clamp(I * Math.min(1, a), 0, 1);
+      const halo = ctx.createRadialGradient(x, y, 0, x, y, R * 2.2);   // ореол
+      halo.addColorStop(0, "rgba(255,190,90,0.9)"); halo.addColorStop(0.35, "rgba(255,120,20,0.45)"); halo.addColorStop(1, "rgba(255,80,0,0)");
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, R * 2.2, 0, W2); ctx.fill();
+      const rot = hs(sd) * W2, np = 5 + Math.floor(hs(sd + 1) * 3);   // лучи-лепестки
+      for (let i = 0; i < np; i++) {
+        const an = rot + (i / np) * W2 + (hs(sd + i + 2) - 0.5) * 0.5, L = R * (1.1 + 1.1 * hs(sd + i + 9)), wd = R * (0.16 + 0.1 * hs(sd + i + 4));
+        const ca = Math.cos(an), sa = Math.sin(an), g = ctx.createLinearGradient(x, y, x + ca * L, y + sa * L);
+        g.addColorStop(0, "rgba(255,255,240,1)"); g.addColorStop(0.3, "rgba(255,225,110,0.95)"); g.addColorStop(0.7, "rgba(255,130,20,0.7)"); g.addColorStop(1, "rgba(255,80,0,0)");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - sa * wd, y + ca * wd); ctx.lineTo(x + ca * L, y + sa * L); ctx.lineTo(x + sa * wd, y - ca * wd); ctx.closePath(); ctx.fill();
+      }
+      const core = ctx.createRadialGradient(x, y, 0, x, y, R);   // ядро: белое → бледно-жёлтое → янтарное → оранжевое
+      core.addColorStop(0, "rgba(255,255,255,1)"); core.addColorStop(0.22, "rgba(255,246,190,1)"); core.addColorStop(0.5, "rgba(255,190,50,0.9)");
+      core.addColorStop(0.8, "rgba(255,110,10,0.5)"); core.addColorStop(1, "rgba(255,80,0,0)");
+      ctx.fillStyle = core; ctx.beginPath(); ctx.arc(x, y, R, 0, W2); ctx.fill();
+      ctx.lineCap = "round"; ctx.strokeStyle = "rgba(255,210,120,1)";   // искры разлетаются
+      for (let i = 0; i < 10; i++) {
+        const an = hs(sd + 40 + i) * W2, d0 = R * (0.5 + 2.4 * u * (0.6 + hs(sd + 60 + i))), d1 = d0 + R * 0.25;
+        ctx.globalAlpha = clamp(I * 0.9 * Math.min(1, a), 0, 1); ctx.lineWidth = Math.max(1, m / 400);
+        ctx.beginPath(); ctx.moveTo(x + Math.cos(an) * d0, y + Math.sin(an) * d0); ctx.lineTo(x + Math.cos(an) * d1, y + Math.sin(an) * d1); ctx.stroke();
+      }
     } else if (k === "photo") {   // фотовспышка: мгновенно белый, потом тёплый спад
       const al = u < 0.06 ? 1 : Math.pow(1 - (u - 0.06) / 0.94, 3);
       ctx.globalAlpha = clamp(al * a, 0, 1); ctx.fillStyle = "#fffaf0"; ctx.fillRect(0, 0, W, H);
