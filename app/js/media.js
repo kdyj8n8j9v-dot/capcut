@@ -220,12 +220,12 @@ const jobDone = (kind, key, detail) => window.dispatchEvent(new CustomEvent("stu
 
 // ——— стабилизация: движение камеры файла (worker/motion.py) — с устройства, иначе из MEGA, иначе просим сборщик (~1–2 мин)
 export const motions = new Map();   // ключ файла → движение (для превью и задания)
-export async function motionOf(key, name, ask) {
-  if (motions.has(key)) return motions.get(key);
-  let t = await db.get("blobs", key + ".motion");
+export async function motionOf(key, name, ask, redo) {
+  if (motions.has(key) && !redo) return motions.get(key);
+  let t = redo ? null : await db.get("blobs", key + ".motion");
   const pull = async () => { try { const x = await cloud.getText(PATHS.studio, stem(name) + ".motion.json"); await db.put("blobs", x, key + ".motion"); return x; } catch { return null; } };
-  if (!t && name) t = await pull();
-  if (!t && name && (ask || jobFor("motion", key))) {   // нажали «Посчитать» — или задача уже идёт (продолжаем ждать её же)
+  if (!t && name && !redo) t = await pull();
+  if (!t && name && (ask || redo || jobFor("motion", key))) {   // нажали «Посчитать» — или задача уже идёт (продолжаем ждать её же)
     await runJob("motion", key, (req) => github.dispatch("motion", { file: "#" + key, req }), { name });
     t = await pull();
     if (t) jobDone("motion", key);

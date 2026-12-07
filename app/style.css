@@ -359,3 +359,15 @@ textarea.txt { font-size: 17px; }
 .item-row { display: flex; align-items: stretch; gap: 4px; } .item-row .item { flex: 1; min-width: 0; }
 .item-x { flex: 0 0 40px; display: flex; align-items: center; justify-content: center; color: var(--muted); border-radius: 10px; }
 .sec-links { display: flex; gap: 16px; } .danger-link { color: var(--danger) !important; }
+/* стабилизация: значок на видео, отчёт с графиком пути */
+.stab-badge { position: absolute; left: 10px; top: 10px; z-index: 4; pointer-events: none; background: rgba(0,0,0,.7); color: #30d158; padding: 5px 10px; border-radius: 10px; font-size: 13px; font-weight: 600; box-shadow: 0 0 0 1px rgba(48,209,88,.6); }
+.stab-badge.before { color: #ffd60a; box-shadow: 0 0 0 1px rgba(255,214,10,.7); }
+.stab-badge.wait { color: var(--muted); box-shadow: none; }
+.stab-report { margin: 10px 0 6px; padding: 10px 12px; border-radius: 14px; background: rgba(48,209,88,.10); box-shadow: inset 0 0 0 1px rgba(48,209,88,.35); }
+.stab-report.warn { background: rgba(255,214,10,.08); box-shadow: inset 0 0 0 1px rgba(255,214,10,.35); }
+.stab-big { font-size: 16px; margin-bottom: 6px; } .stab-report.good .stab-big { color: #30d158; } .stab-report.warn .stab-big { color: #ffd60a; }
+.stab-graph { display: block; width: 100%; height: 96px; border-radius: 8px; background: rgba(0,0,0,.35); }
+.stab-legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin: 6px 0 2px; }
+.stab-legend span::before { content: ""; display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.stab-legend .l-raw::before { background: rgba(255,255,255,.5); } .stab-legend .l-st::before { background: #0a84ff; height: 4px; }
+.hint.warn { color: #ffd60a; }

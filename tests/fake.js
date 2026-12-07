@@ -46,7 +46,7 @@
       if (r.n >= 3 && r.job === "prepare") { files["10 бит/.studio/Съёмка 2.proxy.mp4"] = await sample; }
       if (r.n >= 3 && r.job === "motion") {   // движение камеры: дрожание по синусам, 20 с по 30 кадров
         const m = [...Array(600)].map((_, i) => [0.012 * Math.sin(i * 1.7), 0.009 * Math.cos(i * 2.3), 0.006 * Math.sin(i * 0.9), 0]);
-        for (const f of Object.keys(files)) if (f.endsWith(".proxy.mp4")) files[f.replace(".proxy.mp4", ".motion.json")] = new Blob([JSON.stringify({ v: 1, fps: 30, w: 1080, h: 1920, m })]);
+        for (const f of Object.keys(files)) if (f.endsWith(".proxy.mp4")) files[f.replace(".proxy.mp4", ".motion.json")] = new Blob([JSON.stringify({ v: 2, fps: 30, w: 1080, h: 1920, m, q: m.map(() => 0.8), cuts: [] })]);
       }
       if (r.n >= 3 && r.job === "track" && !files["10 бит/.studio/jobs/" + req + ".track.json"]) {   // слежение: точка качается вокруг выбранной
         const j = JSON.parse(await files["10 бит/.studio/jobs/" + req + ".json"].text()), i0 = Math.round(j.t * 30);

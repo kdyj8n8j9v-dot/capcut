@@ -300,6 +300,21 @@ async function run(label, viewport, scale) {
   const sp1 = await pix();
   const stj = await ed(() => { const i = window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel), s = window.__ed.job().timeline[i].stab; return { lvl: window.__ed.P.clips[i].stab, n: s?.c?.length, z: s?.z, badge: document.querySelectorAll(".clip-st").length }; });
   ok(stj.lvl === "mid" && stj.n > 5 && stj.z > 1 && stj.badge === 1 && sp1 !== sp0, `стабилизация «Средне»: кадр в превью поправлен, увеличен на ${Math.round((stj.z - 1) * 100)} %, поправки ушли сборщику ${JSON.stringify({ ...stj, same: sp1 === sp0 })}`);
+  // индикатор: отчёт «дрожание меньше в N раз», график, значок на видео; «держите — до» показывает кадр без поправки
+  const rep = await page.evaluate(() => ({ big: document.querySelector(".stab-report .stab-big")?.textContent || "", graph: !!document.querySelector(".stab-report canvas.stab-graph"), badge: document.querySelector(".stab-badge:not([hidden])")?.textContent || "" }));
+  ok(/Дрожание (меньше|убрано)/.test(rep.big) && rep.graph && rep.badge.includes("Стабилизация"), "индикатор стабилизации: " + JSON.stringify(rep));
+  await page.locator(".panel [data-stab-compare]").scrollIntoViewIfNeeded();
+  const cmpBox = await page.locator(".panel [data-stab-compare]").boundingBox();
+  await page.mouse.move(cmpBox.x + cmpBox.width / 2, cmpBox.y + cmpBox.height / 2); await page.mouse.down(); await page.waitForTimeout(250);
+  const before = await pix(), bb = await page.evaluate(() => document.querySelector(".stab-badge")?.textContent);
+  await page.mouse.up(); await page.waitForTimeout(250);
+  ok(before === sp0 && bb === "До стабилизации" && (await pix()) === sp1, "«Держите — посмотреть до»: кадр без поправки, отпустили — снова с поправкой " + JSON.stringify({ same0: before === sp0, bb }));
+  await page.click('.panel [data-stab-crop="1.06"]'); await page.waitForTimeout(200);
+  const z6 = await ed(() => { const i = window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel); return window.__ed.job().timeline[i].stab.z; });
+  ok(z6 <= 1.0601, "обрезка краёв 6 %: увеличение не больше 6 % (" + z6 + ")");
+  await page.click('.panel [data-stab-type="tr"]'); await page.waitForTimeout(200);
+  ok(await ed(() => { const i = window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel); return window.__ed.P.clips[i].stabMode === "tr" && window.__ed.job().timeline[i].stab.c.every((q) => q[2] === 0); }), "«Только сдвиг»: поворот не поправляется");
+  await page.click('.panel [data-stab-type="sim"]'); await page.click('.panel [data-stab-crop="1.15"]');
   await shot("9f-stab");
   await page.click('.panel [data-stab="off"]');
   ok(await ed(() => !window.__ed.P.clips.some((c) => c.stab)), "стабилизация выключается");

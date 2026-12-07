@@ -93,6 +93,7 @@ PY
     req="$arg"; mkdir -p work
     bash scripts/cloud.sh status >/dev/null
     if [ "$req" = selftest ]; then
+      echo "Стабилизация на искусственных роликах (tests/stabbench.py):"; python3 tests/stabbench.py mid
       first=$(bash scripts/cloud.sh list | python3 worker/find.py "*"); [ -n "$first" ] || { echo "в «$IN» нет видео" >&2; exit 1; }
       echo "::add-mask::$first"; echo "::add-mask::${first%.*}"
       python3 - "$first" > work/project.json <<'PY'

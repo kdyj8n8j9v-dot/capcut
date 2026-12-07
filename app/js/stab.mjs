@@ -1,112 +1,152 @@
-// Стабилизация: из движения камеры (worker/motion.py — сдвиг, поворот, масштаб между соседними кадрами копии 30 к/с)
-// — поправка на каждый кадр. Путь камеры сглаживается (гаусс, сила — в секундах), поправка = гладкий путь − настоящий;
-// кадр чуть увеличивается (z), чтобы не было видно краёв; если нужно больше STAB_MAX — поправка ослабляется (k).
-// Превью применяет её в gl.js (FS_FRAME uStab), сборщик — render.py stab_matrix (получает готовые числа в задании).
-// Точка исходника для точки кадра: s = c + R(−a)·(p − c − (dx·W, dy·H)) / (e^ls · z)
+// Стабилизация (как в Resolve: анализ → сглаживание пути → поправка кадра с увеличением, прячущим края).
+// Анализ — сборщик: worker/motion.py (движение камеры между соседними кадрами копии 30 к/с: сдвиг, поворот, масштаб,
+// надёжность q, склейки cuts) или worker/track.py (путь выбранного объекта). Здесь — путь, его сглаживание и поправки;
+// сила, режим и обрезка меняются сразу в превью. Превью применяет поправку в gl.js (FS_FRAME uStab), сборщик —
+// render.py stab_matrix (готовые числа в задании). Точка исходника для точки кадра: s = c + R(−a)·(p − c − (dx·W, dy·H)) / (e^ls · z)
+//
+// Как устроено:
+//  1) путь X (камера: накопленное движение, по кускам между склейками; объект: где он в каждом кадре);
+//  2) цель S — сглаженный путь (гаусс σ секунд) или «Как штатив» (стоит на месте);
+//  3) увеличение z — наименьшее, при котором краёв не видно, но не больше выбранной обрезки (crop);
+//  4) если обрезки не хватает, цель на ТРУДНОМ участке подтягивается к настоящему пути ровно настолько, чтобы краёв
+//     не было, и снова сглаживается (так несколько раз) — остальной ролик стабилизирован полностью;
+//  5) режим «Только сдвиг» — поворот и масштаб не трогаются (меньше «плавания» у широкоугольной съёмки).
 export const STAB = [["off", "Выкл", 0], ["low", "Слабо", 0.3], ["mid", "Средне", 0.7], ["high", "Сильно", 1.5], ["lock", "Как штатив", Infinity]];
-// след объекта (worker/track.py: где объект в каждом кадре) → стабилизация, которая держит сам объект (см. trackCorr)
+export const STAB_MODES = [["sim", "Сдвиг и поворот"], ["tr", "Только сдвиг"]];
+export const STAB_CROPS = [[1.06, "6 %"], [1.1, "10 %"], [1.15, "15 %"], [1.25, "25 %"]];
+export const STAB_MAX = 1.15;   // обрезка по умолчанию: не больше 15 %
+export const stabOpt = (c) => ({ crop: (c && c.stabCrop) || STAB_MAX, mode: (c && c.stabMode) || "sim" });
+
+// след объекта (worker/track.py) → источник для stabCorr
 const tcache = new WeakMap();
 export function trackMotion(d) {
   if (!d || !d.p || !d.p.length) return null;
   if (tcache.has(d)) return tcache.get(d);
-  // поворот и масштаб — только у крупного объекта: по маленькой точке они определяются с ошибкой больше самого поворота камеры (замер 12-07)
+  // поворот и масштаб — только у крупного объекта: по маленькой точке они определяются с ошибкой больше самого поворота камеры
   const mo = { track: true, fps: d.fps || 30, w: d.w || 1080, h: d.h || 1920, i0: d.i0 || 0, p: d.p, ok: d.ok || d.p.map(() => 1), rot: d.rot ?? (d.size || 0) >= 0.2 };
   tcache.set(d, mo);
   return mo;
 }
-export const STAB_MAX = 1.15;
-const cache = new WeakMap();
 
-const SOFTER = [8, 4, 2.5, 1.5, 1, 0.7, 0.5, 0.3, 0.15];   // всё мягче, если запаса краёв не хватает
-const gauss = (arr, sig) => {   // сглаживание ряда (края — отражением)
-  const n = arr.length; if (!sig || n < 2) return Float64Array.from(arr);
-  const R = Math.ceil(3 * sig), out = new Float64Array(n), refl = (i) => { while (i < 0 || i >= n) i = i < 0 ? -i - 1 : 2 * n - i - 1; return i; };
-  for (let i = 0; i < n; i++) { let a = 0, w = 0; for (let d = -R; d <= R; d++) { const k = Math.exp(-(d * d) / (2 * sig * sig)); a += k * arr[refl(i + d)]; w += k; } out[i] = a / w; }
+// быстрое гауссово сглаживание: три прохода «скользящего среднего» (края — отражением); O(n) при любой σ
+function gauss(arr, sig) {
+  const n = arr.length; let a = Float64Array.from(arr);
+  if (!sig || n < 2 || sig < 0.3) return a;
+  const r = Math.max(1, Math.round((Math.sqrt(4 * sig * sig + 1) - 1) / 2));   // 3 прохода ширины 2r+1 ≈ гаусс σ
+  const refl = (i) => { while (i < 0 || i >= n) i = i < 0 ? -i - 1 : 2 * n - i - 1; return i; };
+  for (let pass = 0; pass < 3; pass++) {
+    const b = new Float64Array(n); let s = 0;
+    for (let d = -r; d <= r; d++) s += a[refl(d)];
+    for (let i = 0; i < n; i++) { b[i] = s / (2 * r + 1); s += a[refl(i + r + 1)] - a[refl(i - r)]; }
+    a = b;
+  }
+  return a;
+}
+// по кускам между склейками (сглаживание не перетекает через склейку)
+function gaussSeg(arr, sig, segs) {
+  if (segs.length === 1) return gauss(arr, sig);
+  const out = new Float64Array(arr.length);
+  for (const [a, b] of segs) out.set(gauss(arr.subarray(a, b), sig), a);
   return out;
-};
-// Стабилизация по объекту. Объект в кадре i — в точке Pi (поворот Ai, масштаб Li); куда его поставить — Ti (на месте выбора
-// или по сглаженному пути). Поворот и масштаб кадра делаются вокруг центра, поэтому сдвиг считается так, чтобы объект
-// попал в Ti (после общего увеличения z): d = z·(Ti − c − e^ls·R(a)·(Pi − c))  (из s = c + R(−a)·(p − c − d)/(e^ls·z)). Потерянные кадры — по прямой между найденными;
-// путь объекта не сглаживается (иначе вместе с шумом пропала бы и тряска, которую надо убрать).
-function trackCorr(mo, sig) {
-  const n = mo.p.length, W = mo.w, H = mo.h, fps = mo.fps, cx = W / 2, cy = H / 2;
-  const col = (j, scale) => { const v = mo.p.map((q) => q[j] * scale), ok = mo.ok; let last = -1;
-    for (let i = 0; i < n; i++) if (ok[i]) { if (last < 0) for (let q = 0; q < i; q++) v[q] = v[i]; else for (let q = last + 1; q < i; q++) v[q] = v[last] + ((v[i] - v[last]) * (q - last)) / (i - last); last = i; }
-    if (last >= 0) for (let q = last + 1; q < n; q++) v[q] = v[last];
-    return Float64Array.from(v); };   // без сглаживания: слежение точное (доли точки), а сглаживание срезало бы саму тряску
-  const Px = col(0, W), Py = col(1, H), A = mo.rot ? col(2, 1) : new Float64Array(n), L = mo.rot ? col(3, 1) : new Float64Array(n);
-  const i0 = Math.min(n - 1, mo.i0 || 0);
-  let Tx, Ty, Ta, Tl;
-  const target = (sg) => {   // куда ставить объект: «Как штатив» — туда, где выбран; иначе — сглаженный путь (σ секунд)
-    const lock = sg === Infinity, s = Math.max(1, sg * fps);
-    Tx = lock ? Px.map(() => Px[i0]) : gauss(Px, s); Ty = lock ? Py.map(() => Py[i0]) : gauss(Py, s);
-    Ta = lock ? A.map(() => A[i0]) : gauss(A, s); Tl = lock ? L.map(() => L[i0]) : gauss(L, s);
-  };
-  const build = (k, z) => {   // поправки при силе k (0…1) и увеличении z
-    const c = new Float64Array(n * 4); let need = 1;
-    for (let i = 0; i < n; i++) {
-      const a = (Ta[i] - A[i]) * k, ls = (Tl[i] - L[i]) * k, kk = Math.exp(ls) * z, co = Math.cos(a), si = Math.sin(a);
-      // цель — где объект окажется после общего увеличения z (без постоянного сдвига, который съел бы запас краёв)
-      const tx = Px[i] + (Tx[i] - Px[i]) * k, ty = Py[i] + (Ty[i] - Py[i]) * k, ox = Px[i] - cx, oy = Py[i] - cy, el = Math.exp(ls);
-      const dx = z * (tx - cx - el * (co * ox - si * oy)), dy = z * (ty - cy - el * (si * ox + co * oy));
-      c[i * 4] = dx / W; c[i * 4 + 1] = dy / H; c[i * 4 + 2] = a; c[i * 4 + 3] = ls;
-      const e = Math.exp(ls) * z;   // какое увеличение прячет края в этом кадре
-      for (const [qx0, qy0] of [[-cx, -cy], [cx, -cy], [-cx, cy], [cx, cy]]) {
-        const x = qx0 - dx, y = qy0 - dy, qx = (co * x + si * y) / e, qy = (-si * x + co * y) / e;
-        need = Math.max(need, (z * 2 * Math.abs(qx)) / W, (z * 2 * Math.abs(qy)) / H);
-      }
-    }
-    return { c, need };
-  };
-  const fit = (k) => { let z = 1; for (let it = 0; it < 4; it++) z = Math.max(1, build(k, z).need); return z; };
-  // не хватает запаса краёв — сначала разрешаем медленный увод (меньше сглаживание), тряску убираем полностью;
-  // только если и так не помещается — ослабляем всю поправку
-  let k = 1, z;
-  for (const sg of [sig, ...SOFTER.filter((x) => x < sig)]) { target(sg); z = fit(1); if (z <= STAB_MAX) break; }
-  if (z > STAB_MAX) { let lo = 0, hi = 1; for (let it = 0; it < 16; it++) { const mid = (lo + hi) / 2; if (fit(mid) > STAB_MAX) hi = mid; else lo = mid; } k = lo; z = fit(k); }
-  const c = Float32Array.from(build(k, z).c);
-  return { fps, n, z, k, c };
 }
 
-export function stabCorr(mo, level) {
+const cache = new WeakMap();
+export function stabCorr(mo, level, opt) {
   const sig = (STAB.find((x) => x[0] === level) || [])[2];
   if (!mo || !sig) return null;
-  if (mo.track) {
-    let per = cache.get(mo); if (!per) cache.set(mo, (per = {}));
-    return (per[level] ||= trackCorr(mo, sig));
-  }
-  if (!mo.m || !mo.m.length) return null;
+  if (!mo.track && (!mo.m || !mo.m.length)) return null;
+  const o = { crop: STAB_MAX, mode: "sim", ...(opt || {}) }, key = level + "|" + o.crop + "|" + o.mode;
   let per = cache.get(mo); if (!per) cache.set(mo, (per = {}));
-  if (per[level]) return per[level];
-  const n = mo.m.length, fps = mo.fps || 30, W = mo.w || 1080, H = mo.h || 1920;
-  const traj = [0, 1, 2, 3].map((j) => { const a = new Float64Array(n); let acc = 0; for (let i = 0; i < n; i++) { acc += mo.m[i][j] || 0; a[i] = acc; } return a; });
-  const rawFor = (sg) => {   // поправка = гладкий путь − настоящий («Как штатив» — путь стоит на выбранном кадре)
-    const raw = new Float64Array(n * 4);
-    if (sg === Infinity) { const i0 = Math.min(n - 1, mo.i0 || 0); for (let j = 0; j < 4; j++) for (let i = 0; i < n; i++) raw[i * 4 + j] = traj[j][i0] - traj[j][i]; }
-    else for (let j = 0; j < 4; j++) { const g = gauss(traj[j], Math.max(1, sg * fps)); for (let i = 0; i < n; i++) raw[i * 4 + j] = g[i] - traj[j][i]; }
-    return raw;
-  };
-  let raw;
-  // сдвиг умножается на итоговое увеличение zc: при увеличенном кадре тряска в нём тоже больше (иначе оставалось 5–15 % тряски)
-  const need = (k, zc) => {
-    let z = 1;
+  return (per[key] ||= solve(mo, sig, o));
+}
+
+function solve(mo, sig, o) {
+  const fps = mo.fps || 30, W = mo.w || 1080, H = mo.h || 1920, cx = W / 2, cy = H / 2, track = !!mo.track;
+  const n = track ? mo.p.length : mo.m.length, tr = o.mode === "tr";
+  // куски между склейками
+  const cuts = track ? [] : (mo.cuts || []).filter((i) => i > 0 && i < n).sort((a, b) => a - b);
+  const segs = []; { let a = 0; for (const c of cuts) { if (c > a) segs.push([a, c]); a = c; } segs.push([a, n]); }
+  // 1) путь X: 4 ряда — x, y (точки исходника), поворот, log масштаба
+  const X = [0, 1, 2, 3].map(() => new Float64Array(n));
+  if (track) {
+    const ok = mo.ok;
+    const col = (j, scale) => { const v = mo.p.map((q) => q[j] * scale); let last = -1;   // потерянные кадры — по прямой
+      for (let i = 0; i < n; i++) if (ok[i]) { if (last < 0) for (let q = 0; q < i; q++) v[q] = v[i]; else for (let q = last + 1; q < i; q++) v[q] = v[last] + ((v[i] - v[last]) * (q - last)) / (i - last); last = i; }
+      if (last >= 0) for (let q = last + 1; q < n; q++) v[q] = v[last];
+      return Float64Array.from(v); };
+    X[0] = col(0, W); X[1] = col(1, H);
+    if (mo.rot) { X[2] = col(2, 1); X[3] = col(3, 1); }
+  } else {
+    const acc = [0, 0, 0, 0], cutSet = new Set(cuts);
     for (let i = 0; i < n; i++) {
-      const dx = raw[i * 4] * k * W * zc, dy = raw[i * 4 + 1] * k * H * zc, a = raw[i * 4 + 2] * k, e = Math.exp(raw[i * 4 + 3] * k), co = Math.cos(a), si = Math.sin(a);
-      for (const [px, py] of [[-W / 2, -H / 2], [W / 2, -H / 2], [-W / 2, H / 2], [W / 2, H / 2]]) {
-        const x = px - dx, y = py - dy, qx = (co * x + si * y) / e, qy = (-si * x + co * y) / e;
-        z = Math.max(z, (2 * Math.abs(qx)) / W, (2 * Math.abs(qy)) / H);
-      }
+      if (cutSet.has(i)) acc.fill(0);   // после склейки — новый путь
+      const m = mo.m[i] || [0, 0, 0, 0];
+      acc[0] += (m[0] || 0) * W; acc[1] += (m[1] || 0) * H; acc[2] += m[2] || 0; acc[3] += m[3] || 0;
+      for (let j = 0; j < 4; j++) X[j][i] = acc[j];
     }
-    return z;
+  }
+  const useRot = !tr && (!track || mo.rot);
+  // 2) цель
+  const i0 = Math.min(n - 1, Math.max(0, mo.i0 || 0)), lock = sig === Infinity, sg = lock ? 0 : Math.max(1, sig * fps);
+  const smooth = (A, j) => {
+    if (j >= 2 && !useRot) return Float64Array.from(X[j]);   // «Только сдвиг»: поворот и масштаб как есть
+    if (!lock) return gaussSeg(A, sg, segs);
+    const out = new Float64Array(n);   // «Как штатив»: путь стоит (в куске с выбранным кадром — на нём, в остальных — на середине куска)
+    for (const [a, b] of segs) { const v = i0 >= a && i0 < b ? A[i0] : A[(a + b) >> 1]; out.fill(v, a, b); }
+    return out;
   };
-  const fit = (k) => { let z = 1; for (let it = 0; it < 4; it++) z = need(k, z); return z; };
-  // запаса краёв не хватает — сначала мягче (медленный увод остаётся, тряска убирается), потом слабее
-  let k = 1, z;
-  for (const sg of [sig, ...SOFTER.filter((x) => x < sig)]) { raw = rawFor(sg); z = fit(1); if (z <= STAB_MAX) break; }
-  if (z > STAB_MAX) { let lo = 0, hi = 1; for (let it = 0; it < 18; it++) { const mid = (lo + hi) / 2; if (fit(mid) > STAB_MAX) hi = mid; else lo = mid; } k = lo; z = fit(k); }
+  let S = X.map((A, j) => smooth(A, j));
+  // 3) поправка кадра i при цели s и увеличении z; какое увеличение прячет края
+  const corr = (i, s, z, out) => {
+    const a = s[2] - X[2][i], ls = s[3] - X[3][i];
+    let dx, dy;
+    if (track) {   // объект из Pi — в цель (поворот и масштаб кадра — вокруг центра): d = z·(T − c − e^ls·R(a)·(P − c))
+      const co = Math.cos(a), si = Math.sin(a), el = Math.exp(ls), ox = X[0][i] - cx, oy = X[1][i] - cy;
+      dx = z * (s[0] - cx - el * (co * ox - si * oy)); dy = z * (s[1] - cy - el * (si * ox + co * oy));
+    } else { dx = (s[0] - X[0][i]) * z; dy = (s[1] - X[1][i]) * z; }
+    out[0] = dx; out[1] = dy; out[2] = a; out[3] = ls; return out;
+  };
+  const need = (c, z) => {   // увеличение, при котором углы кадра остаются внутри исходника (≤ z — краёв не видно)
+    const co = Math.cos(c[2]), si = Math.sin(c[2]), e = Math.exp(c[3]) * z; let q = 0;
+    for (const [px, py] of [[-cx, -cy], [cx, -cy], [-cx, cy], [cx, cy]]) {
+      const x = px - c[0], y = py - c[1], qx = (co * x + si * y) / e, qy = (-si * x + co * y) / e;
+      q = Math.max(q, (2 * Math.abs(qx)) / W, (2 * Math.abs(qy)) / H);
+    }
+    return q * z;
+  };
+  const s4 = new Float64Array(4), c4 = new Float64Array(4);
+  const at = (i, t, Sx) => { for (let j = 0; j < 4; j++) s4[j] = X[j][i] + t * (Sx[j][i] - X[j][i]); return s4; };
+  const zFor = (Sx) => { let z = 1; for (let it = 0; it < 4; it++) { let q = 1; for (let i = 0; i < n; i++) q = Math.max(q, need(corr(i, at(i, 1, Sx), z, c4), z)); z = q; } return z; };
+  let z = zFor(S), limited = 0;
+  if (z > o.crop) {
+    // 4) обрезки не хватает: на трудных кадрах цель — ближе к настоящему пути (t < 1), потом снова сглаживаем; несколько раз
+    z = o.crop; const t = new Float64Array(n);
+    const project = (Sx) => {
+      const out = X.map((A) => Float64Array.from(A));
+      for (let i = 0; i < n; i++) {
+        let lo = 0, hi = 1;
+        if (need(corr(i, at(i, 1, Sx), z, c4), z) <= z) lo = 1;
+        else for (let k = 0; k < 14; k++) { const mid = (lo + hi) / 2; if (need(corr(i, at(i, mid, Sx), z, c4), z) <= z) lo = mid; else hi = mid; }
+        t[i] = lo; for (let j = 0; j < 4; j++) out[j][i] = X[j][i] + lo * (Sx[j][i] - X[j][i]);
+      }
+      return out;
+    };
+    const sg2 = Math.max(1, (lock ? 0.5 * fps : sg) * 0.5);
+    for (let it = 0; it < 10; it++) { const P = project(S); S = P.map((A, j) => (j >= 2 && !useRot ? A : gaussSeg(A, sg2, segs))); }
+    S = project(S);   // последний раз — без сглаживания: краёв точно не видно
+    for (let i = 0; i < n; i++) if (t[i] < 0.999) limited++;
+  }
   const c = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) { c[i * 4] = raw[i * 4] * k * z; c[i * 4 + 1] = raw[i * 4 + 1] * k * z; c[i * 4 + 2] = raw[i * 4 + 2] * k; c[i * 4 + 3] = raw[i * 4 + 3] * k; }
-  return (per[level] = { fps, n, z, k, c });
+  for (let i = 0; i < n; i++) { corr(i, at(i, 1, S), z, c4); c[i * 4] = c4[0] / W; c[i * 4 + 1] = c4[1] / H; c[i * 4 + 2] = c4[2]; c[i * 4 + 3] = c4[3]; }
+  // для индикатора: дрожание (быстрее ~0,15 с) до и после — по центру кадра, в точках исходника
+  const hf = (A) => { const g = gaussSeg(A, Math.max(1, 0.15 * fps), segs); let s = 0; for (let i = 0; i < n; i++) s += (A[i] - g[i]) ** 2; return Math.sqrt(s / n); };
+  // поворот и масштаб — как сдвиг угла кадра (полудиагональ × угол); в режиме «Только сдвиг» они остаются
+  const R = Math.hypot(cx, cy);
+  const jit = (A, B, C, D) => Math.sqrt(hf(A) ** 2 + hf(B) ** 2 + (hf(C) * R) ** 2 + (hf(D) * R) ** 2);
+  const before = jit(X[0], X[1], X[2], X[3]), after = jit(S[0], S[1], S[2], S[3]);
+  const weak = track ? 1 - mo.ok.reduce((a, b) => a + b, 0) / n : mo.q ? mo.q.filter((x) => x < 0.15).length / n : 0;
+  const info = { before, after, ratio: before / Math.max(after, 1e-3), z, limited: limited / n, weak, cuts: cuts.length, X: [X[0], X[1]], S: [S[0], S[1]] };
+  return { fps, n, z, k: 1 - limited / n, c, info };
 }
 
 // поправка в секунду исходника ts: [dx, dy, a, k], k = e^ls · z (между кадрами копии — по прямой)
