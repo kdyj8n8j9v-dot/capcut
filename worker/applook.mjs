@@ -1,0 +1,33 @@
+// Проверка как у владельца: само приложение (app/js/cloud.js, media.js) в браузере, настоящая MEGA.
+// Вход → список «Из MEGA»; потом «перезапуск» (новая страница, вход из сохранённого сеанса) → снова список.
+// Печатает только размеры и даты (имён файлов в журнал нет). Нужен сервер: python3 tests/serve.py 8765.
+import { createRequire } from "module";
+const { chromium } = createRequire(import.meta.url)("playwright");
+const b = await chromium.launch();
+const page = await b.newPage();
+page.on("console", (m) => { if (m.type() === "error") console.log("  консоль:", m.text().slice(0, 200)); });
+const URL0 = "http://127.0.0.1:8765/app/index.html";
+await page.goto(URL0);
+const look = (label) => page.evaluate(async (label) => {
+  const { cloud, PATHS } = await import("./js/cloud.js");
+  const { library } = await import("./js/media.js");
+  const out = [label];
+  try {
+    const s = await cloud.open();
+    out.push(`  корень: ${(s.root.children || []).length} узлов, без имени: ${(s.root.children || []).filter((c) => !c.name).length}, ключей общих папок: ${Object.keys(s.shareKeys || {}).length}`);
+    const f = await cloud.folder(PATHS.in);
+    out.push(`  «Исходники» найдена: ${!!f}, файлов: ${f ? (f.children || []).length : "-"}`);
+    for (const refresh of [false, true]) {
+      const lib = await library(refresh);
+      out.push(`  список «Из MEGA» (обновить: ${refresh}): ${lib.length} — ` + lib.map((m) => `${Math.round(m.size / 1e6)} МБ ${new Date((m.ts || 0) * 1000).toISOString().slice(0, 10)}${m.proxy ? " копия" : ""}`).join("; "));
+    }
+  } catch (e) { out.push("  ошибка: " + e.message); }
+  return out.join("\n");
+}, label);
+const login = await page.evaluate(async ([e, p]) => { const { cloud } = await import("./js/cloud.js"); try { await cloud.login(e, p); return "вход: ок"; } catch (x) { return "вход: " + x.message; } }, [process.env.MEGA_EMAIL, process.env.MEGA_PASSWORD]);
+console.log(login);
+console.log(await look("После входа:"));
+await page.reload();   // как перезапуск приложения: вход из сохранённого сеанса (fromJSON)
+console.log(await look("После перезапуска:"));
+await page.evaluate(() => localStorage.clear());   // сеанс не оставляем
+await b.close();
