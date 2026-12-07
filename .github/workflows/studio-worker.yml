@@ -54,9 +54,10 @@ jobs:
         name: run
         env: { REQ: "${{ inputs.req }}" }
         run: bash worker/run.sh export-prep "$REQ"
-      # исходники, проект, звук — другим машинам (внутри GitHub, без MEGA); хранится 1 день
+      # исходники, проект, звук — другим машинам (внутри GitHub, без MEGA): только зашифрованными (worker/seal.sh), 1 день
+      - run: bash worker/seal.sh close pack sealed/src.bin
       - uses: actions/upload-artifact@v4
-        with: { name: src, path: "pack/", retention-days: 1, compression-level: 0, include-hidden-files: true }
+        with: { name: src, path: "sealed/src.bin", retention-days: 1, compression-level: 0 }
 
   part:
     needs: prep
@@ -66,16 +67,21 @@ jobs:
       fail-fast: true
       matrix: { i: "${{ fromJSON(needs.prep.outputs.parts) }}" }
     name: "часть ${{ matrix.i }}"
+    env:
+      MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/tools
       - uses: actions/download-artifact@v4
-        with: { name: src, path: pack/ }
+        with: { name: src, path: sealed/ }
       - name: run
         env: { I: "${{ matrix.i }}", N: "${{ needs.prep.outputs.n }}" }
-        run: bash worker/run.sh export-part "$I/$N"
+        run: |
+          bash worker/seal.sh open sealed/src.bin pack
+          bash worker/run.sh export-part "$I/$N"
+          bash worker/seal.sh close parts "sealed/part-$I.bin"
       - uses: actions/upload-artifact@v4
-        with: { name: "part-${{ matrix.i }}", path: "parts/", retention-days: 1, compression-level: 0 }
+        with: { name: "part-${{ matrix.i }}", path: "sealed/part-${{ matrix.i }}.bin", retention-days: 1, compression-level: 0 }
 
   final:
     needs: [prep, part]
@@ -84,13 +90,24 @@ jobs:
     env:
       MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
       MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+    permissions: { actions: write, contents: read }
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/tools
       - uses: actions/download-artifact@v4
-        with: { name: src, path: pack/ }
+        with: { name: src, path: sealed/ }
       - uses: actions/download-artifact@v4
-        with: { pattern: "part-*", path: parts/, merge-multiple: true }
+        with: { pattern: "part-*", path: sealed/, merge-multiple: true }
       - name: run
         env: { REQ: "${{ inputs.req }}" }
-        run: bash worker/run.sh export-final "$REQ"
+        run: |
+          bash worker/seal.sh open sealed/src.bin pack
+          for f in sealed/part-*.bin; do bash worker/seal.sh open "$f" parts; done
+          bash worker/run.sh export-final "$REQ"
+      # артефакты этой сборки больше не нужны — удаляем сразу (не ждём суток)
+      - if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[].id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
+          done
