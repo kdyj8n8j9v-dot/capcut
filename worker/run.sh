@@ -47,7 +47,8 @@ for l in sys.stdin:
     # загрузка из приложения: та же библиотека MEGA (app/vendor/mega.mjs) кладёт тестовые файлы, официальный MEGAcmd проверяет имя и
     # содержимое; файлы без имени (нерасшифрованные) в «Исходниках» — в Корзину MEGA. Имена файлов владельца не печатаются.
     bash scripts/cloud.sh status >/dev/null; mkdir -p work
-    echo "Исходники:"; node worker/megacheck.mjs scan "$IN"
+    echo "Всё хранилище:"; node worker/megacheck.mjs all "$IN"
+    echo "MEGAcmd о «Исходниках»: файлов $(mega-ls "$IN" 2>/dev/null | grep -vc ':$'), похожих на нерасшифрованные: $(mega-ls "$IN" 2>&1 | grep -ci 'NO_KEY\|CRYPTO\|undecrypt\|нерасшифр')"
     T="$STUDIO/проверка-загрузки"; mega-rm -r -f "$T" >/dev/null 2>&1 || true
     node worker/megacheck.mjs upload "$T" work/mc.json
     sleep 5; mega-reload >/dev/null 2>&1 || true

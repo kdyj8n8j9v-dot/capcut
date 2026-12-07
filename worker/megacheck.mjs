@@ -43,5 +43,17 @@ if (cmd === "upload") {
   const bad = (f.children || []).filter((c) => !c.directory && !c.name);
   console.log(`  в папке файлов: ${(f.children || []).filter((c) => !c.directory).length}, нерасшифрованных: ${bad.length}` + (bad.length ? ` (размеры: ${bad.map((b) => Math.round(b.size / 1e6) + " МБ").join(", ")})` : ""));
   if (arg === "clean") for (const b of bad) { await b.delete(false); console.log("  ✓ нерасшифрованный файл — в Корзину MEGA"); }
+} else if (cmd === "all") {
+  // всё хранилище (и Корзина): узлы без имени — где лежат (только известные папки называются), размер, дата
+  const known = new Set(["Исходники", "10 бит", ".studio", "media", "jobs", "projects", "from-chat", "Для монтажа ПАК"]);
+  const say = (n) => (n && known.has(n) ? n : "…");
+  let total = 0; const bad = [];
+  const walk = (f, trail) => { for (const c of f.children || []) { total++; if (!c.name) bad.push({ c, trail }); if (c.directory) walk(c, trail.concat(say(c.name))); } };
+  walk(st.root, ["Облако"]); if (st.trash) walk(st.trash, ["Корзина"]);
+  console.log(`  узлов всего: ${total}, без имени: ${bad.length}`);
+  for (const { c, trail } of bad) console.log(`  · ${c.directory ? "папка" : "файл"} в «${trail.join("/")}», ${Math.round(c.size / 1e5) / 10} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 10)}, ключ ${c.key ? c.key.length : 0} байт`);
+  const f = folder(path);
+  if (f) for (const c of (f.children || []).filter((x) => !x.directory)) console.log(`  «Исходники»: файл ${Math.round(c.size / 1e5) / 10} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 10)}, имя читается: ${!!c.name}, ключ ${c.key ? c.key.length : 0} байт, владелец свой: ${c.owner === st.user}`);
+  if (arg === "clean") for (const { c } of bad) { try { await c.delete(false); console.log("  ✓ в Корзину MEGA"); } catch (e) { console.log("  ✗ не удалилось: " + e.message); } }
 }
 process.exit(0);
