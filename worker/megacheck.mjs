@@ -44,6 +44,9 @@ if (cmd === "upload") {
   console.log(`  в папке файлов: ${(f.children || []).filter((c) => !c.directory).length}, нерасшифрованных: ${bad.length}` + (bad.length ? ` (размеры: ${bad.map((b) => Math.round(b.size / 1e6) + " МБ").join(", ")})` : ""));
   if (arg === "clean") for (const b of bad) { await b.delete(false); console.log("  ✓ нерасшифрованный файл — в Корзину MEGA"); }
 } else if (cmd === "all") {
+  const raw0 = {}; const resp = await new Promise((ok, no) => st.api.request({ a: "f", c: 1 }, (e, r) => (e ? no(e) : ok(r))));
+  for (const f of resp.f) raw0[f.h] = f.k || "";
+  const shareUp = (c) => { for (let p = c.parent; p; p = p.parent) if (st.shareKeys[p.nodeId]) return p; return null; };
   // всё хранилище (и Корзина): узлы без имени — где лежат (только известные папки называются), размер, дата
   const known = new Set(["Исходники", "10 бит", ".studio", "media", "jobs", "projects", "from-chat", "Для монтажа ПАК"]);
   const say = (n) => (n && known.has(n) ? n : "…");
@@ -51,6 +54,10 @@ if (cmd === "upload") {
   const walk = (f, trail) => { for (const c of f.children || []) { total++; if (!c.name) bad.push({ c, trail }); if (c.directory) walk(c, trail.concat(say(c.name))); } };
   walk(st.root, ["Облако"]); if (st.trash) walk(st.trash, ["Корзина"]);
   console.log(`  узлов всего: ${total}, без имени: ${bad.length}`);
+  const norm = (n) => (n || "").normalize("NFC").trim().toLowerCase();
+  const tag = (n) => (n ? (norm(n.name) === "исходники" ? "похожа на «Исходники»" : say(n.name) + " #" + crypto.createHash("sha1").update(n.nodeId).digest("hex").slice(0, 4)) : "?");
+  const keyInfo = (c) => { const raw = (raw0[c.nodeId] || ""); const ids = raw.split("/").map((p) => p.split(":")[0]); return `ключей ${ids.length}, свой: ${ids.includes(st.user)}, по общей папке: ${ids.some((i) => st.shareKeys[i])}, загрузил ${c.owner === st.user ? "сам владелец" : "другой пользователь"}`; };
+  for (const { c } of bad) console.log(`  · папка ${tag(c.parent)} (в ней ${c.parent.children.length}), ${keyInfo(c)}, общая папка выше: ${!!shareUp(c)}`);
   for (const { c, trail } of bad) console.log(`  · ${c.directory ? "папка" : "файл"} в «${trail.join("/")}», ${Math.round(c.size / 1e5) / 10} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 10)}, ключ ${c.key ? c.key.length : 0} байт`);
   const f = folder(path);
   if (f) for (const c of (f.children || []).filter((x) => !x.directory)) console.log(`  «Исходники»: файл ${Math.round(c.size / 1e5) / 10} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 10)}, имя читается: ${!!c.name}, ключ ${c.key ? c.key.length : 0} байт, владелец свой: ${c.owner === st.user}`);
