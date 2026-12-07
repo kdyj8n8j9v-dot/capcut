@@ -20,8 +20,8 @@
 - Эффекты (12-06: 40 шт. в 10 группах, `app/js/effects.mjs`, живые плитки `fxTiles`/`drawDemo`): `P.effects` (`.tl-fx`), движение кадра — `withFx`/render.py `fx_frame`;
   по точкам кадра (размытие, глитч, Ч/Б, зеркало…) — `pfxAt` → шейдер `FS_FX` (gl.js) и render.py `apply_pfx` (после цвета, `own`), сверены попиксельно.
 - Шрифты (12-06): 35 с кириллицей (`FONTS`, `HAND_FONTS` в subs.mjs; новые делает `scripts/fonts.py` из Google Fonts). Слоумо: `clip.smooth` → render.py
-  `smooth_frames` (DIS-поток, среднее двух линейных). Стабилизация: `worker/motion.py` (в prepare и job `motion`) → `app/js/stab.mjs` (12-07: точки по сетке 8×8, склейки, ECC при малом числе углов; сглаживание с местным соблюдением краёв, `stabCrop`, `stabMode`; индикатор — отчёт, график, «до»; стенд `tests/stabbench.py`, `clip.stab`)
-  → превью `uStab` в FS_FRAME, сборщик `stab_matrix`. По точке (12-07): касание → job `track` (`worker/track.py`, задание в MEGA jobs) → `clip.track`,
+  `smooth_frames` (DIS-поток, среднее двух линейных). Стабилизация: `worker/motion.py` (в prepare и job `motion`) → `app/js/stab.mjs` (12-07: точки по сетке 8×8, склейки, ECC; путь в «коридоре» обрезки, поворот тоже; `stabCrop` до 1.4, `stabMode`, `stabFill` — дорисовка краёв (gl.js fillAt = render.py stab_fill); «Авто», «В центр»; индикатор; стенды `tests/stabbench.py`, `tests/trackbench.py`)
+  → превью `uStab` в FS_FRAME, сборщик `stab_matrix`. По точке (12-07; выбор на весь экран `pickfull`, поворот — по камере, проверено критиком): касание → job `track` (`worker/track.py`, задание в MEGA jobs) → `clip.track`,
   `trackMotion`/`trackCorr` (объект ставится в цель с учётом поворота и увеличения; не хватает краёв — мягче, а не слабее); точка/рамка пальцем; «Как штатив» (`lock`). Фоновые задачи `runJob`/`resumeJobs` (media.js, `settings.bgJobs`) — переживают переход и перезапуск. Эффекты: `rate` (`fxTime`).
   смешивание наложений `o.blend` и «Блик» — холст на режим с нейтральной заливкой: превью CSS mix-blend-mode, сборщик ffmpeg `blend` в RGB.
   Громкость клипа `clip.volume`/`mute` (`cvol`). Свой цвет клипа `clip.grade` (◐, сборщик `own`). Наплыв: `vid2`+`mix`/`xfade`. Тесты: `ONLY=iphone`.

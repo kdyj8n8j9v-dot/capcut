@@ -64,7 +64,7 @@ id, name, created, updated, by ("app" | "claude"), format, volume, duration
 media:  { <ключ>: { name, dur, w, h } }            ключ = первые 16 знаков sha256 имени файла (NFC)
 clips:  [ { id, media: <ключ>, in, out, speed? (0,25–4), curve?, frame?, keys?, mask?, tr?, grade?, look?,
             volume? (0–2, громкость клипа), mute?, smooth? (плавное слоумо: сборщик дорисует кадры оптическим потоком),
-            stab? ("low" | "mid" | "high" | "lock" — стабилизация; stabCrop? (обрезка не больше: 1.06 | 1.1 | 1.15 | 1.25, по умолчанию 1.15); stabMode? ("tr" — только сдвиг); track? {req, x, y, t} — по выбранной точке, след — «jobs/<req>.track.json»; движение камеры — файл «<имя>.motion.json» рядом с копией в «.studio»: v 2 — m [[dx, dy, da, ds]…], q (надёжность кадра 0…1), cuts (кадры склеек)) } ]
+            stab? ("auto" | "low" | "mid" | "high" | "lock" | "center" (только по точке) — стабилизация; stabCrop? (обрезка не больше: 1.06 | 1.1 | 1.15 | 1.25 | 1.4, по умолчанию 1.15); stabMode? ("tr" — только сдвиг); stabFill? (true — края дорисовываются размытым отражением; в задании stab.fill = 1); track? {req, x, y, t, size} — по выбранной точке, след — «jobs/<req>.track.json» (v 2: p, ok, corners, uniq); движение камеры — файл «<имя>.motion.json» рядом с копией в «.studio»: v 2 — m [[dx, dy, da, ds]…], q (надёжность кадра 0…1), cuts (кадры склеек)) } ]
 voice:  { rumble, denoise, deess, mud, body, pres, air, comp, leveler, dehum, lufs }   обработка голоса (render.py audio_chain)
 grade:  { … }
 words:  { <ключ>: [ { text, start, end, em?, br?, nb?, ls?, ws? } ] }   слова во времени исходника
