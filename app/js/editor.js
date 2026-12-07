@@ -1776,7 +1776,7 @@ export async function openEditor(P, onExit) {
         requestAnimationFrame(() => { const loc = locate(t); if (stabGraph && loc) drawStabGraph(stabGraph, loc.clip, srcAt(loc.clip, loc.local)); });
       } else stabGraph = null;
       const cmp = h("button.btn.wide", { "data-stab-compare": "1", onpointerdown: (e) => { e.preventDefault(); stabCompare = true; draw(); }, onpointerup: () => { stabCompare = false; draw(); }, onpointerleave: () => { if (stabCompare) { stabCompare = false; draw(); } }, onpointercancel: () => { stabCompare = false; draw(); } }, "Держите — посмотреть «до»");
-      side.replaceChildren(...[head("Стабилизация", (lvl !== "off" || c.track) && (() => { begin(); delete c.stab; delete c.track; delete c.stabCrop; delete c.stabMode; layout(); draw(); renderPanel(); save(); })),
+      side.replaceChildren(...[head("Стабилизация", (lvl !== "off" || c.track) && (() => { begin(); delete c.stab; delete c.track; delete c.stabCrop; delete c.stabMode; delete c.stabFill; layout(); draw(); renderPanel(); save(); })),
         h("div.sl-top", {}, "Что держать"),
         h("div.seg.retime", {}, [["cam", "Камеру целиком"], ["obj", "Точку или объект"]].map(([k, n]) => h("button" + ((objMode ? "obj" : "cam") === k ? ".on" : ""), { "data-stabmode": k, onclick: () => {
           stabMode = k; pickPoint = false; if (k === "cam" && c.track) { begin(); delete c.track; layout(); save(); } renderPanel(); draw(); } }, n))),
@@ -1798,6 +1798,9 @@ export async function openEditor(P, onExit) {
         report, st ? cmp : null,
         mo && lvl !== "off" ? h("div.sl-top", {}, "Обрезка краёв (не больше)") : null,
         mo && lvl !== "off" ? h("div.seg.retime", {}, STAB_CROPS.map(([v, n]) => h("button" + (Math.abs(opt.crop - v) < 1e-6 ? ".on" : ""), { "data-stab-crop": v, onclick: () => setOpt(() => { if (v === 1.15) delete c.stabCrop; else c.stabCrop = v; }) }, n))) : null,
+        mo && lvl !== "off" ? h("div.sl-top", {}, "Если картинки за краем не хватает") : null,
+        mo && lvl !== "off" ? h("div.seg.retime", {}, [[false, "Слабее поправка"], [true, "Дорисовать края"]].map(([v, n]) => h("button" + (opt.fill === v ? ".on" : ""), { "data-stab-fill": v ? "1" : "0", onclick: () => setOpt(() => { if (v) c.stabFill = true; else delete c.stabFill; }) }, n))) : null,
+        mo && lvl !== "off" && opt.fill ? h("p.hint", {}, "Поправка полная (объект держится точно), а недостающий край заполняется размытым отражением кадра — как «Synthesize edges» в Premiere." + (st && st.info.filled > 0.005 ? ` Дорисовано на ${Math.round(st.info.filled * 100)} % кадров.` : "")) : null,
         mo && lvl !== "off" ? h("div.sl-top", {}, "Что поправлять") : null,
         mo && lvl !== "off" ? h("div.seg.retime", {}, STAB_MODES.map(([k, n]) => h("button" + (opt.mode === k ? ".on" : ""), { "data-stab-type": k, onclick: () => setOpt(() => { if (k === "sim") delete c.stabMode; else c.stabMode = k; }) }, n))) : null,
         mo && lvl !== "off" ? h("p.hint", {}, "«Только сдвиг» — если широкий объектив и края кадра «плавают» при повороте.") : null,

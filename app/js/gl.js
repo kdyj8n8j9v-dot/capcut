@@ -11,14 +11,20 @@ export const FRAME_DEFAULT = { scale: 1, x: 0, y: 0, rot: 0 };
 const VS = `attribute vec2 p; varying vec2 v; void main(){ v = p*0.5+0.5; gl_Position = vec4(p,0.,1.); }`;
 // 1. кадр: точка итогового кадра → точка исходника (grade.frame_matrix), вне исходника — чёрный
 const FS_FRAME = `precision highp float; varying vec2 v; uniform sampler2D tex;
-uniform vec2 uOut, uSrc, uOff, uC; uniform float uS; uniform vec4 uStab;
+uniform vec2 uOut, uSrc, uOff, uC; uniform float uS; uniform vec4 uStab; uniform float uFill;
+// «Дорисовать края» (стабилизация): за краем исходника — его отражение, размытое 5×5 точками с шагом 1,25 % ширины
+// (у сборщика — render.py stab_fill: то же отражение и те же 25 точек)
+vec2 mir(vec2 s){ return 1. - abs(1. - mod(s, 2.)); }
+vec3 fillAt(vec2 s){ vec3 a = vec3(0.); vec2 r = vec2(0.0125, 0.0125*uSrc.x/uSrc.y);
+  for(int i=-2;i<=2;i++) for(int j=-2;j<=2;j++) a += texture2D(tex, mir(s + vec2(float(i),float(j))*r)).rgb;
+  return a/25.; }
 void main(){
   vec2 p = vec2(v.x, 1.-v.y)*uOut - 0.5*uOut - uOff;
   vec2 q = vec2(uC.x*p.x - uC.y*p.y, uC.y*p.x + uC.x*p.y)/uS;
   // стабилизация (app/js/stab.mjs): q ← R(−a)·(q − сдвиг)/k, в точках исходника от его центра
   q -= uStab.xy; float sa = sin(uStab.z), ca = cos(uStab.z); q = vec2(ca*q.x + sa*q.y, -sa*q.x + ca*q.y) / uStab.w;
   vec2 s = q/uSrc + 0.5;
-  if (s.x<0.||s.y<0.||s.x>1.||s.y>1.) gl_FragColor = vec4(0.,0.,0.,1.);
+  if (s.x<0.||s.y<0.||s.x>1.||s.y>1.) gl_FragColor = vec4(uFill > 0.5 ? fillAt(s) : vec3(0.), 1.);
   else gl_FragColor = vec4(texture2D(tex, s).rgb, 1.);
 }`;
 // наплыв: смешать два кадра (уже поставленных в кадр) — w от 0 (первый) до 1 (второй)
@@ -225,6 +231,7 @@ export function createRenderer(canvas) {
           gl.uniform2f(p.u("uOff"), f.x * out.w, f.y * out.h); gl.uniform2f(p.u("uC"), Math.cos(th), Math.sin(th));
           gl.uniform1f(p.u("uS"), Math.max(out.w / w0, out.h / h0) * (f.scale || 1));
           const st = f.stab; gl.uniform4f(p.u("uStab"), st ? st[0] * w0 : 0, st ? st[1] * h0 : 0, st ? st[2] : 0, st ? st[3] : 1);
+          gl.uniform1f(p.u("uFill"), st && st[4] ? 1 : 0);
         });
       };
       framePass(A, src, fr, sw, sh);

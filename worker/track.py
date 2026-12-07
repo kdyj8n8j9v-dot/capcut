@@ -130,8 +130,15 @@ def main(src, jobf, out):
                             a += da; ls += dl
                         pts = nxt[good][inl.ravel() == 1].reshape(-1, 1, 2) if inl is not None else nxt[good].reshape(-1, 1, 2)
                         moved = True
+            if not lost and not moved:   # поток не справился (рывок камеры) — ищем вокруг места по движению всего кадра
+                C = cam_step(i, j)
+                if C is not None:
+                    q = C[:, :2] @ np.array([px, py]) + C[:, 2]
+                    fx_, fy_ = float(q[0]) + vel[0], float(q[1]) + vel[1]
             if not lost:
-                sc, mx, my = find(fr[j], fx_, fy_, 0.35 * hs + 2, [ref, recent])
+                sc, mx, my = find(fr[j], fx_, fy_, (0.35 if moved else 1.2) * hs + 2, [ref, recent])
+                if not moved and sc < FOUND:
+                    sc = 0.0   # без потока верим образцу только уверенно
                 if sc >= SEEN:
                     if moved and np.hypot(mx - fx_, my - fy_) < 0.12 * hs:
                         cx, cy = fx_, fy_   # поток и образец согласны — поток точнее и плавнее
@@ -164,6 +171,31 @@ def main(src, jobf, out):
                     pts = fresh if pts is None else np.vstack([pts, fresh])[:120]
                 age = 0
             i = j
+    # потерянные куски: место, найденное после потери, обычно чуть в стороне от угаданного — разница раскладывается
+    # плавно по всему куску (иначе на возврате толчок)
+    i = 0
+    while i < n:
+        if ok[i]:
+            i += 1; continue
+        a = i
+        while i < n and not ok[i]:
+            i += 1
+        b = i - 1
+        if a - 1 >= 0 and b + 1 < n and ok[a - 1] and ok[b + 1]:
+            # куда пришли бы, продолжая угадывать, и где нашли на самом деле (по направлению прохода)
+            fwd = b + 1 > i0
+            if fwd:
+                ext = [2 * P[b][k] - P[b - 1][k] if b - 1 >= 0 else P[b][k] for k in (0, 1)]
+                err = [P[b + 1][k] - ext[k] for k in (0, 1)]
+                for q in range(a, b + 1):
+                    f = (q - a + 1) / (b - a + 2)
+                    P[q][0] += err[0] * f; P[q][1] += err[1] * f
+            else:
+                ext = [2 * P[a][k] - P[a + 1][k] if a + 1 < n else P[a][k] for k in (0, 1)]
+                err = [P[a - 1][k] - ext[k] for k in (0, 1)]
+                for q in range(a, b + 1):
+                    f = (b - q + 1) / (b - a + 2)
+                    P[q][0] += err[0] * f; P[q][1] += err[1] * f
     p = [[round(c[0] / w, 5), round(c[1] / h, 5), round(c[2], 5), round(c[3], 5)] for c in P]
     json.dump({"v": 2, "fps": 30, "w": W, "h": H, "i0": i0, "size": float(job.get("size") or 0.12), "p": p, "ok": ok}, open(out, "w"), separators=(",", ":"))
     print(f"  ✓ слежение: {sum(ok)} из {n} кадров")

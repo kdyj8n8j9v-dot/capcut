@@ -776,6 +776,24 @@ def stab_matrix(m, st, ts, w, h):
     return np.hstack([R @ A, (R @ (b - cc - np.array([dx * w, dy * h])) + cc)[:, None]]).astype(np.float64)
 
 
+def stab_fill(frame, M, framed, out_w, out_h):
+    """«Дорисовать края» (как gl.js fillAt): за краем исходника — отражение, размытое 5×5 точками с шагом 1,25 % ширины"""
+    h, w = frame.shape[:2]
+    inside = cv2.warpAffine(np.ones((h, w), np.float32), M, (out_w, out_h), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
+                            borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    if inside.min() > 0.5:
+        return framed
+    rx, ry = 0.0125 * w, 0.0125 * w
+    k = np.zeros((int(round(4 * ry)) + 1, int(round(4 * rx)) + 1), np.float32)
+    for i in range(-2, 3):
+        for j in range(-2, 3):
+            k[int(round(2 * ry + j * ry)), int(round(2 * rx + i * rx))] += 1 / 25
+    blur = cv2.filter2D(frame, -1, k, borderType=cv2.BORDER_REFLECT)
+    fill = cv2.warpAffine(blur, M, (out_w, out_h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
+    m = (inside < 0.5)[..., None]
+    return np.where(m, fill, framed)
+
+
 def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
     """Frame → detail → vignette (here); the colour steps run in the encoder as the baked LUT.
     own: some take has its own colour (seg["grade"]) — then the colour steps run here too, per take, and the encoder has no LUT."""
@@ -791,8 +809,10 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
     if seg.get("stab"):   # стабилизация: поправка из приложения (app/js/stab.mjs), после кадра — в точках исходника
         ts = (map_src(seg["map"], t) if seg.get("map") else t * spd(seg))
         ts = float(seg["freeze"]) if seg.get("freeze") is not None else (seg["out"] - ts if seg.get("reverse") else seg["in"] + ts)
-        framed = cv2.warpAffine(frame, stab_matrix(G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h), seg["stab"], ts, frame.shape[1], frame.shape[0]),
-                                (out_w, out_h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+        Ms = stab_matrix(G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h), seg["stab"], ts, frame.shape[1], frame.shape[0])
+        framed = cv2.warpAffine(frame, Ms, (out_w, out_h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+        if seg["stab"].get("fill"):
+            framed = stab_fill(frame, Ms, framed, out_w, out_h)
     else:
         framed = G.apply_frame(frame, fr, out_w, out_h)
     img = G.vignette(np.clip(G.detail(framed, g), 0, 1), g, uv)

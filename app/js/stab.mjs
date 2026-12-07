@@ -16,7 +16,7 @@ export const STAB_CAM = STAB.filter((x) => x[0] !== "center");   // «В цен�
 export const STAB_MODES = [["sim", "Сдвиг и поворот"], ["tr", "Только сдвиг"]];
 export const STAB_CROPS = [[1.06, "6 %"], [1.1, "10 %"], [1.15, "15 %"], [1.25, "25 %"], [1.4, "40 %"]];
 export const STAB_MAX = 1.15;   // обрезка по умолчанию: не больше 15 %
-export const stabOpt = (c) => ({ crop: (c && c.stabCrop) || STAB_MAX, mode: (c && c.stabMode) || "sim" });
+export const stabOpt = (c) => ({ crop: (c && c.stabCrop) || STAB_MAX, mode: (c && c.stabMode) || "sim", fill: !!(c && c.stabFill) });
 
 // след объекта (worker/track.py) → источник для stabCorr
 const tcache = new WeakMap();
@@ -63,7 +63,7 @@ export function stabCorr(mo, level, opt) {
     for (const k of AUTO_ORDER) {
       const st = stabCorr(mo, k, opt);
       if (!st) continue;
-      if (st.info.limited < 0.03) { best = st; break; }
+      if (st.fill ? st.info.filled < 0.1 : st.info.limited < 0.03) { best = st; break; }
       if (!best || st.info.ratio > best.info.ratio) best = st;   // ни одна не помещается — та, что убирает больше дрожания
     }
     if (best) best.info.auto = best.info.level;
@@ -72,7 +72,7 @@ export function stabCorr(mo, level, opt) {
   const sig = (STAB.find((x) => x[0] === level) || [])[2];
   if (!mo || !sig || sig < 0) return null;
   if (!mo.track && (!mo.m || !mo.m.length)) return null;
-  const o = { crop: STAB_MAX, mode: "sim", ...(opt || {}) }, key = level + "|" + o.crop + "|" + o.mode;
+  const o = { crop: STAB_MAX, mode: "sim", fill: false, ...(opt || {}) }, key = level + "|" + o.crop + "|" + o.mode + "|" + (o.fill ? 1 : 0);
   let per = cache.get(mo); if (!per) cache.set(mo, (per = {}));
   if (level === "center" && !mo.track) return null;
   return (per[key] ||= Object.assign(solve(mo, sig, { ...o, center: level === "center" }), {}), per[key].info.level = level, per[key]);
@@ -141,29 +141,39 @@ function solve(mo, sig, o) {
   const s4 = new Float64Array(4), c4 = new Float64Array(4);
   const at = (i, t, Sx) => { for (let j = 0; j < 4; j++) s4[j] = X[j][i] + t * (Sx[j][i] - X[j][i]); return s4; };
   const zFor = (Sx) => { let z = 1; for (let it = 0; it < 4; it++) { let q = 1; for (let i = 0; i < n; i++) q = Math.max(q, need(corr(i, at(i, 1, Sx), z, c4), z)); z = q; } return z; };
-  let z = zFor(S), limited = 0;
-  if (z > o.crop) {
-    // 4) обрезки не хватает: на трудных кадрах цель — ближе к настоящему пути (t < 1), потом снова сглаживаем; несколько раз
-    z = o.crop; const t = new Float64Array(n);
-    const project = (Sx) => {
-      const out = X.map((A) => Float64Array.from(A));
-      for (let i = 0; i < n; i++) {
-        let lo = 0, hi = 1;
-        if (need(corr(i, at(i, 1, Sx), z, c4), z) <= z) lo = 1;
-        else for (let k = 0; k < 14; k++) { const mid = (lo + hi) / 2; if (need(corr(i, at(i, mid, Sx), z, c4), z) <= z) lo = mid; else hi = mid; }
-        t[i] = lo; for (let j = 0; j < 4; j++) out[j][i] = X[j][i] + lo * (Sx[j][i] - X[j][i]);
-      }
-      return out;
-    };
+  let z = zFor(S), limited = 0, filled = 0;
+  if (o.fill && z > o.crop) {
+    // «Дорисовать края»: поправка полная, увеличение — не больше обрезки, остальное дорисуется (gl.js fillAt / render.py stab_fill)
+    z = o.crop;
+    for (let i = 0; i < n; i++) if (need(corr(i, at(i, 1, S), z, c4), z) > z * 1.0005) filled++;
+  } else if (z > o.crop) {
+    // 4) обрезки не хватает. Поворот и масштаб — как задуманы; сдвиг ищется внутри «коридора» допустимых положений
+    // (в каждом кадре — прямоугольник сдвигов, при которых краёв не видно, с учётом поворота): путь сглаживается и
+    // зажимается в коридор, много раз — получается гладкий путь, который касается стенок только там, где иначе нельзя
+    // (а не ослабление всей поправки на трудном участке — тогда возвращалась бы и тряска).
+    z = o.crop;
+    const lo = [new Float64Array(n), new Float64Array(n)], hi = [new Float64Array(n), new Float64Array(n)], G = [Float64Array.from(S[0]), Float64Array.from(S[1])];
+    for (let i = 0; i < n; i++) {
+      const a = S[2][i] - X[2][i], e = Math.exp(S[3][i] - X[3][i]), co = Math.abs(Math.cos(a)), si = Math.abs(Math.sin(a));
+      // наибольший сдвиг (mx, my), при котором все углы внутри: co(W/2+mx) + si(H/2+my) = e·z·W/2, si(W/2+mx) + co(H/2+my) = e·z·H/2
+      const det = co * co - si * si, A = (co * e * z * cx - si * e * z * cy) / det, B = (co * e * z * cy - si * e * z * cx) / det;
+      const mx = Math.max(0, A - cx) / z, my = Math.max(0, B - cy) / z;
+      let ox = X[0][i], oy = X[1][i];
+      if (track) { const ex = X[0][i] - cx, ey = X[1][i] - cy, cA = Math.cos(a), sA = Math.sin(a); ox = cx + e * (cA * ex - sA * ey); oy = cy + e * (sA * ex + cA * ey); }
+      lo[0][i] = ox - mx; hi[0][i] = ox + mx; lo[1][i] = oy - my; hi[1][i] = oy + my;
+    }
     const sg2 = Math.max(1, (lock ? 0.5 * fps : sg) * 0.5);
-    for (let it = 0; it < 10; it++) { const P = project(S); S = P.map((A, j) => (j >= 2 && !useRot ? A : gaussSeg(A, sg2, segs))); }
-    // последний шаг: сколько поправки можно на каждом кадре (t), огибающая снизу (минимум по окну + сглаживание) —
-    // без изломов там, где упёрлись в края; и строго не больше нужного — краёв точно не видно
-    project(S); const need_t = Float64Array.from(t), r = Math.max(1, Math.round(sg2)), env = new Float64Array(n);
-    for (let i = 0; i < n; i++) { let m = 1; for (let d = -r; d <= r; d++) { const q = i + d; if (q >= 0 && q < n) m = Math.min(m, need_t[q]); } env[i] = m; }
-    const te = gaussSeg(env, Math.max(1, r / 2), segs);
-    S = X.map((A, j) => { const out = Float64Array.from(A); for (let i = 0; i < n; i++) out[i] = A[i] + Math.min(te[i], need_t[i]) * (S[j][i] - A[i]); return out; });
-    for (let i = 0; i < n; i++) { t[i] = Math.min(te[i], need_t[i]); if (t[i] < 0.999) limited++; }
+    const clamp = (j) => { const A = S[j]; for (let i = 0; i < n; i++) A[i] = Math.min(hi[j][i], Math.max(lo[j][i], A[i])); };
+    // сглаживание всё мягче (σ от σ₂ до 1,5 кадра): в конце зажим почти ничего не меняет — без изломов
+    for (let it = 0, sgk = sg2; it < 60; it++, sgk = Math.max(1.5, sgk * 0.92)) for (const j of [0, 1]) { clamp(j); S[j] = gaussSeg(S[j], sgk, segs); }
+    clamp(0); clamp(1);
+    for (let i = 0; i < n; i++) if (Math.hypot(S[0][i] - G[0][i], S[1][i] - G[1][i]) > 1) limited++;
+    // на всякий случай: где краёв всё же не хватает (большой поворот) — поправка на этом кадре слабее
+    for (let i = 0; i < n; i++) {
+      if (need(corr(i, at(i, 1, S), z, c4), z) <= z * 1.0005) continue;
+      let l = 0, h = 1; for (let k = 0; k < 14; k++) { const m = (l + h) / 2; if (need(corr(i, at(i, m, S), z, c4), z) <= z) l = m; else h = m; }
+      for (let j = 0; j < 4; j++) S[j][i] = X[j][i] + l * (S[j][i] - X[j][i]);
+    }
   }
   const c = new Float32Array(n * 4);
   for (let i = 0; i < n; i++) { corr(i, at(i, 1, S), z, c4); c[i * 4] = c4[0] / W; c[i * 4 + 1] = c4[1] / H; c[i * 4 + 2] = c4[2]; c[i * 4 + 3] = c4[3]; }
@@ -174,8 +184,8 @@ function solve(mo, sig, o) {
   const jit = (A, B, C, D) => Math.sqrt(hf(A) ** 2 + hf(B) ** 2 + (hf(C) * R) ** 2 + (hf(D) * R) ** 2);
   const before = jit(X[0], X[1], X[2], X[3]), after = jit(S[0], S[1], S[2], S[3]);
   const weak = track ? 1 - mo.ok.reduce((a, b) => a + b, 0) / n : mo.q ? mo.q.filter((x) => x < 0.15).length / n : 0;
-  const info = { before, after, ratio: before / Math.max(after, 1e-3), z, limited: limited / n, weak, cuts: cuts.length, X: [X[0], X[1]], S: [S[0], S[1]] };
-  return { fps, n, z, k: 1 - limited / n, c, info };
+  const info = { before, after, ratio: before / Math.max(after, 1e-3), z, limited: limited / n, filled: filled / n, weak, cuts: cuts.length, X: [X[0], X[1]], S: [S[0], S[1]] };
+  return { fps, n, z, k: 1 - limited / n, c, info, fill: !!o.fill };
 }
 
 // поправка в секунду исходника ts: [dx, dy, a, k], k = e^ls · z (между кадрами копии — по прямой)
@@ -183,7 +193,7 @@ export function stabAt(st, ts) {
   if (!st) return null;
   const q = Math.max(0, Math.min(st.n - 1, ts * st.fps)), i = Math.floor(q), f = q - i, j = Math.min(st.n - 1, i + 1), c = st.c;
   const g = (o) => c[i * 4 + o] * (1 - f) + c[j * 4 + o] * f;
-  return [g(0), g(1), g(2), Math.exp(g(3)) * st.z];
+  return st.fill ? [g(0), g(1), g(2), Math.exp(g(3)) * st.z, 1] : [g(0), g(1), g(2), Math.exp(g(3)) * st.z];
 }
 
 // для задания сборщику: поправки на куске исходника [a, b] (с запасом), числа покороче
@@ -191,5 +201,5 @@ export function stabForJob(st, a, b) {
   if (!st) return null;
   const i0 = Math.max(0, Math.floor(a * st.fps) - 2), i1 = Math.min(st.n - 1, Math.ceil(b * st.fps) + 2), r = (x) => Math.round(x * 1e5) / 1e5, c = [];
   for (let i = i0; i <= i1; i++) c.push([r(st.c[i * 4]), r(st.c[i * 4 + 1]), r(st.c[i * 4 + 2]), r(st.c[i * 4 + 3])]);
-  return { t0: i0 / st.fps, fps: st.fps, z: r(st.z), c };
+  return { t0: i0 / st.fps, fps: st.fps, z: r(st.z), c, ...(st.fill ? { fill: 1 } : {}) };
 }
