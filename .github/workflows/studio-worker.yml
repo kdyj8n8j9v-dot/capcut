@@ -39,11 +39,13 @@ jobs:
   # проверка аппаратного сжатия HEVC 10 бит 4:2:2 на бесплатных Mac GitHub (Apple M1, VideoToolbox) — без MEGA и без видео владельца
   hwbench:
     if: inputs.job == 'hwbench'
-    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15, ubuntu-24.04] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/tools
       - run: bash tests/hwbench.sh
 
   # ——— экспорт параллельно: подготовка (MEGA → GitHub) → части на нескольких машинах сразу → склейка (→ MEGA)
