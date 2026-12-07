@@ -3,7 +3,17 @@
 // кадр чуть увеличивается (z), чтобы не было видно краёв; если нужно больше STAB_MAX — поправка ослабляется (k).
 // Превью применяет её в gl.js (FS_FRAME uStab), сборщик — render.py stab_matrix (получает готовые числа в задании).
 // Точка исходника для точки кадра: s = c + R(−a)·(p − c − (dx·W, dy·H)) / (e^ls · z)
-export const STAB = [["off", "Выкл", 0], ["low", "Слабо", 0.3], ["mid", "Средне", 0.7], ["high", "Сильно", 1.5]];
+export const STAB = [["off", "Выкл", 0], ["low", "Слабо", 0.3], ["mid", "Средне", 0.7], ["high", "Сильно", 1.5], ["lock", "Как штатив", Infinity]];
+// след объекта (worker/track.py: где объект в каждом кадре) → то же «движение», что у камеры: стабилизация держит объект
+const tcache = new WeakMap();
+export function trackMotion(d) {
+  if (!d || !d.p || !d.p.length) return null;
+  if (tcache.has(d)) return tcache.get(d);
+  const m = d.p.map((q, i) => (i ? [q[0] - d.p[i - 1][0], q[1] - d.p[i - 1][1], q[2] - d.p[i - 1][2], q[3] - d.p[i - 1][3]] : [0, 0, 0, 0]));
+  const mo = { v: 1, fps: d.fps || 30, w: d.w, h: d.h, i0: d.i0 || 0, m };
+  tcache.set(d, mo);
+  return mo;
+}
 export const STAB_MAX = 1.15;
 const cache = new WeakMap();
 
@@ -12,12 +22,15 @@ export function stabCorr(mo, level) {
   if (!mo || !mo.m || !mo.m.length || !sig) return null;
   let per = cache.get(mo); if (!per) cache.set(mo, (per = {}));
   if (per[level]) return per[level];
-  const n = mo.m.length, fps = mo.fps || 30, W = mo.w || 1080, H = mo.h || 1920, s = Math.max(1, sig * fps), R = Math.ceil(3 * s);
+  const n = mo.m.length, fps = mo.fps || 30, W = mo.w || 1080, H = mo.h || 1920, s = Math.max(1, Math.min(sig, 60) * fps), R = sig === Infinity ? 0 : Math.ceil(3 * s);
   const traj = [0, 1, 2, 3].map((j) => { const a = new Float64Array(n); let acc = 0; for (let i = 0; i < n; i++) { acc += mo.m[i][j] || 0; a[i] = acc; } return a; });
   const ker = []; for (let d = -R; d <= R; d++) ker.push(Math.exp(-(d * d) / (2 * s * s)));
   const refl = (i) => { while (i < 0 || i >= n) i = i < 0 ? -i - 1 : 2 * n - i - 1; return i; };   // края — отражением (без ухода в начале и конце)
   const raw = new Float64Array(n * 4);
-  for (let j = 0; j < 4; j++) for (let i = 0; i < n; i++) {
+  if (sig === Infinity) {   // «Как штатив»: всё держится как в выбранном кадре (у объекта — где его выбрали, у камеры — первый кадр)
+    const i0 = Math.min(n - 1, mo.i0 || 0);
+    for (let j = 0; j < 4; j++) for (let i = 0; i < n; i++) raw[i * 4 + j] = traj[j][i0] - traj[j][i];
+  } else for (let j = 0; j < 4; j++) for (let i = 0; i < n; i++) {
     let a = 0, w = 0; for (let d = -R; d <= R; d++) { a += ker[d + R] * traj[j][refl(i + d)]; w += ker[d + R]; }
     raw[i * 4 + j] = a / w - traj[j][i];
   }

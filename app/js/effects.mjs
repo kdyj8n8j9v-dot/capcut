@@ -9,7 +9,8 @@ export const FX_GROUPS = [["cam", "Камера"], ["light", "Вспышки и 
   ["color", "Цвет и тон"], ["style", "Стиль"], ["retro", "Ретро и плёнка"], ["frame", "Рамки"], ["mirror", "Зеркало и копии"], ["part", "Частицы"]];
 export const EFFECTS = [
   ["kin", "Наезд", "cam"], ["pulse", "Пульс", "cam"], ["zoom", "Наезд-рывок", "cam"], ["shake", "Тряска", "cam"], ["zshake", "Зум-тряска", "cam"], ["kout", "Отъезд", "cam"], ["sway", "Покачивание", "cam"], ["spin", "Вращение", "cam"],
-  ["flash", "Вспышка", "light"], ["flare", "Блик линзы", "light"], ["leak", "Световой блик", "light"], ["strobe", "Стробоскоп", "light"], ["bflash", "Чёрная вспышка", "light"], ["glow", "Сияние", "light"], ["bokeh", "Боке", "light"], ["sparkle", "Блёстки", "light"], ["lightning", "Молния", "light"], ["rays", "Лучи света", "light"], ["spot", "Прожектор", "light"],
+  ["flash", "Вспышка", "light"], ["flare", "Блик линзы", "light"], ["leak", "Световой блик", "light"], ["strobe", "Стробоскоп", "light"], ["bflash", "Чёрная вспышка", "light"], ["glow", "Сияние", "light"], ["photo", "Фотовспышка", "light"], ["flash2", "Двойная вспышка", "light"], ["cflash", "Цветная вспышка", "light"], ["sweep", "Световая полоса", "light"],
+  ["lpulse", "Пульс света", "light"], ["flicker", "Мерцание", "light"], ["bokeh", "Боке", "light"], ["sparkle", "Блёстки", "light"], ["lightning", "Молния", "light"], ["rays", "Лучи света", "light"], ["spot", "Прожектор", "light"],
   ["out", "В темноту", "fade"], ["in", "Из темноты", "fade"], ["iris", "Диафрагма", "fade"], ["open", "Раскрытие", "fade"], ["tvoff", "Выкл. ТВ", "fade"],
   ["blur", "Размытие", "blur"], ["zblur", "Зум-размытие", "blur"], ["trail", "Шлейф", "blur"], ["mblur", "Смаз", "blur"], ["dreamy", "Дымка", "blur"],
   ["rgb", "RGB-сдвиг", "glitch"], ["glitch", "Глитч", "glitch"], ["vhs", "Помехи VHS", "glitch"], ["pixel", "Пиксели", "glitch"], ["chroma", "Хроматика", "glitch"], ["wave", "Волна", "glitch"],
@@ -19,10 +20,11 @@ export const EFFECTS = [
   ["bars", "Кино-полосы", "frame"], ["vignette", "Виньетка", "frame"], ["vf", "Видоискатель", "frame"],
   ["mirror", "Зеркало", "mirror"], ["tri", "Три экрана", "mirror"], ["fish", "Рыбий глаз", "mirror"], ["kaleido", "Калейдоскоп", "mirror"], ["quad", "Четыре экрана", "mirror"],
   ["confetti", "Конфетти", "part"], ["hearts", "Сердечки", "part"], ["snow", "Снег", "part"], ["rain", "Дождь", "part"], ["fireworks", "Салют", "part"]];
-export const FX_LEN = { flash: 0.5, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1, spin: 0.6, lightning: 1.5, iris: 1, open: 1.2, tvoff: 0.6, mblur: 0.6, chroma: 1 };   // длина по умолчанию, с; остальные — 3 с
+export const FX_LEN = { flash: 0.5, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1, spin: 0.6, lightning: 1.5, iris: 1, open: 1.2, tvoff: 0.6, mblur: 0.6, chroma: 1,
+  photo: 0.8, flash2: 0.6, cflash: 1.5, sweep: 1, lpulse: 2, flicker: 1.5 };   // длина по умолчанию, с; остальные — 3 с
 export const fxName = (k) => (EFFECTS.find((x) => x[0] === k) || [, "Эффект"])[1];
 const UNDER = new Set(["vignette", "grain", "bars", "vhs", "old", "snow", "confetti", "sparkle", "hearts", "vf", "spot", "rain", "fireworks"]);   // под текстом; остальные рисующие — поверх всего
-export const FX_BLEND = { leak: "screen", bokeh: "screen", flare: "screen", rays: "screen", old: "multiply", warm: "overlay", cold: "overlay" };   // свет и тон — смешиванием
+export const FX_BLEND = { leak: "screen", bokeh: "screen", flare: "screen", rays: "screen", sweep: "screen", lpulse: "screen", old: "multiply", warm: "overlay", cold: "overlay" };   // свет и тон — смешиванием
 
 // режим → [ключ, название, CSS mix-blend-mode, ffmpeg blend, нейтральный цвет, операция холста]
 export const BLENDS = [["normal", "Обычный"], ["screen", "Осветление", "screen", "screen", "#000000", "screen"], ["add", "Добавление", "plus-lighter", "addition", "#000000", "lighter"],
@@ -33,15 +35,30 @@ export const blendOf = (k) => BLENDS.find((b) => b[0] === k && k !== "normal") |
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ss = (u) => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
 const on = (f, t) => t >= f.start && t < f.end;
+// «Частота» (f.rate): у эффектов с ритмом время идёт быстрее/медленнее; разовые (вспышка, рывок, затемнение) повторяются rate раз
+// за свою длину. Возвращает [эффект, время] для расчёта — так считают все функции ниже (и render.py fx_time).
+export const ONE_SHOT = new Set(["flash", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"]);
+export function fxTime(f, t) {
+  const R = f.rate || 1;
+  if (R === 1 || !(t >= f.start && t < f.end)) return [f, t];
+  const d = f.end - f.start;
+  if (ONE_SHOT.has(f.kind)) {
+    if (R <= 1) return [f, t];
+    const n = Math.max(1, Math.round(R)), per = d / n, k = Math.min(n - 1, Math.floor((t - f.start) / per));
+    return [{ ...f, start: f.start + k * per, end: f.start + (k + 1) * per }, t];
+  }
+  return [{ ...f, end: f.start + d * R }, f.start + (t - f.start) * R];
+}
 const amt = (f) => f.amount ?? 1;
 const edge = (f, t, d) => clamp(Math.min((t - f.start) / d, (f.end - t) / d), 0, 1);   // плавные края эффекта
 const hs = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };   // «случайное» число 0…1, всегда одно и то же
 const W2 = 2 * Math.PI;
 
 // сдвиг кадра в момент t: { scale (множитель), x, y (доли кадра), rot (градусы) } — render.py fx_frame повторяет это
-export function fxFrame(fx, t) {
+export function fxFrame(fx, t0) {
   let s = 1, x = 0, y = 0, r = 0;
-  for (const f of fx || []) {
+  for (const f0 of fx || []) {
+    const [f, t] = fxTime(f0, t0);
     if (!on(f, t)) continue;
     const a = amt(f), u = (t - f.start) / Math.max(0.05, f.end - f.start), k = f.kind;
     if (k === "shake") {
@@ -99,10 +116,11 @@ function vignette(ctx, W, H, al, inner = 0.35) {
 }
 
 // рисующие эффекты под текстом (under=true) и поверх всего (under=false: вспышка, стробоскоп, затемнение)
-export function drawEffects(ctx, W, H, t, fx, make, under) {
+export function drawEffects(ctx, W, H, t0, fx, make, under) {
   let any = false;
   const m = Math.min(W, H);
-  for (const f of fx || []) {
+  for (const f0 of fx || []) {
+    const [f, t] = fxTime(f0, t0);
     if (!on(f, t) || FX_BLEND[f.kind] && f.kind !== "old") continue;
     const a = amt(f), u = (t - f.start) / Math.max(0.05, f.end - f.start), k = f.kind, e = edge(f, t, 0.3);
     if (under !== UNDER.has(k)) continue;
@@ -110,6 +128,18 @@ export function drawEffects(ctx, W, H, t, fx, make, under) {
     if (k === "flash" || k === "out" || k === "in") {
       const al = k === "flash" ? (u < 0.25 ? ss(u / 0.25) : 1 - ss((u - 0.25) / 0.75)) : k === "out" ? ss(u) : 1 - ss(u);
       ctx.globalAlpha = clamp(al * a, 0, 1); ctx.fillStyle = k === "flash" ? "#ffffff" : "#000000"; ctx.fillRect(0, 0, W, H);
+    } else if (k === "photo") {   // фотовспышка: мгновенно белый, потом тёплый спад
+      const al = u < 0.06 ? 1 : Math.pow(1 - (u - 0.06) / 0.94, 3);
+      ctx.globalAlpha = clamp(al * a, 0, 1); ctx.fillStyle = "#fffaf0"; ctx.fillRect(0, 0, W, H);
+    } else if (k === "flash2") {   // двойная вспышка
+      const bump = (c) => Math.exp(-(((u - c) / 0.08) ** 2));
+      ctx.globalAlpha = clamp(Math.max(bump(0.15), bump(0.55)) * a, 0, 1); ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H);
+    } else if (k === "cflash") {   // цветные вспышки, 3 в секунду, каждый раз другой цвет
+      const n = Math.floor((t - f.start) * 3), fr = (t - f.start) * 3 - n;
+      ctx.globalAlpha = clamp(0.7 * a * (1 - fr) ** 2 * edge(f, t, 0.1), 0, 1); ctx.fillStyle = `hsl(${Math.round(360 * hs(n + 0.37))},100%,60%)`; ctx.fillRect(0, 0, W, H);
+    } else if (k === "flicker") {   // мерцание света: 12 раз в секунду чуть ярче или темнее
+      const v = hs(Math.floor(t * 12) + 0.61) - 0.5, e2 = edge(f, t, 0.15);
+      ctx.globalAlpha = clamp((v > 0 ? v * 0.5 : -v * 0.6) * a * e2, 0, 1); ctx.fillStyle = v > 0 ? "#ffffff" : "#000000"; ctx.fillRect(0, 0, W, H);
     } else if (k === "bflash") {
       ctx.globalAlpha = clamp(a * (u < 0.3 ? 1 : 1 - ss((u - 0.3) / 0.7)), 0, 1); ctx.fillStyle = "#000000"; ctx.fillRect(0, 0, W, H);
     } else if (k === "sparkle") {   // мерцающие четырёхлучевые звёздочки
@@ -235,6 +265,7 @@ export function drawEffects(ctx, W, H, t, fx, make, under) {
 
 // эффекты-свет и тон на холсте своего режима смешивания
 function drawFxBlend(ctx, W, H, t, f) {
+  [f, t] = fxTime(f, t);
   const a = amt(f) * edge(f, t, 0.4), u = t - f.start, R = Math.max(W, H), k = f.kind;
   if (a <= 0) return;
   const spot = (cx, cy, r, col, al) => {
@@ -261,6 +292,14 @@ function drawFxBlend(ctx, W, H, t, f) {
     ctx.save(); ctx.translate(sx, sy); ctx.scale(1, 0.035); spot(0, 0, R * 0.6, "190,220,255", 0.7 * a); ctx.restore();
     const rings = [[0.5, 0.05, "120,200,255"], [0.9, 0.03, "255,170,90"], [1.3, 0.07, "160,255,190"], [1.7, 0.04, "255,120,200"]];
     for (const [d, r, col] of rings) spot(sx + (cx - sx) * d * 1.2, sy + (cy - sy) * d * 1.2, R * r, col, 0.45 * a);
+  } else if (k === "sweep") {   // световая полоса проходит по кадру наискосок
+    const uu = (t - f.start) / Math.max(0.05, f.end - f.start), cx = -0.3 * W + 1.6 * W * ss(uu), wd = 0.18 * W, al = clamp(amt(f), 0, 1);
+    ctx.save(); ctx.translate(cx, H / 2); ctx.rotate(0.35);
+    const g = ctx.createLinearGradient(-wd, 0, wd, 0);
+    g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(0.5, `rgba(255,250,235,${0.85 * al})`); g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g; ctx.fillRect(-wd, -H, wd * 2, H * 2); ctx.restore();
+  } else if (k === "lpulse") {   // пульс света: кадр ритмично светлеет 2 раза в секунду
+    ctx.fillStyle = `rgba(255,255,255,${clamp(0.35 * a * Math.abs(Math.sin(Math.PI * 2 * (t - f.start))) ** 4, 0, 1)})`; ctx.fillRect(0, 0, W, H);
   } else if (k === "rays") {   // лучи света из-за верхнего угла
     const sx = 0.85 * W, sy = -0.05 * H, L = 1.3 * Math.hypot(W, H);
     for (let i = 0; i < 7; i++) {
@@ -289,9 +328,10 @@ export function hueMatrix(th) {
   const mul = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
   return mul(Yi, mul(Rm, Y));
 }
-export function pfxAt(fx, t) {
+export function pfxAt(fx, t0) {
   const r = [];
-  for (const f of fx || []) {
+  for (const f0 of fx || []) {
+    const [f, t] = fxTime(f0, t0);
     const id = PFX.indexOf(f.kind);
     if (id < 0 || !on(f, t)) continue;
     const a = amt(f) * edge(f, t, f.kind === "glitch" || f.kind === "rgb" ? 0.05 : 0.2), e = { k: id, a, kind: f.kind };

@@ -21,10 +21,10 @@
   по точкам кадра (размытие, глитч, Ч/Б, зеркало…) — `pfxAt` → шейдер `FS_FX` (gl.js) и render.py `apply_pfx` (после цвета, `own`), сверены попиксельно.
 - Шрифты (12-06): 35 с кириллицей (`FONTS`, `HAND_FONTS` в subs.mjs; новые делает `scripts/fonts.py` из Google Fonts). Слоумо: `clip.smooth` → render.py
   `smooth_frames` (DIS-поток, среднее двух линейных). Стабилизация: `worker/motion.py` (в prepare и job `motion`) → `app/js/stab.mjs` (сглаживание, `clip.stab`)
-  → превью `uStab` в FS_FRAME, сборщик `stab_matrix`. Второй экран — только советы по оборудованию (см. ответ 12-06), своей страницы нет.
+  → превью `uStab` в FS_FRAME, сборщик `stab_matrix`. По точке (12-07): касание → job `track` (`worker/track.py`, задание в MEGA jobs) → `clip.track`,
+  `trackMotion`; «Как штатив» (`lock`). Фоновые задачи `runJob`/`resumeJobs` (media.js, `settings.bgJobs`) — переживают переход и перезапуск. Эффекты: `rate` (`fxTime`).
   смешивание наложений `o.blend` и «Блик» — холст на режим с нейтральной заливкой: превью CSS mix-blend-mode, сборщик ffmpeg `blend` в RGB.
-  Громкость клипа `clip.volume`/`mute` (`cvol`, render.py — на отрезок). Тесты: `ONLY=iphone` — одно устройство.
-- Свой цвет клипа: `clip.grade`/`clip.look` (`gradeOf`), ◐; сборщик красит по кадрам (`own`). Наплыв `tr.kind "dissolve"`: `vid2`+`mix`, сборщик `xfade`.
+  Громкость клипа `clip.volume`/`mute` (`cvol`). Свой цвет клипа `clip.grade` (◐, сборщик `own`). Наплыв: `vid2`+`mix`/`xfade`. Тесты: `ONLY=iphone`.
 - Ключевые кадры кадра клипа (11-19): `clip.keys` [{src, scale, x, y, rot}] — `app/js/keys.mjs` (smoothstep), панель «Кадр»,
   ◆ на клипе, кнопки ◆+ ◆− у ▶ (`keyHere`); сборщик — render.py `key_frame`. Ключи наложений (x, y, scale, rot,
   opacity) и текста (x, y, size): `obj.keys` [{t,…}] → `keyedAt` в overlays.mjs/subs.mjs (и у сборщика).

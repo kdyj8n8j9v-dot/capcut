@@ -285,7 +285,13 @@ async function run(label, viewport, scale) {
   // стабилизация: движение камеры считает сборщик (здесь — подставной), потом сила — сразу в превью
   if (!(await page.locator("nav.clipbar:not([hidden])").count())) await page.locator(".tl-track .clip").nth(1).click();
   await page.click("nav.clipbar [data-tool=stab]");
-  if (await page.locator(".panel >> text=Посчитать движение камеры").count()) await page.click(".panel >> text=Посчитать движение камеры");
+  if (await page.locator(".panel >> text=Посчитать движение камеры").count()) {
+    await page.click(".panel >> text=Посчитать движение камеры");
+    await page.click("nav.clipbar [data-tool=speed]");   // ушли в другую вкладку — задача идёт дальше сама
+    await page.waitForSelector("text=Движение камеры посчитано", { timeout: 45000 });
+    ok(await ed(() => window.__ed.panel) === "speed", "расчёт движения не прервался при переходе в другую вкладку — пришло сообщение о готовности");
+    await page.click("nav.clipbar [data-tool=stab]");
+  }
   await page.waitForSelector('.panel [data-stab="mid"]', { timeout: 45000 });
   const pix = () => page.evaluate(() => { const c = document.querySelector(".view canvas"), g = c.getContext("webgl"), d = new Uint8Array(4 * c.width); g.readPixels(0, c.height >> 1, c.width, 1, g.RGBA, g.UNSIGNED_BYTE, d); return [...d].join(","); });
   await ed(() => window.__ed.seek(window.__ed.startOf(window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel)) + 0.7)); await page.waitForTimeout(300);
@@ -297,6 +303,20 @@ async function run(label, viewport, scale) {
   await shot("9f-stab");
   await page.click('.panel [data-stab="off"]');
   ok(await ed(() => !window.__ed.P.clips.some((c) => c.stab)), "стабилизация выключается");
+  // стабилизация по точке: «Точку или объект» → касание по видео → сборщик следит (подставной) → «Как штатив»
+  await page.click('.panel [data-stabmode="obj"]');
+  await page.click(".panel [data-pick]");
+  const vbp = await page.locator(".view canvas").first().boundingBox();
+  await page.mouse.click(vbp.x + vbp.width * 0.55, vbp.y + vbp.height * 0.45);
+  await page.waitForFunction(() => window.__ed.P.clips.some((c) => c.track), null, { timeout: 45000 });
+  await page.waitForTimeout(300);
+  await page.click('.panel [data-stab="lock"]');
+  const tj = await ed(() => { const i = window.__ed.P.clips.findIndex((c) => c.track), c = window.__ed.P.clips[i], j = window.__ed.job().timeline[i]; return { lvl: c.stab, x: c.track.x, n: j.stab?.c?.length, z: j.stab?.z }; });
+  ok(tj.lvl === "lock" && tj.x > 0 && tj.x < 1 && tj.n > 5 && tj.z >= 1, `стабилизация по точке: выбрана касанием, сборщик проследил, «Как штатив» ушёл сборщику (увеличение ${Math.round((tj.z - 1) * 100)} %)`);
+  await shot("9g-track");
+  await page.click(".panel-head >> text=Сбросить");
+  ok(await ed(() => !window.__ed.P.clips.some((c) => c.stab || c.track)), "«Сбросить» убирает стабилизацию и точку");
+  await page.click('.panel [data-stabmode="cam"]');
   if (await page.locator("nav.clipbar:not([hidden])").count()) await page.click("nav.clipbar [data-tool=back]");
   ok(await page.locator("nav.clipbar[hidden]").count() === 1, "«Назад» возвращает общую строку");
   // переход на стыке клипов
@@ -555,6 +575,8 @@ async function run(label, viewport, scale) {
   await page.click('.fx-tiles [data-fx="shake"]');
   ok(await ed(() => window.__ed.P.effects[0].kind) === "shake", "эффект меняется касанием плитки");
   await page.locator('.panel input[aria-label="Сила"]').fill("1.2");
+  await page.locator('.panel input[aria-label="Частота"]').fill("2");
+  ok(await ed(() => window.__ed.job().effects[0].rate) === 2, "«Частота» эффекта ×2 уходит сборщику");
   const jf = await ed(() => window.__ed.job().effects);
   ok(jf?.length === 1 && jf[0].kind === "shake" && jf[0].amount === 1.2, "эффект и его сила уходят сборщику");
   await shot("7m-fx");
@@ -642,7 +664,7 @@ async function run(label, viewport, scale) {
   await shot("13-export-done");
   await page.click("text=Сохранить в «Файлы»"); await page.waitForTimeout(400);
   ok(await page.evaluate(() => !Object.keys(window.__fakeFiles).some((k) => k.startsWith("10 бит/.studio/out/"))) && await page.locator("text=Видео сохранено на устройство").count() === 1, "после сохранения временная копия в облаке удалена");
-  const job = await page.evaluate(async () => { const k = Object.keys(window.__fakeFiles).find((x) => x.includes("/jobs/")); return JSON.parse(await window.__fakeFiles[k].text()); });
+  const job = await page.evaluate(async () => { const k = Object.keys(window.__fakeFiles).find((x) => /\/jobs\/e[^/]*\.json$/.test(x)); return JSON.parse(await window.__fakeFiles[k].text()); });
   const d2 = await page.evaluate(() => window.__fakeLog.find((l) => l.startsWith("dispatch export")));
   ok(job.deliver === "device", "сборщику передано: положить для устройства");
   ok(job.subs.transitions?.[0]?.kind === "black", "переход ушёл сборщику");

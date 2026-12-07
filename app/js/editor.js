@@ -2,15 +2,15 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf } from "./media.js";
+import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs } from "./media.js";
 import { drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES } from "./subs.mjs";
 import { useFont } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { cloud } from "./cloud.js";
-import { STAB, stabCorr, stabAt } from "./stab.mjs";
+import { STAB, stabCorr, stabAt, trackMotion } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
-import { EFFECTS, FX_GROUPS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt } from "./effects.mjs";
+import { EFFECTS, FX_GROUPS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
 import { openExport, buildJob } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
@@ -366,7 +366,7 @@ export async function openEditor(P, onExit) {
     const mix = eb && eb.ok ? { video: eb.v, sw: eb.w, sh: eb.h, fr: frameAt(mx.b, mx.localB), frame: playing && eb.v.__mt != null ? eb.v.__f : null, w: mx.w } : null;
     if (mix) mix.fr = withFx(mix.fr, P.effects, t);
     let fr = loc && withFx(frameAt(loc.clip, loc.local), P.effects, t);   // «Тряска», «Наезд-рывок»
-    const st = loc && loc.clip.stab && loc.clip.stab !== "off" && stabCorr(motions.get(loc.clip.media), loc.clip.stab);
+    const st = loc && loc.clip.stab && loc.clip.stab !== "off" && stabCorr(stabSrc(loc.clip), loc.clip.stab);
     if (st) fr = { ...fr, stab: stabAt(st, playing && rec && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local)) };   // стабилизация — по показанному кадру
     const px = P.effects.length ? pfxAt(P.effects, t) : null;   // размытие, глитч, Ч/Б, зеркало… — по точкам кадра
     if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fz.timestamp, mix, px);
@@ -393,6 +393,16 @@ export async function openEditor(P, onExit) {
     const a3 = q();
     if (P.texts.length) drawSubs(c2, over.width, over.height, t, tlines(), {});
     if (P.effects.length) drawEffects(c2, over.width, over.height, t, P.effects, newCv, false);
+    const tr = panel === "stab" && loc && loc.clip.track && rec && tracks.get(loc.clip.track.req);
+    if (tr) {   // крестик выбранной точки: где сборщик её нашёл в этом кадре (при «Как штатив» стоит на месте)
+      const ts = playing && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local), q = tr.p[Math.max(0, Math.min(tr.p.length - 1, Math.round(ts * (tr.fps || 30))))];
+      if (q) {
+        const [vx, vy] = srcToView(fr, rec.w, rec.h, out(), q[0], q[1]), X = vx * over.width, Y = vy * over.height, r = Math.min(over.width, over.height) * 0.04;
+        c2.save(); c2.lineWidth = Math.max(2, r / 6); c2.strokeStyle = "#30d158"; c2.shadowColor = "#000"; c2.shadowBlur = 3;
+        c2.beginPath(); c2.arc(X, Y, r, 0, Math.PI * 2); c2.moveTo(X - r * 1.6, Y); c2.lineTo(X - r * 0.5, Y); c2.moveTo(X + r * 0.5, Y); c2.lineTo(X + r * 1.6, Y);
+        c2.moveTo(X, Y - r * 1.6); c2.lineTo(X, Y - r * 0.5); c2.moveTo(X, Y + r * 0.5); c2.lineTo(X, Y + r * 1.6); c2.stroke(); c2.restore();
+      }
+    }
     if (D) D.push([a1 - a0, a2 - a1, a3 - a2, q() - a3]);
   }
   function seek(time, fromScroll) {
@@ -1322,6 +1332,38 @@ export async function openEditor(P, onExit) {
   // плитки эффектов: на каждой эффект сам играет на кадре этого видео (как плитки анимаций у субтитров)
   // плитки эффектов по группам: на каждой эффект сам играет на кадре этого видео (как плитки анимаций у субтитров)
   const stabBusy = new Set();   // движение камеры, которое уже ищем на устройстве и в MEGA
+  let stabMode = "cam", pickPoint = false, trackSize = 0.12;
+  // откуда стабилизация: след выбранной точки (clip.track) или движение камеры
+  const stabSrc = (c) => (c.track ? trackMotion(tracks.get(c.track.req)) : motions.get(c.media)) || null;
+  // точка превью (доли кадра на экране) → точка исходника (доли), с учётом кадра клипа и стабилизации — как FS_FRAME
+  function viewToSrc(fr, sw, sh, o, vx, vy) {
+    const f = { ...FRAME_DEFAULT, ...fr }, th = (-f.rot * Math.PI) / 180, S = Math.max(o.w / sw, o.h / sh) * (f.scale || 1);
+    const px = vx * o.w - 0.5 * o.w - f.x * o.w, py = vy * o.h - 0.5 * o.h - f.y * o.h;
+    let qx = (Math.cos(th) * px - Math.sin(th) * py) / S, qy = (Math.sin(th) * px + Math.cos(th) * py) / S;
+    if (f.stab) { const [dx, dy, a, k] = f.stab; qx -= dx * sw; qy -= dy * sh; const ca = Math.cos(a), sa = Math.sin(a); [qx, qy] = [(ca * qx + sa * qy) / k, (-sa * qx + ca * qy) / k]; }
+    return [qx / sw + 0.5, qy / sh + 0.5];
+  }
+  // обратно: точка исходника → точка превью (крестик выбранной точки)
+  function srcToView(fr, sw, sh, o, sx, sy) {
+    const f = { ...FRAME_DEFAULT, ...fr }, th = (-f.rot * Math.PI) / 180, S = Math.max(o.w / sw, o.h / sh) * (f.scale || 1);
+    let qx = (sx - 0.5) * sw, qy = (sy - 0.5) * sh;
+    if (f.stab) { const [dx, dy, a, k] = f.stab, ca = Math.cos(a), sa = Math.sin(a); [qx, qy] = [(ca * qx - sa * qy) * k + dx * sw, (sa * qx + ca * qy) * k + dy * sh]; }
+    const px = (Math.cos(th) * qx + Math.sin(th) * qy) * S, py = (-Math.sin(th) * qx + Math.cos(th) * qy) * S;
+    return [(px + 0.5 * o.w + f.x * o.w) / o.w, (py + 0.5 * o.h + f.y * o.h) / o.h];
+  }
+  async function pickTrackAt(vx, vy) {
+    const loc = locate(t); pickPoint = false; if (!loc) return;
+    const c = loc.clip, rec = vids.get(c.media), sw = rec?.w || P.media[c.media]?.w || 1080, sh = rec?.h || P.media[c.media]?.h || 1920;
+    const st = c.stab && c.stab !== "off" && stabCorr(stabSrc(c), c.stab), ts = srcAt(c, loc.local);
+    const fr = { ...frameAt(c, loc.local), ...(st ? { stab: stabAt(st, ts) } : {}) };
+    const [x, y] = viewToSrc(fr, sw, sh, out(), vx, vy);
+    if (x < 0 || y < 0 || x > 1 || y > 1) return toast("Эта точка вне кадра клипа");
+    sel = c.id; renderPanel();
+    try {
+      const req = await requestTrack(c.media, P.media[c.media]?.name, { x, y, t: ts, size: trackSize });
+      if (req && alive) { begin(); c.track = { req, x, y, t: ts }; if (!c.stab || c.stab === "off") c.stab = "mid"; layout(); draw(); renderPanel(); save(); }
+    } catch (e) { toast(e.message, 5000); if (alive) renderPanel(); }
+  }
   let demoGl = null; const demoCv = document.createElement("canvas");
   function fxTiles(list, cur, pick) {
     const o = out(), W = 120, H = Math.round(W * Math.min(1.25, o.h / o.w));
@@ -1642,23 +1684,39 @@ export async function openEditor(P, onExit) {
         h("p.hint", {}, "Облако — мягкое затемнение под текстом, чтобы он читался на любом фоне."));
       const ch = (fn) => { begin(); fn(); layoutFx(); draw(); renderPanel(); save(); };
       side.replaceChildren(head(fxName(f.kind)),
-        h("div.sliders", {}, slider("Сила", () => f.amount ?? 1, (v) => { f.amount = v; }, { min: 0.1, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" })),
+        h("div.sliders", {}, slider("Сила", () => f.amount ?? 1, (v) => { f.amount = v; }, { min: 0.1, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }),
+          // «Частота»: разовый эффект повторяется N раз за свою длину, у эффекта с ритмом ритм быстрее или медленнее
+          ONE_SHOT.has(f.kind) ? slider("Частота (повторов)", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 1, max: 8, step: 1, def: 1, show: (v) => "×" + v })
+            : slider("Частота", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") })),
         h("button.btn.wide", { onclick: () => { const s0 = f.start; pause(); seek(Math.max(0, s0 - 0.3)); stopAt = f.end + 0.2; play(); } }, icon("play", 16), "Посмотреть"),
         h("div.sl-top", {}, "Заменить на"),
         fxTiles(EFFECTS, f.kind, (k) => ch(() => { f.kind = k; })));
     } else if (panel === "stab") {
       const c = target(); shown = c?.id;
       if (!c) return side.replaceChildren(head("Стабилизация"), h("p.muted", {}, "Добавьте видео."));
-      const mo = motions.get(c.media), lvl = c.stab || "off", st = mo && stabCorr(mo, lvl), name = P.media[c.media]?.name;
+      const name = P.media[c.media]?.name, objMode = stabMode === "obj" || !!c.track, mo = stabSrc(c), lvl = c.stab || "off", st = mo && stabCorr(mo, lvl);
       const set = (k) => { begin(); if (k === "off") delete c.stab; else c.stab = k; layout(); draw(); renderPanel(); save(); };
       const ask = async () => { renderPanel(); try { await motionOf(c.media, name, true); } catch (e) { toast(e.message, 5000); } if (alive) { draw(); renderPanel(); } };
-      if (!mo && !stabBusy.has(c.media)) { stabBusy.add(c.media); motionOf(c.media, name).then(() => { if (alive) { draw(); renderPanel(); } }).catch(() => {}); }
-      const job = busyOf(c.media);
-      side.replaceChildren(...[head("Стабилизация", lvl !== "off" && (() => set("off"))),
-        h("p.hint", {}, "Убирает дрожание камеры: путь камеры сглаживается, кадр чуть увеличивается, чтобы не было видно краёв. Видно и в превью, и в готовом видео."),
-        mo ? h("div.tiles", {}, STAB.map(([k, n]) => h("button" + (lvl === k ? ".on" : ""), { "data-stab": k, onclick: () => set(k) }, n)))
-          : job ? h("p.hint", {}, job.text + "…")
-          : h("button.btn.primary.wide", { onclick: ask }, "Посчитать движение камеры (1–2 минуты)"),
+      if (!objMode && !motions.get(c.media) && !stabBusy.has(c.media)) { stabBusy.add(c.media); motionOf(c.media, name).then(() => { if (alive) { draw(); renderPanel(); } }).catch(() => {}); }
+      const job = busyOf(c.media), tr = c.track && tracks.get(c.track.req);
+      const okPct = tr ? Math.round((tr.ok.reduce((x, y) => x + y, 0) / Math.max(1, tr.ok.length)) * 100) : 0;
+      const pickBtn = (label) => h("button.btn.wide" + (pickPoint ? ".on" : ".primary"), { "data-pick": "1", onclick: () => { pickPoint = !pickPoint; renderPanel(); if (pickPoint) toast("Нажмите на видео — на точку или объект, который должен стоять на месте", 4000); } }, pickPoint ? "Нажмите на видео…" : label);
+      side.replaceChildren(...[head("Стабилизация", (lvl !== "off" || c.track) && (() => { begin(); delete c.stab; delete c.track; layout(); draw(); renderPanel(); save(); })),
+        h("div.sl-top", {}, "Что держать"),
+        h("div.seg.retime", {}, [["cam", "Камеру целиком"], ["obj", "Точку или объект"]].map(([k, n]) => h("button" + ((objMode ? "obj" : "cam") === k ? ".on" : ""), { "data-stabmode": k, onclick: () => {
+          stabMode = k; pickPoint = false; if (k === "cam" && c.track) { begin(); delete c.track; layout(); save(); } renderPanel(); draw(); } }, n))),
+        objMode ? h("p.hint", {}, "Сборщик проследит за выбранной точкой (лицо, предмет), и кадр будет держать её на месте или плавно вести за ней.") :
+          h("p.hint", {}, "Сглаживает дрожание всего кадра. Кадр чуть увеличивается, чтобы не было видно краёв."),
+        ...(objMode ? [
+          h("div.sl-top", {}, "Размер объекта"),
+          h("div.seg.retime", {}, [[0.06, "Точка"], [0.12, "Средний"], [0.22, "Крупный"]].map(([v, n]) => h("button" + (Math.abs(trackSize - v) < 1e-6 ? ".on" : ""), { onclick: () => { trackSize = v; renderPanel(); } }, n))),
+          job && jobFor("track", c.media) ? h("p.hint.busy", {}, job.text + "… можно работать дальше — результат придёт сам") : pickBtn(c.track ? "Выбрать другую точку" : "Выбрать точку на видео"),
+          tr ? h("p.hint", {}, `Точка найдена в ${okPct} % кадров` + (okPct < 70 ? " — объект часто теряется; попробуйте точку крупнее или контрастнее." : ".")) : null]
+          : [!motions.get(c.media) ? (job && jobFor("motion", c.media) ? h("p.hint.busy", {}, job.text + "… можно работать дальше — результат придёт сам")
+            : h("button.btn.primary.wide", { onclick: ask }, "Посчитать движение камеры (1–2 минуты)")) : null]),
+        mo ? h("div.sl-top", {}, "Сила") : null,
+        mo ? h("div.tiles", {}, STAB.map(([k, n]) => h("button" + (lvl === k ? ".on" : ""), { "data-stab": k, onclick: () => set(k) }, n))) : null,
+        mo && lvl === "lock" ? h("p.hint", {}, objMode ? "«Как штатив»: точка стоит там же, где вы её выбрали." : "«Как штатив»: кадр стоит, как на штативе (по первому кадру клипа).") : null,
         st ? h("p.hint", {}, `Кадр увеличен на ${Math.round((st.z - 1) * 100)} %` + (st.k < 0.999 ? " — сильнее нельзя: поправка ослаблена, чтобы не было видно краёв." : ".")) : null,
         h("p.hint", {}, "Не убирает «желе» от быстрого движения (построчная съёмка) и не нужна, если на iPhone уже был режим «Экшн».")].filter(Boolean));
     } else if (panel === "cvol") {
@@ -1969,6 +2027,7 @@ export async function openEditor(P, onExit) {
   const ptrs = new Map(); let g0 = null;
   canvas.addEventListener("pointerdown", (e) => {
     if (full) return;   // на полном экране видео только смотрим
+    if (pickPoint && panel === "stab") { const r = canvas.getBoundingClientRect(); e.preventDefault(); pickTrackAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); renderPanel(); return; }
     const cl = objKind() === "cloud" && P.clouds.find((x) => x.id === cloudSel);
     const mk = panel === "mask" && target()?.mask;
     const free = !panel;   // без панели касание по видео выбирает наложение или текст под пальцем (иначе — пуск/пауза)
@@ -2090,6 +2149,17 @@ export async function openEditor(P, onExit) {
   if (P.clips.length) pps = clamp((scroll.clientWidth * 0.8) / Math.max(1, total()), 3, 240);
   await loadAll();
   // для автопроверок
-  for (const c of P.clips) if (c.stab) motionOf(c.media, P.media[c.media]?.name).then(() => alive && draw()).catch(() => {});   // стабилизация после перезапуска
+  for (const c of P.clips) if (c.stab && !c.track) motionOf(c.media, P.media[c.media]?.name).then(() => alive && draw()).catch(() => {});   // стабилизация после перезапуска
+  for (const c of P.clips) if (c.track) trackOf(c.track.req).then(() => alive && draw()).catch(() => {});
+  resumeJobs((k) => P.media[k]?.name).catch(() => {});   // задачи, начатые до перезапуска, продолжают ждать
+  // фоновая задача закончилась (даже если панель закрыта или открыта другая) — сообщить и обновить
+  const onJob = (e) => {
+    if (!alive) return window.removeEventListener("studio-job", onJob);
+    const { kind, key } = e.detail;
+    if (!P.clips.some((c) => c.media === key)) return;
+    toast(kind === "track" ? "Слежение за точкой готово" : "Движение камеры посчитано — стабилизацию можно включить", 4000);
+    draw(); renderPanel(); syncBar();
+  };
+  window.addEventListener("studio-job", onJob);
   window.__ed = { P, seek, layout, srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }

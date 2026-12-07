@@ -1,6 +1,7 @@
 #!/bin/bash
 # Облачный исполнитель «Студии» на GitHub Actions — работает без Claude.
 #   bash worker/run.sh prepare <файл в IN>     → прокси 1080p H.264 + субтитры (слова) → MEGA OUT/.studio/
+#   bash worker/run.sh track   <номер задания>  → слежение за точкой (задание в MEGA jobs/<номер>.json) → jobs/<номер>.track.json
 #   bash worker/run.sh motion  <файл в IN>     → движение камеры для стабилизации по готовой копии → MEGA OUT/.studio/
 #   bash worker/run.sh export  <номер задания>  → проект из MEGA OUT/.studio/jobs → H.265 10 бит 4:2:2 из оригиналов → MEGA OUT
 # MEGA_EMAIL / MEGA_PASSWORD — секреты репозитория (Settings → Secrets → Actions), не в git.
@@ -42,6 +43,16 @@ for l in sys.stdin:
     mega_up "work/$stem.proxy.mp4" "$STUDIO"
     mega_up "work/$stem.transcript.json" "$STUDIO"
     [ -f "work/$stem.motion.json" ] && mega_up "work/$stem.motion.json" "$STUDIO" ;;
+  track)
+    # слежение за точкой для стабилизации по объекту: задание (точка, секунда, размер) — в MEGA «jobs/<номер>.json»
+    req="$arg"; case "$req" in *[!A-Za-z0-9]*|"") echo "плохой номер задания" >&2; exit 2 ;; esac
+    mkdir -p work; mega-get "$STUDIO/jobs/$req.json" "work/$req.job.json" >/dev/null
+    f=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["file"])' "work/$req.job.json")
+    name=$(bash scripts/cloud.sh list | python3 worker/find.py "$f"); [ -n "$name" ] || { echo "в MEGA «$IN» нет такого файла" >&2; exit 1; }
+    echo "::add-mask::$name"; echo "::add-mask::${name%.*}"; stem="${name%.*}"
+    mega-get "$STUDIO/$stem.proxy.mp4" "work/$req.proxy.mp4" >/dev/null || { echo "копии для монтажа ещё нет" >&2; exit 1; }
+    python3 worker/track.py "work/$req.proxy.mp4" "work/$req.job.json" "work/$req.track.json"
+    mega_up "work/$req.track.json" "$STUDIO/jobs" ;;
   motion)
     # стабилизация для клипа, подготовленного раньше: движение камеры по готовой копии (оригинал не нужен, ~1 мин)
     arg=$(bash scripts/cloud.sh list | python3 worker/find.py "$arg")
@@ -64,7 +75,7 @@ import json, sys
 print(json.dumps({"id": "selftest", "name": "selftest", "output": {"w": 2160, "h": 3840}, "clips": {"a": {"file": sys.argv[1]}},
                   "timeline": [{"clip": "a", "in": 1.0, "out": 2.0, "xfade": 0.3, "frame": {"scale": 1.2, "rot": 3}, "keys": [[0, 1.0, 0, 0, 0], [1.0, 1.6, 0.1, 0, 6]], "volume": 0.5, "stab": {"t0": 0.9, "fps": 30, "z": 1.05, "c": [[0.01, 0, 0.01, 0], [-0.01, 0.005, -0.01, 0], [0.005, -0.004, 0, 0.01]]}}, {"clip": "a", "in": 3.0, "out": 4.0, "grade": {"saturation": -0.6, "contrast": 0.3}, "map": [[0, 0], [0.5, 0.5], [1, 0.75]]}, {"clip": "a", "in": 4.0, "out": 4.3, "speed": 0.5, "smooth": True}, {"clip": "a", "in": 0.5, "out": 0.9, "reverse": True, "pitch": "natural", "interp": "blend"}, {"clip": "a", "in": 0.0, "out": 1.0, "speed": 2, "shutter": 180}, {"clip": "a", "in": 1.0, "out": 1.4, "freeze": 1.0}],
                   "grade": {"exposure": 0.2, "contrast": 0.2, "clarity": 0.3, "vignette": -0.3, "saturation": 0.1}, "audio": {"volume": 1},
-                  "effects": [{"kind": "shake", "start": 0.1, "end": 0.9, "amount": 1}, {"kind": "leak", "start": 0.5, "end": 1.9}, {"kind": "flash", "start": 1.2, "end": 1.6}, {"kind": "grain", "start": 0, "end": 1.9, "amount": 0.7}, {"kind": "old", "start": 0, "end": 0.6}, {"kind": "vhs", "start": 0.6, "end": 1.2}, {"kind": "snow", "start": 0, "end": 1.9}, {"kind": "warm", "start": 1, "end": 1.9}, {"kind": "pulse", "start": 1, "end": 1.9}, {"kind": "glitch", "start": 0.2, "end": 0.7}, {"kind": "bw", "start": 0.7, "end": 1.3}, {"kind": "trail", "start": 1.1, "end": 1.9}, {"kind": "mirror", "start": 1.5, "end": 1.9}, {"kind": "flare", "start": 0, "end": 1.9}, {"kind": "vf", "start": 0, "end": 1.9}, {"kind": "hearts", "start": 0.5, "end": 1.9}, {"kind": "zshake", "start": 0.3, "end": 0.9}, {"kind": "lightning", "start": 0, "end": 1.5}, {"kind": "rays", "start": 0.2, "end": 1.9}, {"kind": "halftone", "start": 1.3, "end": 1.7}, {"kind": "kaleido", "start": 0.1, "end": 0.4}, {"kind": "hue", "start": 0.4, "end": 1.0}, {"kind": "tvoff", "start": 1.7, "end": 2.2}, {"kind": "fireworks", "start": 0.3, "end": 1.9}],
+                  "effects": [{"kind": "shake", "start": 0.1, "end": 0.9, "amount": 1}, {"kind": "leak", "start": 0.5, "end": 1.9}, {"kind": "flash", "start": 1.2, "end": 1.6}, {"kind": "grain", "start": 0, "end": 1.9, "amount": 0.7}, {"kind": "old", "start": 0, "end": 0.6}, {"kind": "vhs", "start": 0.6, "end": 1.2}, {"kind": "snow", "start": 0, "end": 1.9}, {"kind": "warm", "start": 1, "end": 1.9}, {"kind": "pulse", "start": 1, "end": 1.9}, {"kind": "glitch", "start": 0.2, "end": 0.7}, {"kind": "bw", "start": 0.7, "end": 1.3}, {"kind": "trail", "start": 1.1, "end": 1.9}, {"kind": "mirror", "start": 1.5, "end": 1.9}, {"kind": "flare", "start": 0, "end": 1.9}, {"kind": "vf", "start": 0, "end": 1.9}, {"kind": "hearts", "start": 0.5, "end": 1.9}, {"kind": "zshake", "start": 0.3, "end": 0.9}, {"kind": "lightning", "start": 0, "end": 1.5}, {"kind": "rays", "start": 0.2, "end": 1.9}, {"kind": "halftone", "start": 1.3, "end": 1.7}, {"kind": "kaleido", "start": 0.1, "end": 0.4}, {"kind": "hue", "start": 0.4, "end": 1.0}, {"kind": "tvoff", "start": 1.7, "end": 2.2}, {"kind": "fireworks", "start": 0.3, "end": 1.9}, {"kind": "photo", "start": 0, "end": 0.6}, {"kind": "strobe", "start": 0.5, "end": 1.5, "rate": 2}, {"kind": "sweep", "start": 1.0, "end": 1.9, "rate": 2}],
                   "overlays": [{"kind": "video", "blend": "screen", "clip": "a", "from": 1.5, "start": 0.3, "end": 1.6, "x": 0.3, "y": 0.6, "scale": 0.5}, {"kind": "video", "clip": "a", "from": 0.5, "start": 0.2, "end": 1.8, "x": 0.68, "y": 0.3, "scale": 0.45, "radius": 0.2, "in": "pop", "mask": {"shape": "ellipse", "w": 0.95, "h": 0.95, "feather": 0.1}, "keys": [{"t": 0.1, "scale": 0.45}, {"t": 1.4, "scale": 0.6, "x": 0.5}]}],
                   "subs": {"style": {"in": "letters", "hl": "fill", "glow": 0.4}, "masks": [{"shape": "ellipse", "w": 0.95, "h": 0.8, "feather": 0.1, "start": 0, "end": 1}], "clouds": [{"start": 0.2, "end": 1.8, "x": 0.5, "y": 0.72, "w": 0.9, "h": 0.2, "a": 0.6}], "lines": [{"start": 0.1, "end": 1.9, "keys": [{"t": 0, "y": 0.75}, {"t": 1.5, "y": 0.6}], "words": [{"text": "Проверка", "start": 0.1, "end": 0.9}, {"text": "субтитров", "start": 0.9, "end": 1.8}]}]}}, ensure_ascii=False))
 PY

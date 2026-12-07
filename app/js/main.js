@@ -5,7 +5,7 @@ import { cloud } from "./cloud.js";
 import { github, REPO } from "./github.js";
 import { openEditor } from "./editor.js";
 import { clipStarts } from "./speed.mjs";
-import { resumePending } from "./media.js";
+import { resumePending, resumeJobs } from "./media.js";
 import { pullProjects, removeProject } from "./sync.js";
 
 const root = document.getElementById("app");
@@ -95,3 +95,4 @@ if ("serviceWorker" in navigator && location.protocol === "https:") navigator.se
 navigator.storage?.persist?.().catch(() => {});
 home();
 resumePending().catch(() => {});
+resumeJobs().catch(() => {});   // стабилизация и слежение, начатые до перезапуска, — продолжают ждать сами

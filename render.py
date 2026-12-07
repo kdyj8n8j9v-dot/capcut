@@ -472,13 +472,34 @@ def key_frame(keys, t):
     return dict(zip(names, keys[-1][1:]))
 
 
+ONE_SHOT = {"flash", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"}
+
+
+def fx_time(f, t):
+    """«Частота» эффекта (app/js/effects.mjs fxTime): ритм быстрее/медленнее, разовые — повторяются rate раз"""
+    R = float(f.get("rate") or 1)
+    if R == 1 or not (f["start"] <= t < f["end"]):
+        return f, t
+    d = f["end"] - f["start"]
+    if f["kind"] in ONE_SHOT:
+        if R <= 1:
+            return f, t
+        n = max(1, int(math.floor(R + 0.5)))
+        per = d / n
+        k = min(n - 1, int(math.floor((t - f["start"]) / per)))
+        return {**f, "start": f["start"] + k * per, "end": f["start"] + (k + 1) * per}, t
+    return {**f, "end": f["start"] + d * R}, f["start"] + (t - f["start"]) * R
+
+
 def fx_frame(fx, t):
     """moving effects (app/js/effects.mjs fxFrame — same formulas): scale factor, x/y shift (frame parts), rotation (degrees)"""
     s, x, y, r = 1.0, 0.0, 0.0, 0.0
     ss = lambda u: (lambda v: v * v * (3 - 2 * v))(min(1.0, max(0.0, u)))
     hs = lambda n: (lambda v: v - math.floor(v))(math.sin(n * 127.1 + 311.7) * 43758.5453)
     w = 2 * math.pi
-    for f in fx or []:
+    t0 = t
+    for f0 in fx or []:
+        f, t = fx_time(f0, t0)
         if not (f["start"] <= t < f["end"]):
             continue
         a, u, k = float(f.get("amount", 1)), (t - f["start"]) / max(0.05, f["end"] - f["start"]), f["kind"]
@@ -536,8 +557,9 @@ def _hs(n):
 
 def pfx_at(fx, t):
     """effects on the frame's own pixels at film time t (app/js/effects.mjs pfxAt — same numbers)"""
-    out = []
-    for f in fx or []:
+    out, t0 = [], t
+    for f0 in fx or []:
+        f, t = fx_time(f0, t0)
         k = f["kind"]
         if k not in PFX or not (f["start"] <= t < f["end"]):
             continue

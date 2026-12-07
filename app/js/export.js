@@ -3,9 +3,11 @@ import { h, icon, sheet, toast, fmtTime, fmtSize, fill } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { cloud, PATHS } from "./cloud.js";
 import { github, waitRun } from "./github.js";
-import { isUploaded, busyOf, motions, motionOf } from "./media.js";
-import { stabCorr, stabForJob } from "./stab.mjs";
+import { isUploaded, busyOf, motions, motionOf, tracks, trackOf } from "./media.js";
+import { stabCorr, stabForJob, trackMotion } from "./stab.mjs";
 import { interpFor, autoInterp, mediaFps } from "./retime.mjs";
+// откуда стабилизация: след выбранной точки или движение камеры (как в editor.js stabSrc)
+const stabOf = (c) => (c.track ? trackMotion(tracks.get(c.track.req)) : motions.get(c.media)) || null;
 // обработка кадров для сборщика: выбранная или найденная «Авто»; если о движении данных нет — «auto», сборщик решит по кадрам
 function retimeJob(c, P) {
   const k = c.interp || (c.smooth ? "flow" : "auto"), m = interpFor(c, P, motions);
@@ -35,7 +37,7 @@ export function buildJob(P, out, req) {
   return {
     id: req, name: safe(P.name), output: { w: out.w, h: out.h }, ...(P.fps ? { fps: P.fps } : {}),
     clips: Object.fromEntries(used.map((k) => [k, { file: "#" + k }])),
-    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...retimeJob(c, P), ...(c.shutter ? { shutter: c.shutter } : {}), ...(c.pitch ? { pitch: c.pitch } : {}), ...(c.reverse ? { reverse: true } : {}), ...(c.freeze != null ? { freeze: r3(c.freeze) } : {}), ...(c.stab && c.stab !== "off" && motions.get(c.media) ? { stab: stabForJob(stabCorr(motions.get(c.media), c.stab), c.in, c.out) } : {}), ...(c.mute ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}) })),
+    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...retimeJob(c, P), ...(c.shutter ? { shutter: c.shutter } : {}), ...(c.pitch ? { pitch: c.pitch } : {}), ...(c.reverse ? { reverse: true } : {}), ...(c.freeze != null ? { freeze: r3(c.freeze) } : {}), ...(c.stab && c.stab !== "off" && stabOf(c) ? { stab: stabForJob(stabCorr(stabOf(c), c.stab), c.in, c.out) } : {}), ...(c.mute ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}) })),
     ...(effects.length ? { effects } : {}),
     grade: P.grade || {}, audio: { volume: P.volume ?? 1, ...(P.voice || {}) },
     ...((P.sounds || []).length ? { sounds: P.sounds.filter((x) => x.start < dur && P.audios?.[x.audio]?.path).map(({ id, audio, layer, ...x }) => ({ ...x, path: P.audios[audio].path, start: r3(x.start), end: r3(Math.min(x.end, dur)), from: r3(x.from || 0) })) } : {}),
@@ -93,7 +95,7 @@ export function openExport(P, out) {
       for (const k of new Set([...P.clips.map((c) => c.media), ...(P.overlays || []).filter((o) => o.kind === "video").map((o) => o.media)])) {
         if (busyOf(k)?.text?.startsWith("Загружаю") || !(await isUploaded(k))) throw new Error("Оригинал ещё загружается в MEGA. Дождитесь окончания загрузки и попробуйте снова.");
       }
-      for (const c of P.clips) if (c.stab && c.stab !== "off") await motionOf(c.media, P.media[c.media]?.name).catch(() => null);   // стабилизация: движение камеры
+      for (const c of P.clips) if (c.stab && c.stab !== "off") await (c.track ? trackOf(c.track.req) : motionOf(c.media, P.media[c.media]?.name)).catch(() => null);   // стабилизация
       const req = "e" + uid(), job = { ...buildJob(P, out, req), deliver };
       await cloud.putText(PATHS.jobs, req + ".json", JSON.stringify(job));
       await github.dispatch("export", { req });

@@ -14,13 +14,18 @@ for k in render.PFX:
     m = np.abs(py - rd(f"gl_{k}.png")).mean() * 255
     bad += m > 2.5
     print(f"{'✗' if m > 2.5 else '✓'} {k:9s} {m:5.2f}/255")
+for k in ["glitch", "wave", "hue", "kaleido", "tvoff", "chroma"]:   # с «Частотой» ×3
+    py = render.apply_pfx(src.copy(), render.pfx_at([{"kind": k, "start": 0, "end": 2, "amount": 0.8, "rate": 3}], 1.03))
+    m = np.abs(py - rd(f"gl_{k}_r3.png")).mean() * 255
+    bad += m > 2.5
+    print(f"{'✗' if m > 2.5 else '✓'} {k:9s} ×3 {m:5.2f}/255")
 M = render.stab_matrix(G.frame_matrix({"scale": 1.1, "x": 0.03, "y": -0.02, "rot": 4}, 270, 480, 270, 480),
                        {"t0": 0, "fps": 30, "z": 1.0, "c": [[0.02, -0.03, 0.05, math.log(1.08)]]}, 0, 270, 480)
 m = np.abs(cv2.warpAffine(src, M, (270, 480), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP) - rd("gl_stab.png")).mean() * 255
 bad += m > 2.5; print(f"{'✗' if m > 2.5 else '✓'} стабилизация {m:.2f}/255")
 worst = {}
-for k, t, s, x, y, r in json.load(open(d / "motion.json")):
-    p = render.fx_frame([{"kind": k, "start": 0.1, "end": 3.1, "amount": 1.2}], t)
+for k, t, s, x, y, r, rate in json.load(open(d / "motion.json")):
+    p = render.fx_frame([{"kind": k, "start": 0.1, "end": 3.1, "amount": 1.2, "rate": rate}], t)
     worst[k] = max(worst.get(k, 0), abs(p[0] - s), abs(p[1] - x), abs(p[2] - y), abs(p[3] - r))
 off = [k for k, v in worst.items() if v > 1e-6]
 bad += len(off); print(("✗ движение кадра расходится: " + ", ".join(off)) if off else f"✓ движение кадра: {len(worst)} эффектов совпадают")

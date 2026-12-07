@@ -160,27 +160,82 @@ export async function ensureWords(key, name) {
   try { setBusy(key, "Распознаю речь"); await prepare({ key, name }); return await pull(); } finally { setBusy(key, null); }
 }
 
+// ——— фоновые задачи сборщика (движение камеры, слежение за точкой): запоминаются на устройстве и сами продолжаются,
+// если приложение перезапустилось или ушло в фон. Пока задача идёт, повторное нажатие её не дублирует.
+const waiting = new Map();   // номер задания → ожидание
+const pendingAll = () => settings.get("bgJobs") || {};
+const savePending = (o) => settings.set("bgJobs", o);
+export const jobFor = (kind, key) => Object.entries(pendingAll()).find(([, j]) => j.kind === kind && j.key === key && Date.now() - j.at < 3 * 3600e3)?.[0] || null;
+const LABEL = { motion: "Считаю движение", track: "Слежу за точкой" };
+async function runJob(kind, key, start, extra = {}) {
+  let req = jobFor(kind, key);
+  if (!req) {
+    req = kind[0] + uid();
+    await start(req);   // положить задание и запустить сборщик
+    savePending({ ...pendingAll(), [req]: { kind, key, at: Date.now(), ...extra } });
+  }
+  if (!waiting.has(req)) waiting.set(req, (async () => {
+    try {
+      setBusy(key, LABEL[kind]);
+      const r = await waitRun(req, () => setBusy(key, LABEL[kind]));
+      if (r.phase !== "done") throw new Error(kind === "track" ? "Сборщик не смог проследить за точкой." : "Сборщик не смог посчитать движение камеры.");
+      await cloud.refresh();
+      return req;
+    } finally {
+      const p = pendingAll(); delete p[req]; savePending(p); waiting.delete(req); setBusy(key, null);
+    }
+  })());
+  return waiting.get(req);
+}
+const jobDone = (kind, key, detail) => window.dispatchEvent(new CustomEvent("studio-job", { detail: { kind, key, ...detail } }));
+
 // ——— стабилизация: движение камеры файла (worker/motion.py) — с устройства, иначе из MEGA, иначе просим сборщик (~1–2 мин)
 export const motions = new Map();   // ключ файла → движение (для превью и задания)
 export async function motionOf(key, name, ask) {
   if (motions.has(key)) return motions.get(key);
   let t = await db.get("blobs", key + ".motion");
-  if (!t && name) { try { t = await cloud.getText(PATHS.studio, stem(name) + ".motion.json"); await db.put("blobs", t, key + ".motion"); } catch {} }
-  if (!t && ask && name) {
-    if (busy.has(key)) throw new Error("Файл ещё обрабатывается. Попробуйте, когда загрузка закончится.");
-    try {
-      setBusy(key, "Считаю движение");
-      const req = "m" + uid();
-      await github.dispatch("motion", { file: "#" + key, req });
-      const r = await waitRun(req, () => setBusy(key, "Считаю движение"));
-      if (r.phase !== "done") throw new Error("Сборщик не смог посчитать движение камеры.");
-      await cloud.refresh();
-      t = await cloud.getText(PATHS.studio, stem(name) + ".motion.json"); await db.put("blobs", t, key + ".motion");
-    } finally { setBusy(key, null); }
+  const pull = async () => { try { const x = await cloud.getText(PATHS.studio, stem(name) + ".motion.json"); await db.put("blobs", x, key + ".motion"); return x; } catch { return null; } };
+  if (!t && name) t = await pull();
+  if (!t && name && (ask || jobFor("motion", key))) {   // нажали «Посчитать» — или задача уже идёт (продолжаем ждать её же)
+    await runJob("motion", key, (req) => github.dispatch("motion", { file: "#" + key, req }), { name });
+    t = await pull();
+    if (t) jobDone("motion", key);
   }
   if (!t) return null;
   const m = JSON.parse(t); motions.set(key, m);
   return m;
+}
+
+// ——— слежение за точкой (стабилизация по объекту): задание в MEGA «jobs/<номер>.json», ответ — «jobs/<номер>.track.json»
+export const tracks = new Map();   // номер слежения → данные
+export async function trackOf(req) {
+  if (tracks.has(req)) return tracks.get(req);
+  let t = await db.get("blobs", "track:" + req);
+  if (!t) { try { t = await cloud.getText(PATHS.jobs, req + ".track.json"); await db.put("blobs", t, "track:" + req); } catch { t = null; } }
+  if (!t) return null;
+  const d = JSON.parse(t); tracks.set(req, d);
+  return d;
+}
+// запросить слежение: точка (доли кадра исходника), с какой секунды исходника, размер объекта (доля меньшей стороны)
+export async function requestTrack(key, name, pt) {
+  const req = await runJob("track", key, async (r) => {
+    await cloud.putText(PATHS.jobs, r + ".json", JSON.stringify({ file: "#" + key, x: pt.x, y: pt.y, t: pt.t, size: pt.size || 0.12 }));
+    await github.dispatch("track", { req: r });
+  }, { name });
+  const d = await trackOf(req);
+  if (d) jobDone("track", key, { req });
+  return d ? req : null;
+}
+// продолжить задачи, начатые до перезапуска приложения (вызывается при запуске и при открытии монтажа)
+export async function resumeJobs(names) {
+  if (!cloud.signedIn() || !github.has()) return;
+  for (const [req, j] of Object.entries(pendingAll())) {
+    if (waiting.has(req)) continue;
+    if (Date.now() - j.at > 3 * 3600e3) { const p = pendingAll(); delete p[req]; savePending(p); continue; }
+    const name = j.name || names?.(j.key);
+    if (j.kind === "motion") motionOf(j.key, name).catch(() => {});
+    else if (j.kind === "track") runJob("track", j.key, async () => {}).then(async (r) => { if (await trackOf(r)) jobDone("track", j.key, { req: r }); }).catch(() => {});
+  }
 }
 
 // ——— картинки для наложений: с устройства (копия уходит в MEGA «10 бит/.studio/media», её берёт сборщик)
