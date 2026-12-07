@@ -86,6 +86,20 @@ if (cmd === "upload") {
   for (const c of src?.children || []) console.log(`    · [${hh(c.nodeId)}] ${Math.round(c.size / 1e6)} МБ ${new Date(c.timestamp * 1000).toISOString().slice(0, 16)}`);
   for (const c of vids) console.log(`  · ${Math.round(c.size / 1e6)} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 16)}, копия в .studio: ${prox.has(norm(c.name).replace(/\.[^.]+$/, "") + ".proxy.mp4")}`);
   for (const c of (src?.children || []).filter((c) => c.directory)) console.log(`  · подпапка (файлов ${(c.children || []).length})`);
+} else if (cmd === "net") {
+  // тот же запрос «что в папке» с тем же сеансом — по IPv4 и по IPv6 к каждому адресу API MEGA
+  const dns = await import("dns"), https = await import("https");
+  const host = "g.api.mega.co.nz", h0 = (() => { let f = st.root; for (const part of path.split("/").filter(Boolean)) f = (f.children || []).find((c) => c.directory && c.name === part); return f && f.nodeId; })();
+  const ask = (ip, fam) => new Promise((ok) => {
+    const body = JSON.stringify([{ a: "f", c: 1 }]);
+    const req = https.request({ host: ip, servername: host, family: fam, path: `/cs?id=${Date.now() % 1e6}&sid=${st.sid}`, method: "POST", headers: { Host: host, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }, timeout: 30000 }, (r) => {
+      let d = ""; r.on("data", (c) => (d += c)); r.on("end", () => { try { const x = JSON.parse(d)[0]; ok(typeof x === "number" ? "ошибка " + x : `${x.f.length} узлов, в «Исходниках» ${x.f.filter((n) => n.p === h0).length}`); } catch (e) { ok("не разобрать: " + d.slice(0, 60)); } }); });
+    req.on("error", (e) => ok("нет связи: " + e.code)); req.on("timeout", () => { req.destroy(); ok("время вышло"); }); req.end(body);
+  });
+  const v4 = await dns.promises.resolve4(host).catch(() => []), v6 = await dns.promises.resolve6(host).catch(() => []);
+  console.log(`  адресов IPv4: ${v4.length}, IPv6: ${v6.length}`);
+  for (const ip of v4) console.log(`  IPv4 ${ip}: ${await ask(ip, 4)}`);
+  for (const ip of v6) console.log(`  IPv6 ${ip}: ${await ask(ip, 6)}`);
 } else if (cmd === "folders") {
   // все папки, похожие на «Исходники» (любое написание), где они и сколько в них файлов (размеры, без имён)
   const norm = (n) => (n || "").normalize("NFC").trim().toLowerCase();
