@@ -90,16 +90,18 @@ if (cmd === "upload") {
   // тот же запрос «что в папке» с тем же сеансом — по IPv4 и по IPv6 к каждому адресу API MEGA
   const dns = await import("dns"), https = await import("https");
   const host = "g.api.mega.co.nz", h0 = (() => { let f = st.root; for (const part of path.split("/").filter(Boolean)) f = (f.children || []).find((c) => c.directory && c.name === part); return f && f.nodeId; })();
-  const ask = (ip, fam) => new Promise((ok) => {
+  const ask = (ip, fam, extra = {}) => new Promise((ok) => {
     const body = JSON.stringify([{ a: "f", c: 1 }]);
-    const req = https.request({ host: ip, servername: host, family: fam, path: `/cs?id=${Date.now() % 1e6}&sid=${st.sid}`, method: "POST", headers: { Host: host, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }, timeout: 30000 }, (r) => {
+    const req = https.request({ host: ip, servername: host, family: fam, path: `/cs?id=${Date.now() % 1e6}&sid=${st.sid}`, method: "POST", headers: { Host: host, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), ...extra }, timeout: 30000 }, (r) => {
       let d = ""; r.on("data", (c) => (d += c)); r.on("end", () => { try { const x = JSON.parse(d)[0]; ok(typeof x === "number" ? "ошибка " + x : `${x.f.length} узлов, в «Исходниках» ${x.f.filter((n) => n.p === h0).length}`); } catch (e) { ok("не разобрать: " + d.slice(0, 60)); } }); });
     req.on("error", (e) => ok("нет связи: " + e.code)); req.on("timeout", () => { req.destroy(); ok("время вышло"); }); req.end(body);
   });
   const v4 = await dns.promises.resolve4(host).catch(() => []), v6 = await dns.promises.resolve6(host).catch(() => []);
   console.log(`  адресов IPv4: ${v4.length}, IPv6: ${v6.length}`);
-  for (const ip of v4) console.log(`  IPv4 ${ip}: ${await ask(ip, 4)}`);
-  for (const ip of v6) console.log(`  IPv6 ${ip}: ${await ask(ip, 6)}`);
+  const ip = v4[0];
+  const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+  for (const [name, hd] of [["без заголовков", {}], ["Origin приложения", { Origin: "https://kdyj8n8j9v-dot.github.io" }], ["Origin + браузер", { Origin: "https://kdyj8n8j9v-dot.github.io", "User-Agent": UA }], ["только браузер", { "User-Agent": UA }], ["Origin mega.nz", { Origin: "https://mega.nz" }]])
+    console.log(`  ${name}: ${await ask(ip, 4, hd)}`);
 } else if (cmd === "folders") {
   // все папки, похожие на «Исходники» (любое написание), где они и сколько в них файлов (размеры, без имён)
   const norm = (n) => (n || "").normalize("NFC").trim().toLowerCase();
