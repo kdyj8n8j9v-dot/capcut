@@ -23,10 +23,31 @@ export async function shareKeysOf(st) {
   return out;
 }
 
-// Дописать ключи общих папок в megajs: загрузка в общую папку пойдёт с ключом для участников (cr), их файлы станут читаемы.
+// Дописать ключи общих папок в megajs (до reload): загрузка в общую папку пойдёт с ключом для участников (cr), их файлы станут читаемы.
 export async function loadShareKeys(st) {
-  const keys = await shareKeysOf(st);
-  const B = (st.key && st.key.constructor) || Uint8Array;
-  for (const [h, key] of Object.entries(keys)) if (!st.shareKeys[h]) st.shareKeys[h] = B.from ? B.from(key) : key;
-  return Object.keys(keys).length;
+  try { st.extraShareKeys = await shareKeysOf(st); } catch { st.extraShareKeys = {}; }
+  return Object.keys(st.extraShareKeys).length;
+}
+
+// AES-ECB одного блока через WebCrypto: CBC с нулевым IV, первые 16 байт.
+async function ecb(key, block) {
+  const sub = globalThis.crypto.subtle, k = await sub.importKey("raw", key, "AES-CBC", false, ["encrypt"]);
+  return new Uint8Array(await sub.encrypt({ name: "AES-CBC", iv: new Uint8Array(16) }, k, block)).slice(0, 16);
+}
+async function ecbAll(key, data) { const out = new Uint8Array(data.length); for (let i = 0; i < data.length; i += 16) out.set(await ecb(key, data.subarray(i, i + 16)), i); return out; }
+
+// Починка уже загруженного: ключ каждого своего узла в общей папке — участникам папки (команда «k» с cr).
+export async function repairShares(st) {
+  let fixed = 0;
+  for (const [h, sk] of Object.entries(st.shareKeys || {})) {
+    const top = st.files[h]; if (!top) continue;
+    const nodes = []; const walk = (n) => { for (const c of n.children || []) { if (c.key && (c.key.length === 16 || c.key.length === 32) && c.owner === st.user) nodes.push(c); if (c.directory) walk(c); } }; walk(top);
+    for (let i = 0; i < nodes.length; i += 200) {
+      const part = nodes.slice(i, i + 200), triples = [];
+      for (let j = 0; j < part.length; j++) triples.push(0, j, h64(await ecbAll(new Uint8Array(sk), new Uint8Array(part[j].key))));
+      await req(st, { a: "k", cr: [[h], part.map((n) => n.nodeId), triples] });
+      fixed += part.length;
+    }
+  }
+  return fixed;
 }

@@ -1,5 +1,6 @@
 // Проверка загрузки в MEGA той же библиотекой, что у приложения (app/vendor/mega.mjs), и уборка нерасшифрованных файлов.
 //   node worker/megacheck.mjs upload <папка MEGA> <out.json>   — тестовые файлы 1 КБ / 9 МБ / 41 МБ, так же кусками по 4 МБ, как cloud.js
+//   node worker/megacheck.mjs all <«Исходники»> | repair  — безымянные узлы во всём хранилище | ключи своих файлов участникам общих папок
 //   node worker/megacheck.mjs scan <папка MEGA> [clean]        — сколько в папке файлов без имени (нерасшифрованных); clean — в Корзину MEGA
 // Вход — MEGA_EMAIL / MEGA_PASSWORD из окружения. Имена файлов владельца в журнал не пишутся.
 import crypto from "crypto";
@@ -7,7 +8,11 @@ import fs from "fs";
 import { Storage } from "../app/vendor/mega.mjs";
 
 const [, , cmd, path, arg] = process.argv;
+import { loadShareKeys, repairShares } from "../app/js/megakeys.mjs";
 const st = await new Storage({ email: process.env.MEGA_EMAIL, password: process.env.MEGA_PASSWORD, keepalive: false }).ready;
+// ключи общих папок нового вида, затем дерево заново (уже прочитанные узлы megajs не расшифровывает повторно)
+const nKeys = await loadShareKeys(st);
+if (nKeys) { st.files = {}; await st.reload(true); }
 const folder = (p) => {
   let f = st.root;
   for (const part of p.split("/").filter(Boolean)) {
@@ -44,10 +49,7 @@ if (cmd === "upload") {
   console.log(`  в папке файлов: ${(f.children || []).filter((c) => !c.directory).length}, нерасшифрованных: ${bad.length}` + (bad.length ? ` (размеры: ${bad.map((b) => Math.round(b.size / 1e6) + " МБ").join(", ")})` : ""));
   if (arg === "clean") for (const b of bad) { await b.delete(false); console.log("  ✓ нерасшифрованный файл — в Корзину MEGA"); }
 } else if (cmd === "all") {
-  try { const { shareKeysOf } = await import("../app/js/megakeys.mjs"); const k = await shareKeysOf(st);
-    const sh = new Set(((await new Promise((ok, no) => st.api.request({ a: "f", c: 1 }, (e, r) => (e ? no(e) : ok(r))))).s || []).map((x) => x.h));
-    console.log(`  ключи «^!keys»: расшифрованы, ключей общих папок: ${Object.keys(k).length}, из них к общим папкам: ${Object.keys(k).filter((h) => sh.has(h)).length} из ${sh.size}`);
-  } catch (e) { console.log("  ключи «^!keys»: ошибка " + e.message); }
+  console.log(`  ключей общих папок (новый вид): ${nKeys}`);
   const raw0 = {}; const resp = await new Promise((ok, no) => st.api.request({ a: "f", c: 1 }, (e, r) => (e ? no(e) : ok(r))));
   for (const f of resp.f) raw0[f.h] = f.k || "";
   const shareUp = (c) => { for (let p = c.parent; p; p = p.parent) if (st.shareKeys[p.nodeId]) return p; return null; };
@@ -71,5 +73,7 @@ if (cmd === "upload") {
   const f = folder(path);
   if (f) for (const c of (f.children || []).filter((x) => !x.directory)) console.log(`  «Исходники»: файл ${Math.round(c.size / 1e5) / 10} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 10)}, имя читается: ${!!c.name}, ключ ${c.key ? c.key.length : 0} байт, владелец свой: ${c.owner === st.user}`);
   if (arg === "clean") for (const { c } of bad) { try { await c.delete(false); console.log("  ✓ в Корзину MEGA"); } catch (e) { console.log("  ✗ не удалилось: " + e.message); } }
+} else if (cmd === "repair") {
+  console.log(`  ключи своих файлов в общих папках переданы участникам: ${await repairShares(st)}`);
 }
 process.exit(0);

@@ -48,6 +48,7 @@ for l in sys.stdin:
     # содержимое; файлы без имени (нерасшифрованные) в «Исходниках» — в Корзину MEGA. Имена файлов владельца не печатаются.
     bash scripts/cloud.sh status >/dev/null; mkdir -p work
     echo "Всё хранилище:"; node worker/megacheck.mjs all "$IN"
+    echo "Починка общих папок:"; node worker/megacheck.mjs repair -
     echo "MEGAcmd о «Исходниках»: файлов $(mega-ls "$IN" 2>/dev/null | grep -vc ':$'), похожих на нерасшифрованные: $(mega-ls "$IN" 2>&1 | grep -ci 'NO_KEY\|CRYPTO\|undecrypt\|нерасшифр')"
     T="$STUDIO/проверка-загрузки"; mega-rm -r -f "$T" >/dev/null 2>&1 || true
     node worker/megacheck.mjs upload "$T" work/mc.json

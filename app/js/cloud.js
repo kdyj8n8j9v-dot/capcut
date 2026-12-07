@@ -5,6 +5,7 @@ export const PATHS = { in: "Исходники", out: "10 бит", studio: "10 �
 const norm = (s) => (s || "").normalize("NFC");
 let st = null, opening = null;
 const lib = () => import("../vendor/mega.mjs");
+const keys = () => import("./megakeys.mjs");
 
 function explain(e) {
   const m = String(e && e.message || e);
@@ -23,6 +24,8 @@ const real = {
     try {
       const s = new Storage({ email, password, secondFactorCode: code || undefined, keepalive: false });
       await s.ready;
+      // ключи общих папок нового вида — иначе загруженное у второго участника папки «нерасшифрованное»
+      if (await (await keys()).loadShareKeys(s)) { s.files = {}; await s.reload(true); }
       const j = s.toJSON();
       // пароль не сохраняем: только ключ сеанса
       settings.set("mega", { email, key: j.key, sid: j.sid, name: j.name, user: j.user });
@@ -38,6 +41,7 @@ const real = {
       const { Storage } = await lib();
       try {
         const s = Storage.fromJSON({ key: j.key, sid: j.sid, name: j.name, user: j.user, options: { keepalive: false } });
+        await (await keys()).loadShareKeys(s);
         await s.reload(true);
         return (st = s);
       } catch (e) { opening = null; throw new Error(explain(e)); }

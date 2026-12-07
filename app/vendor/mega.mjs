@@ -15650,6 +15650,8 @@ var Storage = class _Storage extends import_events3.EventEmitter {
         }
         return shares;
       }, {});
+      // ключи общих папок нового вида (^!keys), их дописывает app/js/megakeys.mjs
+      for (const [h, k] of Object.entries(this.extraShareKeys || {})) if (!this.shareKeys[h]) this.shareKeys[h] = import_buffer.Buffer.from(k);
       for (let file of response.f) {
         file = this._importFile(file);
         if (response.ph !== void 0) {
