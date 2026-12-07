@@ -38,7 +38,7 @@ export async function library(refresh) {
     m.proxy = proxies.has(stem(f.name) + ".proxy.mp4");
     byKey.delete(key); out.push(m);
   }
-  for (const m of byKey.values()) out.push({ ...m, local: have.includes(m.key) || files.has(m.key), inCloud: !!m.uploaded });
+  // только то, что правда лежит в MEGA (старые записи устройства сюда не попадают — они в «Моих видео»)
   return out.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 
