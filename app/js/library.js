@@ -1,78 +1,76 @@
-// Окно «Медиа»: видео из MEGA «Исходники» и с этого устройства.
+// Окно «Медиа»: видео, уже взятые на это устройство (их можно сразу добавить в проект), и откуда взять новые —
+// с устройства или из MEGA «Исходники» (отдельное окно выбора). Убрать из списка — сразу, без ожидания MEGA.
 import { h, icon, sheet, toast, fmtSize, fmtTime } from "./ui.js";
 import { cloud } from "./cloud.js";
 import { github } from "./github.js";
 import { ask } from "./ui.js";
-import { library, ensure, addFromDevice, onMedia, busyOf, removeMedia, projectsUsing, hiddenCount, showHidden, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl } from "./media.js";
+import { library, localLibrary, ensure, addFromDevice, onMedia, busyOf, removeMedia, forgetLocal, projectsUsing, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl } from "./media.js";
 
 export function openLibrary({ onPick }) {
-  let items = null, error = null, picked = [];
+  let items = null, picked = [];
+  const pending = new Map();   // взятые из MEGA, пока скачиваются/готовятся (в списке — с ходом работы)
+  const gone = new Set();      // только что убранные: не возвращаются в список, пока идёт удаление
   const list = h("div.list"), addBtn = h("button.btn.primary.wide", { onclick: done }, "Добавить");
   const file = h("input", { type: "file", accept: "video/*", multiple: true, hidden: true, onchange: fromDevice });
   const body = h("div.lib", {},
     h("button.item.accent", { onclick: () => file.click() }, icon("device"), h("span.item-main", {}, h("b", {}, "С этого устройства"), h("small", {}, "«Фото» или «Файлы». Оригинал сам загрузится в MEGA.")), file),
-    h("div.sec", {}, h("span", {}, "MEGA · Исходники"), h("span.sec-links", {}, h("button.link.danger-link", { "data-clean": "all", onclick: () => clean(items || []) }, "Очистить"),
-      h("button.link", { onclick: () => load(true) }, "Обновить"))),
+    h("button.item.accent", { "data-from-mega": "1", onclick: () => openMegaPicker({ onPick: takeFromMega }) }, icon("film"), h("span.item-main", {}, h("b", {}, "Из MEGA · Исходники"), h("small", {}, "Видео, которые уже лежат в MEGA."))),
+    h("div.sec", {}, h("span", {}, "Мои видео"), h("span.sec-links", {}, h("button.link.danger-link", { "data-clean": "all", onclick: cleanAll }, "Очистить"))),
     list, h("div.lib-foot", {}, addBtn));
-  // очистка: убрать копии с устройства (место) или удалить и из MEGA (в Корзину MEGA — можно вернуть)
-  function clean(ms) {
-    if (!ms.length) return toast("Список пуст");
-    const one = ms.length === 1, what = one ? `«${ms[0].name}»` : `${ms.length} видео`;
-    const run = async (cloudToo) => {
-      c.close();
-      if (cloudToo) {
-        const used = await projectsUsing(ms.map((m) => m.key));
-        if (used.length && !(await ask("Видео есть в проектах", `Оно используется в: ${[...new Set(used)].slice(0, 5).join(", ")}. Без оригинала эти проекты не соберутся. Всё равно удалить?`, "Удалить"))) return;
-      }
-      let bad = 0;
-      for (const m of ms) { try { await removeMedia(m, cloudToo); } catch { bad++; } }
-      picked = picked.filter((k) => !ms.some((m) => m.key === k));
-      toast(bad ? `Не удалось удалить: ${bad}` : cloudToo ? "Удалено. В MEGA файлы лежат в Корзине — их можно вернуть 30 дней" : "Убрано из списка и с устройства. В MEGA всё осталось");
-      load(cloudToo);
-    };
-    const c = sheet(one ? "Убрать видео" : "Очистить список", [
-      h("p.muted", {}, `Что сделать с ${what}?`),
-      h("button.btn.wide", { "data-clean-local": "1", onclick: () => run(false) }, "Убрать из списка"),
-      h("p.hint", {}, "Пропадёт из списка и освободит место на iPad. Оригиналы в MEGA останутся — их можно вернуть ссылкой «Показать убранные»."),
-      h("button.btn.wide.danger", { "data-clean-cloud": "1", onclick: () => run(true) }, "Удалить из MEGA и с устройства"),
-      h("p.hint", {}, "Оригиналы и копии уйдут в Корзину MEGA (их можно вернуть в приложении MEGA)."),
-      h("button.btn.wide", { onclick: () => c.close() }, "Отмена")]);
-  }
   const s = sheet("Медиа", body, { wide: true, onclose: () => off() });
-  let reT; const off = onMedia(() => { render(); clearTimeout(reT); reT = setTimeout(() => s.el.isConnected && load(), 400); });
+  let reT; const off = onMedia(() => { render(); clearTimeout(reT); reT = setTimeout(() => s.el.isConnected && load(), 250); });
 
-  async function load(refresh) {
-    error = null; if (refresh) { items = null; render(); }
-    try { items = cloud.signedIn() ? await library(refresh) : []; } catch (e) { error = e.message; items = []; }
+  async function load() {
+    try { items = await localLibrary(); } catch { items = []; }
     render();
   }
+  const shown = () => {
+    const have = new Set((items || []).map((m) => m.key));
+    return [...[...pending.values()].filter((m) => !have.has(m.key)), ...(items || [])].filter((m) => !gone.has(m.key));
+  };
   function state(m) {
     const b = busyOf(m.key);
     if (b) return h("span.badge.busy", {}, b.text + (b.p != null ? ` ${Math.round(b.p * 100)} %` : "…"));
+    if (!m.local) return h("span.badge.busy", {}, "Жду…");
     if (m.local && m.dur) return picked.includes(m.key) ? h("span.badge.on", {}, icon("check", 16)) : h("span.badge.ok", {}, fmtTime(m.dur));
-    if (m.local || m.proxy) return h("span.badge", {}, icon("down", 16), "Скачать");
-    return h("span.badge", {}, "Подготовить");
+    return h("span.badge", {}, "Готовлю…");
   }
   function render() {
+    const ms = shown();
+    picked = picked.filter((k) => ms.some((m) => m.key === k));
     addBtn.hidden = !picked.length; addBtn.textContent = picked.length > 1 ? `Добавить ${picked.length}` : "Добавить";
-    if (!cloud.signedIn()) return list.replaceChildren(h("p.muted.pad", {}, "Чтобы видеть свои видео из MEGA, войдите в MEGA в «Настройках» на главном экране."));
-    if (!items) return list.replaceChildren(h("p.muted.pad", {}, "Загружаю список…"));
-    if (error) return list.replaceChildren(h("p.muted.pad", {}, error));
-    const nh = hiddenCount(), more = nh ? [h("button.link.pad", { "data-show-hidden": "1", onclick: () => { showHidden(); load(); } }, `Показать убранные (${nh})`)] : [];
-    if (!items.length) return list.replaceChildren(h("p.muted.pad", {}, nh ? "Список пуст." : "В папке «Исходники» пока нет видео."), ...more);
-    list.replaceChildren(...more.slice(0, 0), ...items.map((m) => h("div.item-row", {}, h("button.item" + (picked.includes(m.key) ? ".picked" : ""), { onclick: () => tap(m) },
-      icon("film"), h("span.item-main", {}, h("b", {}, m.name), h("small", {}, fmtSize(m.size) + (m.local ? " · на устройстве" : m.proxy ? " · в MEGA" : " · нужна подготовка, около 4 минут"))), state(m)),
-      h("button.item-x", { "aria-label": "Убрать " + m.name, onclick: () => clean([m]) }, icon("close", 16)))), ...more);
+    if (!items) return list.replaceChildren(h("p.muted.pad", {}, "Загружаю…"));
+    if (!ms.length) return list.replaceChildren(h("p.muted.pad", {}, "Здесь будут видео, которые вы взяли с устройства или из MEGA."));
+    list.replaceChildren(...ms.map((m) => h("div.item-row", {}, h("button.item" + (picked.includes(m.key) ? ".picked" : ""), { onclick: () => tap(m) },
+      icon("film"), h("span.item-main", {}, h("b", {}, m.name), h("small", {}, fmtSize(m.size) + (m.inCloud || m.uploaded ? " · есть в MEGA" : busyOf(m.key) ? "" : " · только на устройстве"))), state(m)),
+      h("button.item-x", { "aria-label": "Убрать " + m.name, onclick: () => drop(m) }, icon("close", 16)))));
   }
-  async function tap(m) {
-    if (busyOf(m.key)) return;
-    if (m.local && m.dur) { picked = picked.includes(m.key) ? picked.filter((k) => k !== m.key) : [...picked, m.key]; return render(); }
-    if (!m.local && !m.proxy && !github.has()) return toast("Для подготовки нужен токен GitHub — добавьте его в «Настройках»");
-    try {
-      const rec = await ensure(m);
-      if (rec) { Object.assign(m, rec, { local: true }); picked.push(m.key); }
-    } catch (e) { toast(e.message, 5000); }
-    load();
+  function tap(m) {
+    if (!(m.local && m.dur)) return toast("Ещё не готово — подождите", 2500);
+    picked = picked.includes(m.key) ? picked.filter((k) => k !== m.key) : [...picked, m.key]; render();
+  }
+  // убрать из списка: сразу пропадает; копия стирается с устройства, оригинал в MEGA остаётся
+  function drop(m) {
+    gone.add(m.key); pending.delete(m.key); render();
+    forgetLocal(m.key).catch(() => {}).finally(() => { items = (items || []).filter((x) => x.key !== m.key); gone.delete(m.key); render(); });
+    toast(m.inCloud || m.uploaded ? "Убрано с устройства. Оригинал остался в MEGA" : "Убрано", 2500);
+  }
+  async function cleanAll() {
+    const ms = shown();
+    if (!ms.length) return toast("Список пуст");
+    if (!(await ask("Очистить список?", `${ms.length} видео пропадут из списка и с этого iPad. Оригиналы в MEGA останутся — их можно снова взять «Из MEGA».`, "Очистить"))) return;
+    for (const m of ms) drop(m);
+  }
+  // из MEGA: сразу в списке (с ходом работы), готовые — отмечены для добавления
+  function takeFromMega(ms) {
+    if (ms.some((m) => !m.local && !m.proxy) && !github.has()) return toast("Для подготовки нужен токен GitHub — добавьте его в «Настройках»", 5000);
+    for (const m of ms) {
+      pending.set(m.key, m);
+      ensure(m).then((rec) => { if (rec && !gone.has(m.key)) { if (!picked.includes(m.key)) picked.push(m.key); } })
+        .catch((e) => toast(e.message, 5000))
+        .finally(() => { pending.delete(m.key); load(); });
+    }
+    render();
   }
   async function fromDevice() {
     const fs = [...file.files]; file.value = "";
@@ -88,7 +86,41 @@ export function openLibrary({ onPick }) {
     }
     if (recs.length) { onPick(recs); s.close(); toast("Не закрывайте приложение, пока оригинал загружается в MEGA", 5000); } else load();
   }
-  function done() { const recs = picked.map((k) => items.find((m) => m.key === k)).filter(Boolean); s.close(); onPick(recs); }
+  function done() { const recs = picked.map((k) => shown().find((m) => m.key === k)).filter(Boolean); s.close(); onPick(recs); }
+  load();
+}
+
+// Окно выбора из MEGA «Исходники»: отметить видео → «Взять»; × — удалить из MEGA (в Корзину MEGA, сразу пропадает из списка).
+export function openMegaPicker({ onPick }) {
+  let items = null, error = null, sel = [];
+  const list = h("div.list"), take = h("button.btn.primary.wide", { "data-mega-take": "1", onclick: () => { const ms = items.filter((m) => sel.includes(m.key)); s.close(); onPick(ms); } }, "Взять");
+  const body = h("div.lib.mega", {},
+    h("div.sec", {}, h("span", {}, "MEGA · Исходники"), h("span.sec-links", {}, h("button.link", { onclick: () => load(true) }, "Обновить"))),
+    list, h("div.lib-foot", {}, take));
+  const s = sheet("Из MEGA", body, { wide: true });
+  async function load(refresh) {
+    error = null; if (refresh || !items) { items = null; render(); }
+    try { items = cloud.signedIn() ? await library(refresh) : []; } catch (e) { error = e.message; items = []; }
+    render();
+  }
+  function render() {
+    take.hidden = !sel.length; take.textContent = sel.length > 1 ? `Взять ${sel.length}` : "Взять";
+    if (!cloud.signedIn()) return list.replaceChildren(h("p.muted.pad", {}, "Войдите в MEGA в «Настройках» на главном экране."));
+    if (!items) return list.replaceChildren(h("p.muted.pad", {}, "Загружаю список из MEGA…"));
+    if (error) return list.replaceChildren(h("p.muted.pad", {}, error));
+    if (!items.length) return list.replaceChildren(h("p.muted.pad", {}, "В папке «Исходники» нет видео."));
+    list.replaceChildren(...items.map((m) => h("div.item-row", {}, h("button.item" + (sel.includes(m.key) ? ".picked" : ""), { onclick: () => { if (m.local && m.dur) return toast("Уже в «Моих видео»", 2000); sel = sel.includes(m.key) ? sel.filter((k) => k !== m.key) : [...sel, m.key]; render(); } },
+      icon("film"), h("span.item-main", {}, h("b", {}, m.name), h("small", {}, fmtSize(m.size) + (m.local ? " · уже на устройстве" : m.proxy ? " · скачать копию" : " · подготовка около 4 минут"))),
+      sel.includes(m.key) ? h("span.badge.on", {}, icon("check", 16)) : m.local && m.dur ? h("span.badge.ok", {}, "✓") : null),
+      h("button.item-x", { "aria-label": "Удалить из MEGA " + m.name, onclick: () => del(m) }, icon("trash", 16)))));
+  }
+  async function del(m) {
+    const used = await projectsUsing([m.key]);
+    if (!(await ask("Удалить из MEGA?", `«${m.name}» уйдёт в Корзину MEGA (можно вернуть 30 дней) и пропадёт с этого устройства.` + (used.length ? ` Видео есть в проектах: ${[...new Set(used)].slice(0, 5).join(", ")} — без оригинала они не соберутся.` : ""), "Удалить"))) return;
+    const i = items.indexOf(m); items = items.filter((x) => x !== m); sel = sel.filter((k) => k !== m.key); render();   // сразу пропадает
+    try { await removeMedia(m, true, true); toast("Удалено — в Корзине MEGA", 2500); }
+    catch (e) { items.splice(Math.max(0, i), 0, m); render(); toast("Не удалось удалить: " + e.message, 5000); }
+  }
   load();
 }
 

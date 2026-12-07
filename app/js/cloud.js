@@ -16,6 +16,9 @@ function explain(e) {
   return "MEGA: " + m;
 }
 
+// megajs без постоянной связи не узнаёт о своих же удалениях: убираем узел из дерева сами (список сразу без него)
+function detach(n) { const p = n.parent; if (p && p.children) p.children = p.children.filter((c) => c !== n); n.parent = null; }
+
 const real = {
   signedIn: () => !!settings.get("mega"),
   account: () => settings.get("mega")?.email || "",
@@ -107,9 +110,9 @@ const real = {
     })();
     await Promise.race([feed, fail]);
   },
-  async remove(path, name) { const n = await this.node(path, name); if (n) await n.delete(true); },
+  async remove(path, name) { const n = await this.node(path, name); if (n) { await n.delete(true); detach(n); } },
   // в Корзину MEGA (можно вернуть из приложения MEGA), а не навсегда
-  async trash(path, name) { const n = await this.node(path, name); if (n) await n.delete(false); },
+  async trash(path, name) { const n = await this.node(path, name); if (n) { await n.delete(false); detach(n); } },
   async putText(path, name, text) { await this.upload(path, name, new Blob([text])); },
   async getText(path, name) { return (await this.download(path, name)).text(); },
 };

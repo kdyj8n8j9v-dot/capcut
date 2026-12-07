@@ -59,10 +59,15 @@ async function run(label, viewport, scale) {
   await page.waitForSelector(".empty");
   await shot("4-empty");
   await page.click(".empty .btn");
-  await page.waitForSelector(".lib .item >> text=Съёмка 1.mov");
+  await page.waitForSelector(".lib [data-from-mega]");
   await shot("5-library");
+  await page.click(".lib [data-from-mega]");                     // выбор из MEGA «Исходники» — отдельное окно
+  await page.waitForSelector(".lib .item >> text=Съёмка 1.mov");
+  await shot("5a-mega");
   await page.click(".lib .item >> text=Съёмка 2.mov");            // нет копии → подготовка сборщиком
   await page.click(".lib .item >> text=Съёмка 1.mov");            // копия в MEGA → скачать
+  await page.click(".lib [data-mega-take]");
+  await page.waitForSelector(".lib .item >> text=Съёмка 2.mov");   // оба сразу в «Моих видео», с ходом работы
   await page.waitForSelector(".lib .badge.on");
   await page.click(".lib-foot .btn");
   await page.waitForSelector(".clip");
@@ -670,7 +675,7 @@ async function run(label, viewport, scale) {
   // подготовка второго файла закончилась?
   await tool("media");
   await page.waitForSelector(".lib .item >> text=Съёмка 2.mov");
-  await page.waitForFunction(() => [...document.querySelectorAll(".lib .item")].some((i) => i.textContent.includes("Съёмка 2") && i.textContent.includes("на устройстве")), null, { timeout: 60000 });
+  await page.waitForFunction(() => [...document.querySelectorAll(".lib .item")].some((i) => i.textContent.includes("Съёмка 2") && i.querySelector(".badge.ok")), null, { timeout: 60000 });
   ok(true, "файл без копии: сборщик подготовил, копия скачалась");
   const disp = await page.evaluate(() => window.__fakeLog.find((l) => l.startsWith("dispatch prepare")));
   ok(/"file":"#[0-9a-f]{16}"/.test(disp) && !disp.includes("Съёмка"), "сборщику ушёл хеш имени, а не имя");
@@ -742,21 +747,26 @@ async function run(label, viewport, scale) {
   ok(await ed(() => window.__ed.P.clips[0].in > 0.1 && window.__ed.P.look?.id && window.__ed.lines.length > 0), "быстрый монтаж: паузы обрезаны, субтитры, голос и цвет — одной кнопкой");
   await page.click('[aria-label="Отменить"]');
   ok(await ed(() => !window.__ed.P.subs && window.__ed.P.clips[0].in === 0), "и отменяется одной стрелкой");
-  // очистка списка «Медиа»: один файл — только с устройства, потом весь список — из MEGA (в Корзину)
+  // «Мои видео»: × — сразу пропадает (оригинал в MEGA остаётся); удалить из MEGA — в окне «Из MEGA»; «Очистить» — весь список
   await tool("media"); await page.waitForSelector(".lib .item >> text=Съёмка 1.mov");
-  await page.click('.lib .item-x[aria-label="Убрать Съёмка 1.mov"]'); await page.click("[data-clean-local]");
-  await page.waitForSelector(".lib [data-show-hidden]", { timeout: 10000 });
-  ok(await page.evaluate(() => ![...document.querySelectorAll(".lib .item")].some((i) => i.textContent.includes("Съёмка 1")) && Object.keys(window.__fakeFiles).some((k) => k === "Исходники/Съёмка 1.mov")), "«Убрать из списка»: пропало из списка, оригинал в MEGA остался");
+  await page.click('.lib .item-x[aria-label="Убрать Съёмка 1.mov"]');
+  ok(await page.evaluate(() => ![...document.querySelectorAll(".lib .item")].some((i) => i.textContent.includes("Съёмка 1"))), "× в «Моих видео»: пропало сразу");
+  await page.waitForTimeout(600);
+  ok(await page.evaluate(() => ![...document.querySelectorAll(".lib .item")].some((i) => i.textContent.includes("Съёмка 1")) && Object.keys(window.__fakeFiles).some((k) => k === "Исходники/Съёмка 1.mov")), "и не вернулось; оригинал в MEGA остался");
   await shot("5b-clean");
-  await page.click(".lib [data-show-hidden]"); await page.waitForSelector(".lib .item >> text=Съёмка 1.mov");
-  ok(true, "«Показать убранные» возвращает в список");
-  await page.click('.lib [data-clean="all"]'); await page.click("[data-clean-cloud]");
-  await page.waitForSelector(".sheet >> text=Видео есть в проектах", { timeout: 5000 });   // предупреждает: видео в проектах
-  ok(true, "перед удалением из MEGA предупреждает, что видео есть в проектах");
-  await page.click(".sheet .btn.danger >> text=Удалить");
-  await page.waitForSelector(".lib >> text=В папке «Исходники» пока нет видео.", { timeout: 15000 });
-  ok(await page.evaluate(() => !Object.keys(window.__fakeFiles).some((k) => k.startsWith("Исходники/")) && window.__fakeLog.some((l) => l.startsWith("trash Исходники/"))), "«Очистить» → из MEGA: список пуст, файлы ушли в Корзину MEGA");
-  await page.click('.sheet [aria-label="Закрыть"]');
+  await page.click(".lib [data-from-mega]"); await page.waitForSelector('.mega .item-x[aria-label="Удалить из MEGA Съёмка 1.mov"]');
+  await page.click('.mega .item-x[aria-label="Удалить из MEGA Съёмка 1.mov"]');
+  await page.waitForSelector(".sheet >> text=Удалить из MEGA?", { timeout: 5000 });
+  ok(await page.locator(".sheet p >> text=/Видео есть в проектах/").count() > 0, "перед удалением из MEGA предупреждает, что видео есть в проектах");
+  await page.click(".sheet .btn.danger >> text=Удалить"); await page.waitForTimeout(100);
+  ok(await page.evaluate(() => ![...document.querySelectorAll(".mega .item")].some((i) => i.textContent.includes("Съёмка 1"))), "удаление из MEGA: пропало из списка сразу");
+  await page.waitForFunction(() => window.__fakeLog.some((l) => l.startsWith("trash Исходники/Съёмка 1")), null, { timeout: 10000 });
+  ok(await page.evaluate(() => !Object.keys(window.__fakeFiles).some((k) => k === "Исходники/Съёмка 1.mov")), "файл ушёл в Корзину MEGA");
+  await page.click('.sheet:has(.mega) [aria-label="Закрыть"]'); await page.waitForSelector(".mega", { state: "detached" });   // закрыли «Из MEGA»
+  await page.click('.lib [data-clean="all"]'); await page.click(".sheet .btn.danger >> text=Очистить");
+  await page.waitForSelector(".lib >> text=Здесь будут видео", { timeout: 5000 });
+  ok(true, "«Очистить»: «Мои видео» пусты сразу");
+  while (await page.locator('.sheet [aria-label="Закрыть"]').count()) { await page.locator('.sheet [aria-label="Закрыть"]').last().click(); await page.waitForTimeout(300); }
   ok(errors.length === 0, "нет ошибок в консоли" + (errors.length ? ": " + errors.slice(0, 5).join(" | ") : ""));
   await ctx.close();
 }

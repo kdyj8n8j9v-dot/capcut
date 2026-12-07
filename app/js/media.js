@@ -14,12 +14,17 @@ const emit = () => subs.forEach((f) => f());
 const setBusy = (key, text, p) => { text == null ? busy.delete(key) : busy.set(key, { text, p }); emit(); };
 export const busyOf = (key) => busy.get(key);
 
-// Список для окна «Медиа»: файлы MEGA «Исходники» + то, что уже есть на устройстве.
-// убранные из списка «Медиа» (очистка «с устройства»): в MEGA остаются, в списке не видны, пока не понадобятся снова
-const hidden = () => settings.get("hiddenMedia") || [];
-export const hiddenCount = () => hidden().length;
-export function showHidden() { settings.set("hiddenMedia", []); emit(); }
-function hide(key, on) { const h = hidden().filter((k) => k !== key); if (on) h.push(key); settings.set("hiddenMedia", h.slice(-500)); }
+// Окно «Медиа» — только видео, уже взятые на это устройство (копия есть или как раз загружается/готовится);
+// всё содержимое MEGA «Исходники» — отдельное окно выбора (library).
+export async function localLibrary() {
+  const [known, have] = await Promise.all([db.all("media"), db.keys("blobs")]);
+  const hv = new Set(have);
+  const kn = new Set(known.map((m) => m.key));
+  return [...known.filter((m) => hv.has(m.key) || files.has(m.key) || busy.has(m.key) || taking.has(m.key)), ...[...taking.values()].filter((m) => !kn.has(m.key)).map((m) => ({ ...m, added: Date.now() }))]
+    .map((m) => ({ ...m, local: hv.has(m.key) || files.has(m.key), inCloud: !!m.uploaded || !!m.inCloud || !m.device }))
+    .sort((a, b) => (b.added || b.ts || 0) - (a.added || a.ts || 0));
+}
+// Всё в MEGA «Исходники» (и что из этого уже на устройстве).
 export async function library(refresh) {
   if (refresh) await cloud.refresh();
   const [src, studio, known, have] = await Promise.all([cloud.list(PATHS.in), cloud.list(PATHS.studio), db.all("media"), db.keys("blobs")]);
@@ -34,8 +39,7 @@ export async function library(refresh) {
     byKey.delete(key); out.push(m);
   }
   for (const m of byKey.values()) out.push({ ...m, local: have.includes(m.key) || files.has(m.key), inCloud: !!m.uploaded });
-  const hid = new Set(hidden());
-  return out.filter((m) => !hid.has(m.key)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  return out.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 
 // Очистка списка «Медиа». С устройства: копия, слова, движение камеры, запись — освобождает место (в MEGA всё остаётся).
@@ -46,13 +50,12 @@ export async function forgetLocal(key) {
   emit();
 }
 // И из MEGA: оригинал из «Исходников» и служебные файлы (копия, слова, движение) — в Корзину MEGA, их можно вернуть.
-export async function removeMedia(m, fromCloud) {
+export async function removeMedia(m, fromCloud, later) {
   await forgetLocal(m.key);
-  hide(m.key, !fromCloud);
   if (!fromCloud) return;
   await cloud.trash(PATHS.in, m.name);
   for (const ext of [".proxy.mp4", ".transcript.json", ".motion.json"]) await cloud.trash(PATHS.studio, stem(m.name) + ext).catch(() => {});
-  await cloud.refresh().catch(() => {});
+  if (!later) await cloud.refresh().catch(() => {});
 }
 // в каких проектах на устройстве есть этот файл
 export async function projectsUsing(keys) {
@@ -85,7 +88,7 @@ export function probe(url) {
 
 async function saveMeta(m) {
   const old = await db.get("media", m.key);
-  const rec = { ...(old || {}), ...m };
+  const rec = { ...(old || { added: Date.now() }), ...m };
   for (const k of ["local", "proxy", "inCloud"]) delete rec[k];
   await db.put("media", rec);
   return rec;
@@ -122,8 +125,10 @@ async function prepare(m) {
 }
 
 // Сделать файл готовым к монтажу: возвращает запись с длительностью и размером кадра.
+const taking = new Map();   // что сейчас берётся из MEGA (скачивается / готовится) — уже видно в «Моих видео»
 export async function ensure(m) {
   if (busy.has(m.key)) return null;
+  taking.set(m.key, m); emit();
   try {
     if (await mediaUrl(m.key)) {
       const rec = await db.get("media", m.key);
@@ -132,7 +137,7 @@ export async function ensure(m) {
     }
     if (!m.proxy) await prepare(m);
     return await fetchProxy(m);
-  } finally { setBusy(m.key, null); }
+  } finally { taking.delete(m.key); setBusy(m.key, null); }
 }
 
 // Продолжить подготовки, начатые до перезапуска приложения.
@@ -146,7 +151,6 @@ export async function resumePending() {
 // Файл с устройства: превью сразу (если устройство умеет его показать), оригинал — в MEGA «Исходники» для сборщика.
 export async function addFromDevice(file) {
   const key = await nameKey(file.name);
-  hide(key, false);
   files.set(key, file); urls.delete(key);
   let info = null;
   try { info = await probe(await mediaUrl(key)); } catch { files.delete(key); urls.delete(key); }
