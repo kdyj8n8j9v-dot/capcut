@@ -58,7 +58,7 @@ def main(src, jobf, out):
     ref = fr[i0][max(0, Y0):Y0 + 2 * r0, max(0, X0):X0 + 2 * r0].copy()   # образец объекта в момент выбора
 
     def find(g, cx, cy, rad, tpls):
-        """где объект по образцу рядом с (cx, cy): (оценка 0…1, x, y)"""
+        """где объект по образцу рядом с (cx, cy): (оценка 0…1, x, y) — с точностью до долей точки (парабола по соседям пика)"""
         best = (-1.0, cx, cy)
         for tpl in tpls:
             th, tw = tpl.shape[:2]
@@ -72,9 +72,35 @@ def main(src, jobf, out):
             res = cv2.matchTemplate(area, tpl, cv2.TM_CCOEFF_NORMED)
             _, mv, _, ml = cv2.minMaxLoc(res)
             if mv > best[0]:
-                best = (float(mv), x0 + ml[0] + tw / 2, y0 + ml[1] + th / 2)
+                fx, fy = float(ml[0]), float(ml[1])
+                if 0 < ml[0] < res.shape[1] - 1:
+                    l, c0, r = res[ml[1], ml[0] - 1], res[ml[1], ml[0]], res[ml[1], ml[0] + 1]
+                    dd = l - 2 * c0 + r
+                    if dd < 0: fx += float(np.clip(0.5 * (l - r) / dd, -0.5, 0.5))
+                if 0 < ml[1] < res.shape[0] - 1:
+                    u, c0, dn = res[ml[1] - 1, ml[0]], res[ml[1], ml[0]], res[ml[1] + 1, ml[0]]
+                    dd = u - 2 * c0 + dn
+                    if dd < 0: fy += float(np.clip(0.5 * (u - dn) / dd, -0.5, 0.5))
+                best = (float(mv), x0 + fx + tw / 2, y0 + fy + th / 2)
         return best
 
+    def cam_step(i, j):
+        """движение всего кадра i → j (фон): объект, закрытый помехой, едет вместе с камерой, а не стоит"""
+        q = cv2.goodFeaturesToTrack(fr[i], maxCorners=200, qualityLevel=0.01, minDistance=12)
+        if q is None or len(q) < 8:
+            return None
+        nx, st, _ = cv2.calcOpticalFlowPyrLK(fr[i], fr[j], q, None, winSize=(21, 21), maxLevel=3)
+        good = st.ravel() == 1
+        if good.sum() < 8:
+            return None
+        A, _ = cv2.estimateAffinePartial2D(q[good], nx[good], method=cv2.RANSAC, ransacReprojThreshold=2.0)
+        return A
+
+    # Каждый кадр: 1) поток точек внутри рамки предлагает новое место; 2) образец объекта подтверждает его (рядом, с
+    # точностью до долей точки) — поток уехал на помеху → берём место по образцу; 3) образец не нашёлся (объект закрыт) →
+    # объект едет вместе с камерой (+ своя скорость), кадр помечается потерянным; 4) снова виден — ищем образец рядом с
+    # ожидаемым местом, только уверенно (иначе можно «перепрыгнуть» на похожее место в другом углу кадра).
+    SEEN, FOUND = 0.6, 0.72
     for step in (1, -1):
         cx, cy, a, ls = P[i0]
         pts, age, lost, vel, recent = feats(fr[i0], cx, cy, half), 0, 0, [0.0, 0.0], ref
@@ -83,8 +109,14 @@ def main(src, jobf, out):
             j = i + step
             hs = half * np.exp(ls)
             px, py = cx, cy
-            moved = False
-            if pts is not None and len(pts) >= 6 and not lost:   # 1) точки внутри рамки — оптический поток
+            C = cam_step(i, j) if lost else None
+            if C is not None:   # где был бы объект, если бы стоял в мире
+                q = C[:, :2] @ np.array([px, py]) + C[:, 2]
+                ex, ey = float(q[0]) + vel[0], float(q[1]) + vel[1]
+            else:
+                ex, ey = px + vel[0], py + vel[1]
+            fx_, fy_, moved = ex, ey, False
+            if pts is not None and len(pts) >= 6 and not lost:
                 nxt, st, _ = cv2.calcOpticalFlowPyrLK(fr[i], fr[j], pts, None, winSize=(21, 21), maxLevel=3)
                 back, st2, _ = cv2.calcOpticalFlowPyrLK(fr[j], fr[i], nxt, None, winSize=(21, 21), maxLevel=3)
                 good = (st.ravel() == 1) & (st2.ravel() == 1) & (np.linalg.norm((back - pts).reshape(-1, 2), axis=1) < 1.0)
@@ -92,30 +124,37 @@ def main(src, jobf, out):
                     A, inl = cv2.estimateAffinePartial2D(pts[good], nxt[good], method=cv2.RANSAC, ransacReprojThreshold=2.0)
                     if A is not None:
                         c2 = A[:, :2] @ np.array([cx, cy]) + A[:, 2]
-                        cx, cy = float(c2[0]), float(c2[1])
-                        a += float(np.arctan2(A[1, 0], A[0, 0]))
-                        ls += float(np.log(max(1e-3, np.hypot(A[0, 0], A[1, 0]))))
+                        fx_, fy_ = float(c2[0]), float(c2[1])
+                        da = float(np.arctan2(A[1, 0], A[0, 0])); dl = float(np.log(max(1e-3, np.hypot(A[0, 0], A[1, 0]))))
+                        if abs(da) < 0.1 and abs(dl) < 0.1:   # поворот/масштаб за кадр больше — это не объект, а помеха
+                            a += da; ls += dl
                         pts = nxt[good][inl.ravel() == 1].reshape(-1, 1, 2) if inl is not None else nxt[good].reshape(-1, 1, 2)
                         moved = True
-            if not moved:   # нет потока (или объект был потерян) — по инерции
-                cx, cy = px + vel[0], py + vel[1]
-            # 2) сверка с образцом: объект там же? закрыт? нашёлся снова?
-            rad = hs * (0.6 + 0.5 * min(lost, 6))
-            sc, mx, my = find(fr[j], cx, cy, rad, [ref, recent])
-            if sc >= 0.6:
-                if np.hypot(mx - cx, my - cy) > 0.2 * hs or lost:   # поток уехал (на помеху, на фон) или объект нашёлся снова
-                    cx, cy, pts = mx, my, None
-                lost, ok[j] = 0, 1
-                if sc >= 0.8:   # уверенно — образец «сейчас» обновляется (свет, ракурс меняются)
-                    rr = int(hs); y0, x0 = int(cy) - rr, int(cx) - rr
+            if not lost:
+                sc, mx, my = find(fr[j], fx_, fy_, 0.35 * hs + 2, [ref, recent])
+                if sc >= SEEN:
+                    if moved and np.hypot(mx - fx_, my - fy_) < 0.12 * hs:
+                        cx, cy = fx_, fy_   # поток и образец согласны — поток точнее и плавнее
+                    else:
+                        cx, cy, pts = mx, my, None   # поток уехал (на помеху) — место по образцу
+                    ok[j] = 1
+                else:   # объект закрыт — по движению камеры и своей скорости
+                    lost, cx, cy, pts, ok[j] = 1, ex, ey, None, 0
+            else:
+                rad = hs * min(3.0, 0.6 + 0.25 * lost)
+                sc, mx, my = find(fr[j], ex, ey, rad, [ref, recent])
+                if sc >= FOUND:
+                    cx, cy, lost, ok[j], pts = mx, my, 0, 1, None
+                else:
+                    cx, cy, ok[j] = ex, ey, 0; lost += 1
+            if ok[j]:
+                if sc >= 0.82:   # уверенно — образец «сейчас» обновляется (свет, ракурс меняются)
+                    rr = int(hs); y0, x0 = int(round(cy)) - rr, int(round(cx)) - rr
                     if y0 >= 0 and x0 >= 0 and y0 + 2 * rr <= h and x0 + 2 * rr <= w:
                         recent = fr[j][y0:y0 + 2 * rr, x0:x0 + 2 * rr].copy()
-            else:   # объект закрыт или ушёл — едем по инерции, кадр помечается как потерянный
-                if lost == 0 and moved:
-                    cx, cy = px + vel[0], py + vel[1]
-                lost += 1; ok[j] = 0; pts = None
-            if ok[j]:
-                vel = [0.7 * vel[0] + 0.3 * (cx - px), 0.7 * vel[1] + 0.3 * (cy - py)]
+                vel = [0.8 * vel[0] + 0.2 * (cx - px), 0.8 * vel[1] + 0.2 * (cy - py)]
+            else:
+                vel = [0.9 * vel[0], 0.9 * vel[1]]   # пока закрыт — своя скорость затухает
             cx, cy = float(min(max(cx, 0), w - 1)), float(min(max(cy, 0), h - 1))
             P[j] = [cx, cy, a, ls]
             age += 1
@@ -126,7 +165,7 @@ def main(src, jobf, out):
                 age = 0
             i = j
     p = [[round(c[0] / w, 5), round(c[1] / h, 5), round(c[2], 5), round(c[3], 5)] for c in P]
-    json.dump({"v": 1, "fps": 30, "w": W, "h": H, "i0": i0, "size": float(job.get("size") or 0.12), "p": p, "ok": ok}, open(out, "w"), separators=(",", ":"))
+    json.dump({"v": 2, "fps": 30, "w": W, "h": H, "i0": i0, "size": float(job.get("size") or 0.12), "p": p, "ok": ok}, open(out, "w"), separators=(",", ":"))
     print(f"  ✓ слежение: {sum(ok)} из {n} кадров")
 
 

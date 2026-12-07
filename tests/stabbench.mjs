@@ -2,9 +2,9 @@
 //   node tests/stabbench.mjs <motion.json> <уровень> <out.json> [доп. JSON настроек]
 import fs from "fs";
 import { stabCorr, stabAt, trackMotion } from "../app/js/stab.mjs";
-const [, , mf, level, out, opt] = process.argv;
+const [, , mf, level, out, opt, camf] = process.argv;
 const d = JSON.parse(fs.readFileSync(mf, "utf8"));
-const mo = d.p ? trackMotion(d) : d;
+const mo = d.p ? trackMotion(d, camf ? JSON.parse(fs.readFileSync(camf, "utf8")) : null) : d;
 const o = opt ? JSON.parse(opt) : {};
 const st = stabCorr(mo, level, o);
 const n = d.p ? d.p.length : d.m.length;

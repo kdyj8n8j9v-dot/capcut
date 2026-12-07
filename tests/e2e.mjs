@@ -325,11 +325,23 @@ async function run(label, viewport, scale) {
   ok(await ed(() => !window.__ed.P.clips.some((c) => c.stab)), "стабилизация выключается");
   // стабилизация по точке: «Точку или объект» → касание по видео → сборщик следит (подставной) → «Как штатив»
   await page.click('.panel [data-stabmode="obj"]');
-  await page.click(".panel [data-pick]");
+  const small = await page.locator(".view canvas").first().boundingBox();
+  await page.click(".panel [data-pick]"); await page.waitForTimeout(300);
   const vbp = await page.locator(".view canvas").first().boundingBox();
-  await page.mouse.click(vbp.x + vbp.width * 0.55, vbp.y + vbp.height * 0.45);
+  ok(await page.locator(".ed.pickfull").count() === 1 && vbp.height > small.height * 1.2 && await page.locator(".pick-seek:not([hidden])").count() === 1 && await page.locator(".pick-cancel:not([hidden])").count() === 1,
+    `выбор точки — на весь экран (видео ${Math.round(small.height)} → ${Math.round(vbp.height)} px), есть перемотка и «Отмена»`);
+  await shot("9g-pick");
+  await page.click(".pick-cancel"); await page.waitForTimeout(200);
+  ok(await page.locator(".ed.pickfull").count() === 0 && await page.locator(".panel [data-pick]").count() === 1, "«Отмена» возвращает обычный вид");
+  await page.click(".panel [data-pick]"); await page.waitForTimeout(300);
+  const vbp2 = await page.locator(".view canvas").first().boundingBox();
+  await page.mouse.click(vbp2.x + vbp2.width * 0.55, vbp2.y + vbp2.height * 0.45);
   await page.waitForFunction(() => window.__ed.P.clips.some((c) => c.track), null, { timeout: 45000 });
   await page.waitForTimeout(300);
+  ok(await page.locator(".ed.pickfull").count() === 0 && await ed(() => window.__ed.P.clips.find((c) => c.track).stab === "auto") && await page.locator(".panel [data-stab-auto]").count() === 1,
+    "после выбора — обычный вид, сила «Авто» (видно, что выбрал)");
+  await page.click('.panel [data-stab="center"]'); await page.waitForTimeout(200);
+  ok(await ed(() => { const i = window.__ed.P.clips.findIndex((c) => c.track); return window.__ed.P.clips[i].stab === "center" && window.__ed.job().timeline[i].stab?.c?.length > 5; }), "«В центр» уходит сборщику");
   await page.click('.panel [data-stab="lock"]');
   const tj = await ed(() => { const i = window.__ed.P.clips.findIndex((c) => c.track), c = window.__ed.P.clips[i], j = window.__ed.job().timeline[i]; return { lvl: c.stab, x: c.track.x, n: j.stab?.c?.length, z: j.stab?.z }; });
   ok(tj.lvl === "lock" && tj.x > 0 && tj.x < 1 && tj.n > 5 && tj.z >= 1, `стабилизация по точке: выбрана касанием, сборщик проследил, «Как штатив» ушёл сборщику (увеличение ${Math.round((tj.z - 1) * 100)} %)`);

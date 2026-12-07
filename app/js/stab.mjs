@@ -11,19 +11,20 @@
 //  4) если обрезки не хватает, цель на ТРУДНОМ участке подтягивается к настоящему пути ровно настолько, чтобы краёв
 //     не было, и снова сглаживается (так несколько раз) — остальной ролик стабилизирован полностью;
 //  5) режим «Только сдвиг» — поворот и масштаб не трогаются (меньше «плавания» у широкоугольной съёмки).
-export const STAB = [["off", "Выкл", 0], ["low", "Слабо", 0.3], ["mid", "Средне", 0.7], ["high", "Сильно", 1.5], ["lock", "Как штатив", Infinity]];
+export const STAB = [["off", "Выкл", 0], ["auto", "Авто", -1], ["low", "Слабо", 0.3], ["mid", "Средне", 0.7], ["high", "Сильно", 1.5], ["lock", "Как штатив", Infinity], ["center", "В центр", Infinity]];
+export const STAB_CAM = STAB.filter((x) => x[0] !== "center");   // «В центр» — только для точки/объекта
 export const STAB_MODES = [["sim", "Сдвиг и поворот"], ["tr", "Только сдвиг"]];
-export const STAB_CROPS = [[1.06, "6 %"], [1.1, "10 %"], [1.15, "15 %"], [1.25, "25 %"]];
+export const STAB_CROPS = [[1.06, "6 %"], [1.1, "10 %"], [1.15, "15 %"], [1.25, "25 %"], [1.4, "40 %"]];
 export const STAB_MAX = 1.15;   // обрезка по умолчанию: не больше 15 %
 export const stabOpt = (c) => ({ crop: (c && c.stabCrop) || STAB_MAX, mode: (c && c.stabMode) || "sim" });
 
 // след объекта (worker/track.py) → источник для stabCorr
 const tcache = new WeakMap();
-export function trackMotion(d) {
+export function trackMotion(d, cam) {
   if (!d || !d.p || !d.p.length) return null;
-  if (tcache.has(d)) return tcache.get(d);
+  if (tcache.has(d) && tcache.get(d).cam === (cam || null)) return tcache.get(d);
   // поворот и масштаб — только у крупного объекта: по маленькой точке они определяются с ошибкой больше самого поворота камеры
-  const mo = { track: true, fps: d.fps || 30, w: d.w || 1080, h: d.h || 1920, i0: d.i0 || 0, p: d.p, ok: d.ok || d.p.map(() => 1), rot: d.rot ?? (d.size || 0) >= 0.2 };
+  const mo = { track: true, fps: d.fps || 30, w: d.w || 1080, h: d.h || 1920, i0: d.i0 || 0, p: d.p, ok: d.ok || d.p.map(() => 1), v: d.v || 1, rot: d.rot ?? false, cam: cam || null };
   tcache.set(d, mo);
   return mo;
 }
@@ -51,13 +52,30 @@ function gaussSeg(arr, sig, segs) {
 }
 
 const cache = new WeakMap();
+export const stabName = (k) => (STAB.find((x) => x[0] === k) || [])[1] || "";
+// «Авто»: самая сильная стабилизация, при которой хватает обрезки краёв почти везде (ослаблено < 3 % клипа):
+// объект стоит — «Как штатив», идёт или камера ведёт — плавнее или слабее. Выбор — в info.auto.
+const AUTO_ORDER = ["lock", "high", "mid", "low"];
 export function stabCorr(mo, level, opt) {
+  if (level === "auto") {
+    if (!mo) return null;
+    let best = null;
+    for (const k of AUTO_ORDER) {
+      const st = stabCorr(mo, k, opt);
+      if (!st) continue;
+      if (st.info.limited < 0.03) { best = st; break; }
+      if (!best || st.info.ratio > best.info.ratio) best = st;   // ни одна не помещается — та, что убирает больше дрожания
+    }
+    if (best) best.info.auto = best.info.level;
+    return best;
+  }
   const sig = (STAB.find((x) => x[0] === level) || [])[2];
-  if (!mo || !sig) return null;
+  if (!mo || !sig || sig < 0) return null;
   if (!mo.track && (!mo.m || !mo.m.length)) return null;
   const o = { crop: STAB_MAX, mode: "sim", ...(opt || {}) }, key = level + "|" + o.crop + "|" + o.mode;
   let per = cache.get(mo); if (!per) cache.set(mo, (per = {}));
-  return (per[key] ||= solve(mo, sig, o));
+  if (level === "center" && !mo.track) return null;
+  return (per[key] ||= Object.assign(solve(mo, sig, { ...o, center: level === "center" }), {}), per[key].info.level = level, per[key]);
 }
 
 function solve(mo, sig, o) {
@@ -70,12 +88,17 @@ function solve(mo, sig, o) {
   const X = [0, 1, 2, 3].map(() => new Float64Array(n));
   if (track) {
     const ok = mo.ok;
-    const col = (j, scale) => { const v = mo.p.map((q) => q[j] * scale); let last = -1;   // потерянные кадры — по прямой
+    // потерянные кадры (объект закрыт): сборщик уже повёл точку вместе с камерой (track.py) — берём как есть, без ломаной;
+    // только старые следы (без этого) — по прямой между найденными
+    const col = (j, scale) => { const v = mo.p.map((q) => q[j] * scale); if (mo.v >= 2) return Float64Array.from(v); let last = -1;
       for (let i = 0; i < n; i++) if (ok[i]) { if (last < 0) for (let q = 0; q < i; q++) v[q] = v[i]; else for (let q = last + 1; q < i; q++) v[q] = v[last] + ((v[i] - v[last]) * (q - last)) / (i - last); last = i; }
       if (last >= 0) for (let q = last + 1; q < n; q++) v[q] = v[last];
       return Float64Array.from(v); };
     X[0] = col(0, W); X[1] = col(1, H);
-    if (mo.rot) { X[2] = col(2, 1); X[3] = col(3, 1); }
+    if (mo.cam && mo.cam.m && mo.cam.m.length) {   // поворот и масштаб — по движению всей камеры (объект сам может поворачиваться)
+      const cm = mo.cam.m, k = (mo.cam.fps || 30) / fps; let a = 0, l = 0, last = 0;
+      for (let i = 0; i < n; i++) { const q = Math.min(cm.length - 1, Math.round(i * k)); for (let r = last + 1; r <= q; r++) { a += cm[r][2] || 0; l += cm[r][3] || 0; } last = Math.max(last, q); X[2][i] = a; X[3][i] = l; }
+    } else if (mo.rot) { X[2] = col(2, 1); X[3] = col(3, 1); }
   } else {
     const acc = [0, 0, 0, 0], cutSet = new Set(cuts);
     for (let i = 0; i < n; i++) {
@@ -85,11 +108,12 @@ function solve(mo, sig, o) {
       for (let j = 0; j < 4; j++) X[j][i] = acc[j];
     }
   }
-  const useRot = !tr && (!track || mo.rot);
+  const useRot = !tr && (!track || mo.rot || !!(mo.cam && mo.cam.m));
   // 2) цель
   const i0 = Math.min(n - 1, Math.max(0, mo.i0 || 0)), lock = sig === Infinity, sg = lock ? 0 : Math.max(1, sig * fps);
   const smooth = (A, j) => {
     if (j >= 2 && !useRot) return Float64Array.from(X[j]);   // «Только сдвиг»: поворот и масштаб как есть
+    if (o.center) return j < 2 ? new Float64Array(n).fill(j ? cy : cx) : gaussSeg(A, 0.7 * fps, segs);   // «В центр»: объект — в центр кадра, поворот плавный
     if (!lock) return gaussSeg(A, sg, segs);
     const out = new Float64Array(n);   // «Как штатив»: путь стоит (в куске с выбранным кадром — на нём, в остальных — на середине куска)
     for (const [a, b] of segs) { const v = i0 >= a && i0 < b ? A[i0] : A[(a + b) >> 1]; out.fill(v, a, b); }
@@ -133,8 +157,13 @@ function solve(mo, sig, o) {
     };
     const sg2 = Math.max(1, (lock ? 0.5 * fps : sg) * 0.5);
     for (let it = 0; it < 10; it++) { const P = project(S); S = P.map((A, j) => (j >= 2 && !useRot ? A : gaussSeg(A, sg2, segs))); }
-    S = project(S);   // последний раз — без сглаживания: краёв точно не видно
-    for (let i = 0; i < n; i++) if (t[i] < 0.999) limited++;
+    // последний шаг: сколько поправки можно на каждом кадре (t), огибающая снизу (минимум по окну + сглаживание) —
+    // без изломов там, где упёрлись в края; и строго не больше нужного — краёв точно не видно
+    project(S); const need_t = Float64Array.from(t), r = Math.max(1, Math.round(sg2)), env = new Float64Array(n);
+    for (let i = 0; i < n; i++) { let m = 1; for (let d = -r; d <= r; d++) { const q = i + d; if (q >= 0 && q < n) m = Math.min(m, need_t[q]); } env[i] = m; }
+    const te = gaussSeg(env, Math.max(1, r / 2), segs);
+    S = X.map((A, j) => { const out = Float64Array.from(A); for (let i = 0; i < n; i++) out[i] = A[i] + Math.min(te[i], need_t[i]) * (S[j][i] - A[i]); return out; });
+    for (let i = 0; i < n; i++) { t[i] = Math.min(te[i], need_t[i]); if (t[i] < 0.999) limited++; }
   }
   const c = new Float32Array(n * 4);
   for (let i = 0; i < n; i++) { corr(i, at(i, 1, S), z, c4); c[i * 4] = c4[0] / W; c[i * 4 + 1] = c4[1] / H; c[i * 4 + 2] = c4[2]; c[i * 4 + 3] = c4[3]; }

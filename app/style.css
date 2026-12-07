@@ -371,3 +371,10 @@ textarea.txt { font-size: 17px; }
 .stab-legend span::before { content: ""; display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 .stab-legend .l-raw::before { background: rgba(255,255,255,.5); } .stab-legend .l-st::before { background: #0a84ff; height: 4px; }
 .hint.warn { color: #ffd60a; }
+/* выбор точки для стабилизации — на весь экран */
+.ed.pickfull { background: #000; }
+.ed.pickfull > .bar, .ed.pickfull .panel, .ed.pickfull .transport, .ed.pickfull .tl, .ed.pickfull .tools, .ed.pickfull .guide-btn, .ed.pickfull .full-btn, .ed.pickfull .stab-badge { display: none !important; }
+.ed.pickfull .stage { flex: 1; }
+.pick-cancel { position: absolute; right: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 6; background: rgba(0,0,0,.72); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 16px; font-weight: 600; box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
+.view input.pick-seek { position: absolute; right: auto; left: 16px; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 6; width: calc(100% - 32px); box-sizing: border-box; margin: 0; accent-color: #30d158; height: 32px; }
+.ed.pickfull .pick-hint { bottom: calc(100px + env(safe-area-inset-bottom)); }

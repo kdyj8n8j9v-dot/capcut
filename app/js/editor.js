@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRAN
 import { useFont } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { cloud } from "./cloud.js";
-import { STAB, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt } from "./stab.mjs";
+import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
 import { EFFECTS, FX_GROUPS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
@@ -139,7 +139,11 @@ export async function openEditor(P, onExit) {
     h("button.chip", { onclick: (e) => { e.stopPropagation(); setFull(false); } }, icon("shrink", 16), "Свернуть"));
   const pickHint = h("div.pick-hint", { hidden: true }, "Нажмите на точку или обведите объект пальцем");   // внизу видео, касаниям не мешает
   const stabBadge = h("div.stab-badge", { hidden: true });   // «Стабилизация ✓» / «До» — пока открыта панель стабилизации
-  const view = h("div.view", {}, canvas, over, guides, empty, guideBtn, fullBtn, fsCtl, pickHint, stabBadge);
+  // в режиме выбора — перемотка по клипу (найти кадр, где объект хорошо виден)
+  const pickSeek = h("input.pick-seek", { type: "range", min: 0, max: 1000, value: 0, hidden: true, "aria-label": "Кадр для выбора точки",
+    oninput: (e) => { const loc = locate(t); if (!loc) return; const a = startOf(loc.i), b = a + len(loc.clip); seek(a + (b - a - 0.001) * (+e.target.value / 1000)); }, onpointerdown: (e) => e.stopPropagation() });
+  const pickCancel = h("button.pick-cancel", { hidden: true, "data-pick-cancel": "1", onclick: (e) => { e.stopPropagation(); pickPoint = false; pickDrag = null; syncPick(); renderPanel(); draw(); } }, "Отмена");
+  const view = h("div.view", {}, canvas, over, guides, empty, guideBtn, fullBtn, fsCtl, pickHint, stabBadge, pickCancel, pickSeek);
   const side = h("aside.panel", { hidden: true });
   const tNow = h("span.t-now", {}, "0:00,0"), tAll = h("span.t-all", {}, "0:00");
   const playBtn = h("button.round.play", { onclick: toggle, "aria-label": "Пуск" }, icon("play", 22));
@@ -1374,9 +1378,16 @@ export async function openEditor(P, onExit) {
     lane(0, 0, H / 2 - 4, "влево — вправо"); lane(1, H / 2 + 4, H / 2 - 4, "вверх — вниз");
     const x = ((ts * fps - i0) / (i1 - i0)) * W; g.fillStyle = "#ffd60a"; g.fillRect(x - 2, 0, 4, H);
   }
-  function syncPick() { if (panel !== "stab") pickPoint = false; pickHint.hidden = !(pickPoint && panel === "stab"); view.classList.toggle("picking", !pickHint.hidden); }
+  // выбор точки — на весь экран (видео крупно, панели и дорожка спрятаны), «Отмена» — в углу видео
+  function syncPick() {
+    if (panel !== "stab") pickPoint = false;
+    const on = pickPoint && panel === "stab";
+    pickHint.hidden = !on; pickCancel.hidden = !on; pickSeek.hidden = !on; view.classList.toggle("picking", on);
+    if (on) { const loc = locate(t); if (loc) { const a = startOf(loc.i); pickSeek.value = String(Math.round(((t - a) / Math.max(0.001, len(loc.clip))) * 1000)); } }
+    if (ed.classList.contains("pickfull") !== on) { ed.classList.toggle("pickfull", on); requestAnimationFrame(() => { fit(); draw(); }); }
+  }
   // откуда стабилизация: след выбранной точки (clip.track) или движение камеры
-  const stabSrc = (c) => (c.track ? trackMotion(tracks.get(c.track.req)) : motions.get(c.media)) || null;
+  const stabSrc = (c) => (c.track ? trackMotion(tracks.get(c.track.req), motions.get(c.media)) : motions.get(c.media)) || null;
   // точка превью (доли кадра на экране) → точка исходника (доли), с учётом кадра клипа и стабилизации — как FS_FRAME
   function viewToSrc(fr, sw, sh, o, vx, vy) {
     const f = { ...FRAME_DEFAULT, ...fr }, th = (-f.rot * Math.PI) / 180, S = Math.max(o.w / sw, o.h / sh) * (f.scale || 1);
@@ -1404,7 +1415,7 @@ export async function openEditor(P, onExit) {
     try {
       const sz = size || trackSize;
       const req = await requestTrack(c.media, P.media[c.media]?.name, { x, y, t: ts, size: sz });
-      if (req && alive) { begin(); c.track = { req, x, y, t: ts, size: sz }; if (!c.stab || c.stab === "off") c.stab = "mid"; layout(); draw(); renderPanel(); save(); }
+      if (req && alive) { begin(); c.track = { req, x, y, t: ts, size: sz }; if (!c.stab || c.stab === "off") c.stab = "auto"; layout(); draw(); renderPanel(); save(); }
     } catch (e) { toast(e.message, 5000); if (alive) renderPanel(); }
   }
   let demoGl = null; const demoCv = document.createElement("canvas");
@@ -1742,7 +1753,8 @@ export async function openEditor(P, onExit) {
       const set = (k) => { begin(); if (k === "off") delete c.stab; else c.stab = k; layout(); draw(); renderPanel(); save(); };
       const setOpt = (f) => { begin(); f(); layout(); draw(); renderPanel(); save(); };
       const ask = async (redo) => { renderPanel(); try { await motionOf(c.media, name, true, redo === true); } catch (e) { toast(e.message, 5000); } if (alive) { draw(); renderPanel(); } };
-      if (!objMode && !motions.get(c.media) && !stabBusy.has(c.media)) { stabBusy.add(c.media); motionOf(c.media, name).then(() => { if (alive) { draw(); renderPanel(); } }).catch(() => {}); }
+      // движение камеры нужно и для точки: поворот кадра — по нему
+      if (!motions.get(c.media) && !stabBusy.has(c.media)) { stabBusy.add(c.media); motionOf(c.media, name).then(() => { if (alive) { draw(); renderPanel(); } }).catch(() => {}); }
       const job = busyOf(c.media), tr = c.track && tracks.get(c.track.req);
       const okPct = tr ? Math.round((tr.ok.reduce((x, y) => x + y, 0) / Math.max(1, tr.ok.length)) * 100) : 0;
       const pickBtn = (label) => h("button.btn.wide" + (pickPoint ? ".on" : ".primary"), { "data-pick": "1", onclick: () => { pickPoint = !pickPoint; pickDrag = null; pause(); renderPanel(); syncPick(); } }, pickPoint ? "Отмена выбора" : label);
@@ -1779,8 +1791,10 @@ export async function openEditor(P, onExit) {
             : h("button.btn.primary.wide", { onclick: ask }, "Посчитать движение камеры (1–2 минуты)")) : null,
             old ? (motionJob ? h("p.hint.busy", {}, job.text + "…") : h("button.btn.wide", { "data-stab-redo": "1", onclick: () => ask(true) }, "Пересчитать точнее (новый анализ)")) : null]),
         mo ? h("div.sl-top", {}, "Сила") : null,
-        mo ? h("div.tiles", {}, STAB.map(([k, n]) => h("button" + (lvl === k ? ".on" : ""), { "data-stab": k, onclick: () => set(k) }, n))) : null,
+        mo ? h("div.tiles", {}, (objMode ? STAB : STAB_CAM).map(([k, n]) => h("button" + (lvl === k ? ".on" : ""), { "data-stab": k, onclick: () => set(k) }, n))) : null,
         mo && lvl === "lock" ? h("p.hint", {}, objMode ? "«Как штатив»: точка стоит там же, где вы её выбрали." : "«Как штатив»: кадр стоит, как на штативе.") : null,
+        mo && lvl === "center" ? h("p.hint", {}, "«В центр»: объект всё время в центре кадра. Если он уходит к краю, а картинки за краем нет, — держится так близко к центру, как позволяет обрезка (больше обрезка — ближе к центру).") : null,
+        mo && lvl === "auto" && st ? h("p.hint", { "data-stab-auto": st.info.auto }, `«Авто» выбрал «${stabName(st.info.auto)}»: ` + (st.info.auto === "lock" ? (objMode ? "объект почти не двигается — держим его на месте." : "камера почти стоит — держим кадр неподвижным.") : "самое сильное сглаживание, при котором хватает обрезки краёв.")) : null,
         report, st ? cmp : null,
         mo && lvl !== "off" ? h("div.sl-top", {}, "Обрезка краёв (не больше)") : null,
         mo && lvl !== "off" ? h("div.seg.retime", {}, STAB_CROPS.map(([v, n]) => h("button" + (Math.abs(opt.crop - v) < 1e-6 ? ".on" : ""), { "data-stab-crop": v, onclick: () => setOpt(() => { if (v === 1.15) delete c.stabCrop; else c.stabCrop = v; }) }, n))) : null,
@@ -2230,7 +2244,7 @@ export async function openEditor(P, onExit) {
   if (P.clips.length) pps = clamp((scroll.clientWidth * 0.8) / Math.max(1, total()), 3, 240);
   await loadAll();
   // для автопроверок
-  for (const c of P.clips) if (c.stab && !c.track) motionOf(c.media, P.media[c.media]?.name).then(() => alive && draw()).catch(() => {});   // стабилизация после перезапуска
+  for (const c of P.clips) if (c.stab) motionOf(c.media, P.media[c.media]?.name).then(() => alive && draw()).catch(() => {});   // стабилизация после перезапуска
   for (const c of P.clips) if (c.track) trackOf(c.track.req).then(() => alive && draw()).catch(() => {});
   resumeJobs((k) => P.media[k]?.name).catch(() => {});   // задачи, начатые до перезапуска, продолжают ждать
   // фоновая задача закончилась (даже если панель закрыта или открыта другая) — сообщить и обновить

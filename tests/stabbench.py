@@ -76,11 +76,17 @@ def make(case):
             if x1 > x0: f[oy:oy + 330, x0:x1] = obj[:, x0 - ox:x1 - ox]
         if case.startswith("объект"):   # предмет (своя текстура) медленно идёт по миру; его и ведём
             wx, wy = OBJ(i)
-            M2 = M @ np.array([[1, 0, wx - 60], [0, 1, wy - 60], [0, 0, 1]])
-            patch = OBJTEX
+            hard = case == "объект-сложный"   # предмет поворачивается, свет меняется, его ненадолго закрывает столб
+            ang = math.radians(10 * math.sin(i / 40)) if hard else 0.0
+            Rr = np.array([[math.cos(ang), -math.sin(ang), 0], [math.sin(ang), math.cos(ang), 0], [0, 0, 1]])
+            M2 = M @ np.array([[1, 0, wx], [0, 1, wy], [0, 0, 1]]) @ Rr @ np.array([[1, 0, -60], [0, 1, -60], [0, 0, 1]])
+            patch = np.clip(OBJTEX.astype(np.float32) * (1 + 0.25 * math.sin(i / 25)), 0, 255).astype(np.uint8) if hard else OBJTEX
             pw = cv2.warpAffine(patch, M2, (W, H), flags=cv2.INTER_LINEAR)
             mk = cv2.warpAffine(np.full((120, 120), 255, np.uint8), M2, (W, H)) > 128
             f[mk] = pw[mk]
+            if hard and 100 <= i < 114:   # столб проходит перед предметом
+                sx, _ = (M @ np.array([wx, wy, 1])); x0 = int(sx - 90 + (i - 100) * 13)
+                f[:, max(0, x0):max(0, x0 + 40)] = (40, 40, 45)
         f = np.clip(f.astype(np.int16) + rng.normal(0, 3, f.shape).astype(np.int16), 0, 255).astype(np.uint8)
         frames.append(f); mats.append(M)
     np.savez(npz, m=np.array(mats))
@@ -122,7 +128,7 @@ def main():
     level = sys.argv[1] if len(sys.argv) > 1 else "mid"
     only = sys.argv[2] if len(sys.argv) > 2 else None
     opt = sys.argv[3] if len(sys.argv) > 3 else "{}"
-    cases = ["обычная", "панорама", "передний план", "склейка", "мало деталей", "сильная", "объект"]
+    cases = ["обычная", "панорама", "передний план", "склейка", "мало деталей", "сильная", "объект", "объект-сложный"]
     tot = []
     for case in cases:
         if only and case != only: continue
@@ -132,9 +138,10 @@ def main():
             x, y = mats[0] @ np.array([*OBJ(0), 1])
             jf = os.path.join(TMP, "job.json"); json.dump({"x": x / W, "y": y / H, "t": 0, "size": 0.2}, open(jf, "w"))
             subprocess.run([sys.executable, "worker/track.py", mp4, jf, mj], check=True, capture_output=True)
+            cam = os.path.join(TMP, "cam.json"); subprocess.run([sys.executable, "worker/motion.py", mp4, cam], check=True, capture_output=True)
         else:
             subprocess.run([sys.executable, "worker/motion.py", mp4, mj], check=True, capture_output=True)
-        subprocess.run(["node", "tests/stabbench.mjs", mj, level, cj, opt], check=True)
+        subprocess.run(["node", "tests/stabbench.mjs", mj, level, cj, opt] + ([cam] if case.startswith("объект") else []), check=True)
         r = json.load(open(cj))
         raw, _ = evaluate(mats, [[0, 0, 0, 1]] * len(mats), cut)
         got, edge = evaluate(mats, r["c"], cut)
@@ -146,9 +153,10 @@ def main():
                 out.append(c0 + np.array([dx * W, dy * H]) + R @ (sp - c0))
             out = np.array(out); rawp = np.array([M @ np.array([*OBJ(i), 1]) for i, M in enumerate(mats)])
             hfo = lambda p: float(np.sqrt(((p - gauss(p, 4)) ** 2).mean()))
-            print(f"  предмет: дрожание {hfo(rawp):.2f} → {hfo(out):.2f} px, уход от места {np.abs(out - out[0]).max():.1f} px (для «Как штатив» ≈ 0)")
+            jerk = lambda p: float(np.percentile(np.linalg.norm(np.diff(p, 2, axis=0), axis=1), 95))
+            print(f"  предмет: дрожание {hfo(rawp):.2f} → {hfo(out):.2f} px, рывки {jerk(rawp):.2f} → {jerk(out):.2f}, уход от места {np.abs(out - out[0]).max():.1f} px")
         tot.append(raw / max(got, 1e-6))
-        print(f"{case:14s} тряска {raw:6.2f} → {got:5.2f} px  (в {raw / max(got, 1e-6):5.1f} раз)  увеличение {r["z"]:.3f}  полн. {r["k"]:.2f}  оценка в {r["info"]["ratio"] if r["info"] else 0:.0f} раз  края {edge * 100:.0f} %")
+        print(f"{case:14s} тряска {raw:6.2f} → {got:5.2f} px  (в {raw / max(got, 1e-6):5.1f} раз)  {("авто→" + str(r["info"].get("auto"))) if r["info"] and r["info"].get("auto") else ""}  увеличение {r["z"]:.3f}  полн. {r["k"]:.2f}  оценка в {r["info"]["ratio"] if r["info"] else 0:.0f} раз  края {edge * 100:.0f} %")
     print(f"итог: среднее уменьшение в {np.exp(np.mean(np.log(tot))):.1f} раз")
 
 

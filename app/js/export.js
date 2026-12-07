@@ -7,7 +7,7 @@ import { isUploaded, busyOf, motions, motionOf, tracks, trackOf } from "./media.
 import { stabCorr, stabForJob, trackMotion, stabOpt } from "./stab.mjs";
 import { interpFor, autoInterp, mediaFps } from "./retime.mjs";
 // откуда стабилизация: след выбранной точки или движение камеры (как в editor.js stabSrc)
-const stabOf = (c) => (c.track ? trackMotion(tracks.get(c.track.req)) : motions.get(c.media)) || null;
+const stabOf = (c) => (c.track ? trackMotion(tracks.get(c.track.req), motions.get(c.media)) : motions.get(c.media)) || null;
 // обработка кадров для сборщика: выбранная или найденная «Авто»; если о движении данных нет — «auto», сборщик решит по кадрам
 function retimeJob(c, P) {
   const k = c.interp || (c.smooth ? "flow" : "auto"), m = interpFor(c, P, motions);
