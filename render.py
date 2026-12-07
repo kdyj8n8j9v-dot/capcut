@@ -843,7 +843,7 @@ def plan(project):
     return sum(round(seg_len(s) * fps) for s in segs) - sum(xk), fps
 
 
-def render(project, out, draft=False, part=None, preset="fast"):
+def render(project, out, draft=False, part=None, preset="ultrafast", crf=9):
     """part = (a, b): только кадры ролика a…b−1 и без звука — часть для параллельной сборки (склеивает concat).
     Перед a — «разгон»: кадры считаются (шлейф, наплывы, плавные кадры), но не пишутся — шва на стыке нет."""
     clips = project["clips"]
@@ -936,7 +936,7 @@ def render(project, out, draft=False, part=None, preset="fast"):
     enc = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", f"{out_w}x{out_h}",
            "-r", str(fps), "-i", "-", *aud, *sub_in, *vmap, *amap,
            "-c:v", "libx265", "-profile:v", "main422-10", "-preset", "ultrafast" if draft else preset,
-           "-crf", "24" if draft else "12", "-x265-params", "log-level=error",
+           "-crf", "24" if draft else str(crf), "-x265-params", "log-level=error",
            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
            "-tag:v", "hvc1", *(["-movflags", "+faststart"] if not part else []), str(out)]
     p = subprocess.Popen(enc, stdin=subprocess.PIPE)
@@ -1085,7 +1085,10 @@ if __name__ == "__main__":
     ap.add_argument("--part", help="i/K — часть i из K (без звука), для параллельной сборки")
     ap.add_argument("--plan", action="store_true", help="кадров в ролике и частота (JSON)")
     ap.add_argument("--audio", help="только звук ролика — в этот .wav")
-    ap.add_argument("--preset", default="fast", help="настройка x265 (fast: на настоящем видео 4K — PSNR 46,97 против 47,00 дБ у medium, в 2,3 раза быстрее)")
+    # x265 ultrafast CRF 9 (12-07, tests/hwbench.sh на настоящей съёмке 4K 10 бит): PSNR 46,2/44,9 дБ, SSIM 0,9908/0,9767 —
+    # как fast CRF 12 (45,6/44,9; 0,9905/0,9769), а кодирование в 2,6 раза быстрее (0,33 против 0,85 с/кадр на 4 ядрах GitHub)
+    ap.add_argument("--preset", default="ultrafast", help="настройка x265")
+    ap.add_argument("--crf", type=int, default=9, help="качество x265 (меньше — лучше)")
     a = ap.parse_args()
     proj = json.loads(Path(a.project).read_text())
     if a.plan:
@@ -1102,5 +1105,5 @@ if __name__ == "__main__":
             i, k = (int(x) for x in a.part.split("/"))
             n, _ = plan(proj)
             part = (n * i // k, n * (i + 1) // k)
-        rep = render(proj, out, a.draft, part, a.preset)
+        rep = render(proj, out, a.draft, part, a.preset, a.crf)
         sys.exit(0 if rep["ok"] else 1)

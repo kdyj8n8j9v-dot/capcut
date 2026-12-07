@@ -227,7 +227,7 @@ PY
     mv pack/originals pack/work . ; mkdir -p parts
     i="${arg%/*}"
     t0=$SECONDS
-    python3 render.py work/project.json --part "$arg" --preset "${X265_PRESET:-fast}" --out "parts/part_$(printf %03d "$i").mov"
+    python3 render.py work/project.json --part "$arg" --preset "${X265_PRESET:-ultrafast}" --crf "${X265_CRF:-9}" --out "parts/part_$(printf %03d "$i").mov"
     echo "часть $arg: $((SECONDS - t0)) с счёта" ;;
   export-final)
     # склейка частей без перекодирования + звук; проверка; доставка (как раньше)

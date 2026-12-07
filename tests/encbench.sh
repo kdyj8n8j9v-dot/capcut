@@ -9,12 +9,13 @@ ffmpeg -v error -y -ss "$t0" -t 2 -i "$src" -an -vf "$vf" -f rawvideo "$d/raw"
 n=$(( $(stat -c %s "$d/raw") / (2160 * 3840 * 6) )); echo "кадров: $n"
 to="scale=in_range=pc:out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv422p10le"
 ffmpeg -v error -y -f rawvideo -pix_fmt rgb48le -s 2160x3840 -r 30 -i "$d/raw" -vf "$to" -c:v ffv1 "$d/ref.mkv"
-for p in ${PRESETS:-medium fast veryfast superfast ultrafast}; do
+for pc in ${PRESETS:-medium:12 fast:12 ultrafast:12 ultrafast:9 ultrafast:8}; do
+  p=${pc%:*}; c=${pc#*:}
   s=$(date +%s.%N)
-  ffmpeg -v error -y -f rawvideo -pix_fmt rgb48le -s 2160x3840 -r 30 -i "$d/raw" -vf "$to" -c:v libx265 -profile:v main422-10 -preset $p -crf 12 -x265-params log-level=error "$d/$p.mov"
+  ffmpeg -v error -y -f rawvideo -pix_fmt rgb48le -s 2160x3840 -r 30 -i "$d/raw" -vf "$to" -c:v libx265 -profile:v main422-10 -preset $p -crf $c -x265-params log-level=error "$d/$p$c.mov"
   e=$(date +%s.%N)
-  ssim=$(ffmpeg -i "$d/$p.mov" -i "$d/ref.mkv" -lavfi "[0:v][1:v]ssim" -f null - 2>&1 | grep -o "All:[0-9.]*" | tail -1)
-  psnr=$(ffmpeg -i "$d/$p.mov" -i "$d/ref.mkv" -lavfi "[0:v][1:v]psnr" -f null - 2>&1 | grep -o "average:[0-9.inf]*" | tail -1)
-  printf "  %-9s %5.2f с/кадр  %s  PSNR %s дБ  %s МБ\n" "$p" "$(echo "($e - $s) / $n" | bc -l)" "SSIM ${ssim#All:}" "${psnr#average:}" "$(( $(stat -c %s "$d/$p.mov") / 1000000 ))"
+  ssim=$(ffmpeg -i "$d/$p$c.mov" -i "$d/ref.mkv" -lavfi "[0:v][1:v]ssim" -f null - 2>&1 | grep -o "All:[0-9.]*" | tail -1)
+  psnr=$(ffmpeg -i "$d/$p$c.mov" -i "$d/ref.mkv" -lavfi "[0:v][1:v]psnr" -f null - 2>&1 | grep -o "average:[0-9.inf]*" | tail -1)
+  printf "  %-9s %5.2f с/кадр  %s  PSNR %s дБ  %s МБ\n" "$p CRF$c" "$(echo "($e - $s) / $n" | bc -l)" "SSIM ${ssim#All:}" "${psnr#average:}" "$(( $(stat -c %s "$d/$p$c.mov") / 1000000 ))"
 done
 rm -rf "$d"
