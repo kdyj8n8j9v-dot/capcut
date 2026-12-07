@@ -44,6 +44,10 @@ if (cmd === "upload") {
   console.log(`  в папке файлов: ${(f.children || []).filter((c) => !c.directory).length}, нерасшифрованных: ${bad.length}` + (bad.length ? ` (размеры: ${bad.map((b) => Math.round(b.size / 1e6) + " МБ").join(", ")})` : ""));
   if (arg === "clean") for (const b of bad) { await b.delete(false); console.log("  ✓ нерасшифрованный файл — в Корзину MEGA"); }
 } else if (cmd === "all") {
+  try { const { shareKeysOf } = await import("../app/js/megakeys.mjs"); const k = await shareKeysOf(st);
+    const sh = new Set(((await new Promise((ok, no) => st.api.request({ a: "f", c: 1 }, (e, r) => (e ? no(e) : ok(r))))).s || []).map((x) => x.h));
+    console.log(`  ключи «^!keys»: расшифрованы, ключей общих папок: ${Object.keys(k).length}, из них к общим папкам: ${Object.keys(k).filter((h) => sh.has(h)).length} из ${sh.size}`);
+  } catch (e) { console.log("  ключи «^!keys»: ошибка " + e.message); }
   const raw0 = {}; const resp = await new Promise((ok, no) => st.api.request({ a: "f", c: 1 }, (e, r) => (e ? no(e) : ok(r))));
   for (const f of resp.f) raw0[f.h] = f.k || "";
   const shareUp = (c) => { for (let p = c.parent; p; p = p.parent) if (st.shareKeys[p.nodeId]) return p; return null; };
