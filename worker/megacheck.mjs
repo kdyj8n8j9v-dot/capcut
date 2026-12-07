@@ -98,10 +98,25 @@ if (cmd === "upload") {
   });
   const v4 = await dns.promises.resolve4(host).catch(() => []), v6 = await dns.promises.resolve6(host).catch(() => []);
   console.log(`  адресов IPv4: ${v4.length}, IPv6: ${v6.length}`);
-  const ip = v4[0];
   const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-  for (const [name, hd] of [["без заголовков", {}], ["Origin приложения", { Origin: "https://kdyj8n8j9v-dot.github.io" }], ["Origin + браузер", { Origin: "https://kdyj8n8j9v-dot.github.io", "User-Agent": UA }], ["только браузер", { "User-Agent": UA }], ["Origin mega.nz", { Origin: "https://mega.nz" }]])
-    console.log(`  ${name}: ${await ask(ip, 4, hd)}`);
+  // как браузер: дерево (устаревшее) + догонка изменениями «sc» с его номера sn
+  const post = async (url, body) => { const r = await fetch(url, { method: "POST", headers: { "User-Agent": UA, "Content-Type": "application/json" }, body }); return r.json(); };
+  const tree = (await post(`https://${host}/cs?id=1&sid=${st.sid}`, JSON.stringify([{ a: "f", c: 1 }])))[0];
+  const par = new Map(tree.f.map((n) => [n.h, n.p]));
+  const count = () => [...par.values()].filter((p) => p === h0).length;
+  console.log(`  браузер: дерево ${tree.f.length} узлов, в «Исходниках» ${count()}, sn ${tree.sn ? "есть" : "нет"}`);
+  let sn = tree.sn, packs = 0;
+  for (let i = 0; i < 30 && sn; i++) {
+    const r = await post(`https://${host}/sc?sn=${sn}&ssl=1&sid=${st.sid}`, "");
+    if (typeof r === "number") { console.log("  догонка: ошибка " + r); break; }
+    for (const a of r.a || []) { packs++;
+      if (a.a === "d") par.delete(a.n);
+      if (a.a === "t") for (const n of (a.t && a.t.f) || []) par.set(n.h, n.p);
+    }
+    if (r.w || !(r.a || []).length) { sn = r.sn || sn; break; }
+    sn = r.sn;
+  }
+  console.log(`  после догонки: изменений ${packs}, в «Исходниках» ${count()}`);
 } else if (cmd === "folders") {
   // все папки, похожие на «Исходники» (любое написание), где они и сколько в них файлов (размеры, без имён)
   const norm = (n) => (n || "").normalize("NFC").trim().toLowerCase();
