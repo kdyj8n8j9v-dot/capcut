@@ -256,8 +256,16 @@ async function run(label, viewport, scale) {
   ok(await page.locator("nav.clipbar:not([hidden])").count() === 1 && !!(await ed(() => window.__ed.sel)), "нажатие на клип открывает строку его действий");
   await shot("9d-clipbar");
   const nC = await ed(() => window.__ed.P.clips.length);
-  // «Цвет» из строки клипа: окно не пустое (на iPad было пусто)
+  // «Цвет» из строки клипа: окно не пустое. У ролика уже есть пресет, у клипа своего цвета нет (так было у владельца —
+  // «Сила пресета» читала пресет клипа и окно падало)
+  const lookId = await page.evaluate(async () => (await import("./js/looks.js")).LOOKS.find((x) => x[0] !== "natural")[0]);
+  await page.evaluate((id) => { window.__ed.P.look = { id, k: 1 }; window.__ed.P.clips.forEach((c) => { delete c.grade; delete c.look; }); }, lookId);
   await page.click("nav.clipbar [data-tool=color]"); await page.waitForTimeout(300);
+  await page.click('.panel .seg.scroll button >> text=Пресеты'); await page.waitForTimeout(200);
+  ok(!(await page.locator(".panel >> text=Ошибка окна").count()) && await page.locator('.panel input[aria-label="Сила пресета"]').count() === 1, "«Цвет» клипа при пресете у ролика: окно открывается, «Сила пресета» есть");
+  await page.locator('.panel input[aria-label="Сила пресета"]').fill("0.5");
+  ok(await ed(() => { const c = window.__ed.P.clips.find((x) => x.id === window.__ed.sel); return !!c.grade && c.look?.k === 0.5 && window.__ed.P.look.k === 1; }), "«Сила пресета» у клипа даёт клипу свой цвет, ролик не меняется");
+  await page.click('[aria-label="Отменить"]'); await ed(() => { delete window.__ed.P.look; });
   const colN = await page.evaluate(() => ({ kids: document.querySelector(".panel")?.children.length || 0, txt: (document.querySelector(".panel")?.textContent || "").slice(0, 80) }));
   ok(colN.kids > 2 && /Цвет/.test(colN.txt), "«Цвет» из строки клипа: окно с настройками " + JSON.stringify(colN));
   await page.click('.panel .seg.scroll button >> text=Пресеты');

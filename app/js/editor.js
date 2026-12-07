@@ -1695,8 +1695,9 @@ export async function openEditor(P, onExit) {
       // что красим: весь ролик (P.grade) или только этот клип (clip.grade — появляется при первой правке)
       const cc = target(), own = colorScope === 1 && cc, S = own ? cc : P;
       if (own && locate(t)?.clip !== cc) { const ci = P.clips.indexOf(cc); t = startOf(ci) + Math.min(0.05, len(cc) / 2); requestAnimationFrame(() => seek(t)); }   // показать тот клип, который красим
-      const cur = () => S.grade || P.grade, look = own ? (cc.grade ? cc.look : P.look) : P.look;
-      const g = new Proxy({}, { get: (_, k) => cur()[k], set: (_, k, v) => { if (own && !cc.grade) { cc.grade = JSON.parse(JSON.stringify(P.grade)); if (P.look) cc.look = { ...P.look }; layout(); } S.grade[k] = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v; return true; }, has: (_, k) => k in cur() });
+      // у клипа без своего цвета показываем цвет и пресет ролика; первая правка даёт клипу свою копию
+      const cur = () => S.grade || P.grade || {}, look = own ? (cc.grade ? cc.look : P.look) : P.look;
+      const g = new Proxy({}, { get: (_, k) => cur()[k], set: (_, k, v) => { if (own && !cc.grade) { cc.grade = JSON.parse(JSON.stringify(P.grade)); if (P.look) cc.look = { ...P.look }; layout(); } (S.grade ||= {})[k] = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v; return true; }, has: (_, k) => k in cur() });
       const tabs = ["Пресеты", ...GROUPS.map((x) => x[0]), "Оттенки"];
       // что красим — подписью, а переключить — одной ссылкой (без отдельной вкладки)
       const scope = cc ? h("div.cscope", {}, h("span", {}, own ? "Красим этот клип" : "Красим весь ролик"),
@@ -1707,7 +1708,7 @@ export async function openEditor(P, onExit) {
         const apply = (id, k) => { const L = LOOKS.find((x) => x[0] === id); S.look = { id, k }; S.grade = scaleLook(L[2], k); if (own) layout(); draw(); };
         body = [h("div.looks", {}, favSort("look", LOOKS).map(([id, name]) => h("button" + (look?.id === id || (!look && id === "natural") ? ".on" : ""), { "data-look": id, onclick: () => { begin(); apply(id, look?.k ?? 1); renderPanel(); save(); } },
             h("img", { alt: "" }), h("span", {}, name), id !== "natural" && favStar("look", id, renderPanel)))),
-          lk && lk[0] !== "natural" ? slider("Сила пресета", () => S.look.k, (v) => apply(S.look.id, v), { min: 0, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }) : null,
+          lk && lk[0] !== "natural" ? slider("Сила пресета", () => (S.look || look).k ?? 1, (v) => apply((S.look || look).id, v), { min: 0, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }) : null,
           h("p.hint", {}, "Пресет ставит ползунки во вкладках «Свет», «Цвет», «Детали» — их можно подправить после.")].filter(Boolean);
         lookThumbs();
       } else if (colorTab <= GROUPS.length) body = GROUPS[colorTab - 1][1].map(([k, label, min]) => slider(label, () => g[k] ?? GRADE_DEFAULT[k], (v) => g[k] = v, { min: min ?? -1 }));
