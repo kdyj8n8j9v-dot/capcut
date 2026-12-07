@@ -260,6 +260,7 @@ async function run(label, viewport, scale) {
   await page.click("nav.clipbar [data-tool=color]"); await page.waitForTimeout(300);
   const colN = await page.evaluate(() => ({ kids: document.querySelector(".panel")?.children.length || 0, txt: (document.querySelector(".panel")?.textContent || "").slice(0, 80) }));
   ok(colN.kids > 2 && /Цвет/.test(colN.txt), "«Цвет» из строки клипа: окно с настройками " + JSON.stringify(colN));
+  await page.click('.panel .seg.scroll button >> text=Пресеты');
   await page.waitForFunction(() => [...document.querySelectorAll(".looks img")].filter((i) => (i.src || "").startsWith("data:image")).length >= 3, null, { timeout: 8000 }).then(() => ok(true, "миниатюры пресетов цвета дорисовались после показа окна"), () => ok(false, "миниатюры пресетов цвета дорисовались после показа окна"));
   await shot("8c-clipcolor");
   await page.click('.panel-head >> text=Готово');
