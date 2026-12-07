@@ -22,7 +22,7 @@
 - Шрифты (12-06): 35 с кириллицей (`FONTS`, `HAND_FONTS` в subs.mjs; новые делает `scripts/fonts.py` из Google Fonts). Слоумо: `clip.smooth` → render.py
   `smooth_frames` (DIS-поток, среднее двух линейных). Стабилизация: `worker/motion.py` (в prepare и job `motion`) → `app/js/stab.mjs` (сглаживание, `clip.stab`)
   → превью `uStab` в FS_FRAME, сборщик `stab_matrix`. По точке (12-07): касание → job `track` (`worker/track.py`, задание в MEGA jobs) → `clip.track`,
-  `trackMotion`; «Как штатив» (`lock`). Фоновые задачи `runJob`/`resumeJobs` (media.js, `settings.bgJobs`) — переживают переход и перезапуск. Эффекты: `rate` (`fxTime`).
+  `trackMotion`/`trackCorr` (объект ставится в цель с учётом поворота и увеличения; не хватает краёв — мягче, а не слабее); точка/рамка пальцем; «Как штатив» (`lock`). Фоновые задачи `runJob`/`resumeJobs` (media.js, `settings.bgJobs`) — переживают переход и перезапуск. Эффекты: `rate` (`fxTime`).
   смешивание наложений `o.blend` и «Блик» — холст на режим с нейтральной заливкой: превью CSS mix-blend-mode, сборщик ffmpeg `blend` в RGB.
   Громкость клипа `clip.volume`/`mute` (`cvol`). Свой цвет клипа `clip.grade` (◐, сборщик `own`). Наплыв: `vid2`+`mix`/`xfade`. Тесты: `ONLY=iphone`.
 - Ключевые кадры кадра клипа (11-19): `clip.keys` [{src, scale, x, y, rot}] — `app/js/keys.mjs` (smoothstep), панель «Кадр»,

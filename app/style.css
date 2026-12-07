@@ -354,3 +354,5 @@ textarea.txt { font-size: 17px; }
 .retime [data-natural] small { font-size: 12px; opacity: .8; font-weight: 400; }
 .clip-rv { position: absolute; left: 58px; bottom: 4px; font-size: 12px; line-height: 18px; padding: 0 5px; border-radius: 6px; background: rgba(0,0,0,.55); color: #ff9f0a; pointer-events: none; }
 .cscope { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 8px; font-size: 13px; color: var(--muted); }
+.pick-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 4; pointer-events: none; background: rgba(0,0,0,.72); color: #fff; padding: 8px 14px; border-radius: 12px; font-size: 14px; white-space: nowrap; box-shadow: 0 0 0 1px #30d158; }
+.view.picking canvas { cursor: crosshair; }

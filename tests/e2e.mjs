@@ -316,6 +316,16 @@ async function run(label, viewport, scale) {
   await shot("9g-track");
   await page.click(".panel-head >> text=Сбросить");
   ok(await ed(() => !window.__ed.P.clips.some((c) => c.stab || c.track)), "«Сбросить» убирает стабилизацию и точку");
+  // объект — рамкой: провести пальцем по видео; подсказка внизу видео, а не поверх
+  await page.click('.panel [data-stabmode="obj"]'); await page.click(".panel [data-pick]");
+  ok(await page.locator(".pick-hint:not([hidden])").count() === 1 && !(await page.locator(".toast", { hasText: "Нажмите" }).count()), "выбор точки: подсказка внизу видео, уведомление не закрывает кадр");
+  const vbq = await page.locator(".view canvas").first().boundingBox();
+  await page.mouse.move(vbq.x + vbq.width * 0.3, vbq.y + vbq.height * 0.3); await page.mouse.down();
+  await page.mouse.move(vbq.x + vbq.width * 0.6, vbq.y + vbq.height * 0.45, { steps: 6 }); await page.mouse.up();
+  await page.waitForFunction(() => window.__ed.P.clips.some((c) => c.track), null, { timeout: 45000 });
+  const tsz = await ed(() => window.__ed.P.clips.find((c) => c.track).track.size);
+  ok(tsz > 0.2 && tsz < 0.5 && await page.locator(".pick-hint[hidden]").count() === 1, `объект выбран рамкой (размер ${tsz.toFixed(2)}), подсказка скрылась`);
+  await page.click(".panel-head >> text=Сбросить");
   await page.click('.panel [data-stabmode="cam"]');
   if (await page.locator("nav.clipbar:not([hidden])").count()) await page.click("nav.clipbar [data-tool=back]");
   ok(await page.locator("nav.clipbar[hidden]").count() === 1, "«Назад» возвращает общую строку");

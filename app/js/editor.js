@@ -39,6 +39,7 @@ export async function openEditor(P, onExit) {
   P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.format ||= "9:16"; P.volume ??= 1; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= [];
   const root = document.getElementById("app");
   let t = 0, sel = null, pps = 40, playing = false, pi = 0, panel = null, alive = true, lastTick = 0;
+  let stabMode = "cam", pickPoint = false, trackSize = 0.12, pickDrag = null;   // стабилизация по точке: выбор на видео
   const undo = [], redo = [];
   const vids = new Map();     // key → { v, w, h, ok }
   const thumbs = new Map();   // key → [{ t, c }]
@@ -136,7 +137,8 @@ export async function openEditor(P, onExit) {
     oninput: (e) => { e.stopPropagation(); pause(); seek(+fsSeek.value); fsShow(); } });
   const fsCtl = h("div.fs-ctl", { onclick: (e) => e.stopPropagation() }, fsPlay, fsTime, fsSeek,
     h("button.chip", { onclick: (e) => { e.stopPropagation(); setFull(false); } }, icon("shrink", 16), "Свернуть"));
-  const view = h("div.view", {}, canvas, over, guides, empty, guideBtn, fullBtn, fsCtl);
+  const pickHint = h("div.pick-hint", { hidden: true }, "Нажмите на точку или обведите объект пальцем");   // внизу видео, касаниям не мешает
+  const view = h("div.view", {}, canvas, over, guides, empty, guideBtn, fullBtn, fsCtl, pickHint);
   const side = h("aside.panel", { hidden: true });
   const tNow = h("span.t-now", {}, "0:00,0"), tAll = h("span.t-all", {}, "0:00");
   const playBtn = h("button.round.play", { onclick: toggle, "aria-label": "Пуск" }, icon("play", 22));
@@ -402,6 +404,13 @@ export async function openEditor(P, onExit) {
         c2.beginPath(); c2.arc(X, Y, r, 0, Math.PI * 2); c2.moveTo(X - r * 1.6, Y); c2.lineTo(X - r * 0.5, Y); c2.moveTo(X + r * 0.5, Y); c2.lineTo(X + r * 1.6, Y);
         c2.moveTo(X, Y - r * 1.6); c2.lineTo(X, Y - r * 0.5); c2.moveTo(X, Y + r * 0.5); c2.lineTo(X, Y + r * 1.6); c2.stroke(); c2.restore();
       }
+    }
+    if (pickDrag) {   // рамка выбора объекта, пока ведёте пальцем
+      const d = pickDrag, X0 = Math.min(d.x0, d.x1) * over.width, Y0 = Math.min(d.y0, d.y1) * over.height, X1 = Math.max(d.x0, d.x1) * over.width, Y1 = Math.max(d.y0, d.y1) * over.height;
+      c2.save(); c2.lineWidth = 3; c2.setLineDash([10, 6]); c2.strokeStyle = "#30d158"; c2.fillStyle = "rgba(48,209,88,.15)";
+      if (X1 - X0 > 6 || Y1 - Y0 > 6) { c2.fillRect(X0, Y0, X1 - X0, Y1 - Y0); c2.strokeRect(X0, Y0, X1 - X0, Y1 - Y0); }
+      else { c2.setLineDash([]); c2.beginPath(); c2.arc(X0, Y0, Math.min(over.width, over.height) * 0.03, 0, Math.PI * 2); c2.stroke(); }
+      c2.restore();
     }
     if (D) D.push([a1 - a0, a2 - a1, a3 - a2, q() - a3]);
   }
@@ -1332,7 +1341,8 @@ export async function openEditor(P, onExit) {
   // плитки эффектов: на каждой эффект сам играет на кадре этого видео (как плитки анимаций у субтитров)
   // плитки эффектов по группам: на каждой эффект сам играет на кадре этого видео (как плитки анимаций у субтитров)
   const stabBusy = new Set();   // движение камеры, которое уже ищем на устройстве и в MEGA
-  let stabMode = "cam", pickPoint = false, trackSize = 0.12;
+
+  function syncPick() { if (panel !== "stab") pickPoint = false; pickHint.hidden = !(pickPoint && panel === "stab"); view.classList.toggle("picking", !pickHint.hidden); }
   // откуда стабилизация: след выбранной точки (clip.track) или движение камеры
   const stabSrc = (c) => (c.track ? trackMotion(tracks.get(c.track.req)) : motions.get(c.media)) || null;
   // точка превью (доли кадра на экране) → точка исходника (доли), с учётом кадра клипа и стабилизации — как FS_FRAME
@@ -1351,8 +1361,8 @@ export async function openEditor(P, onExit) {
     const px = (Math.cos(th) * qx + Math.sin(th) * qy) * S, py = (-Math.sin(th) * qx + Math.cos(th) * qy) * S;
     return [(px + 0.5 * o.w + f.x * o.w) / o.w, (py + 0.5 * o.h + f.y * o.h) / o.h];
   }
-  async function pickTrackAt(vx, vy) {
-    const loc = locate(t); pickPoint = false; if (!loc) return;
+  async function pickTrackAt(vx, vy, size) {
+    const loc = locate(t); pickPoint = false; syncPick(); if (!loc) return;
     const c = loc.clip, rec = vids.get(c.media), sw = rec?.w || P.media[c.media]?.w || 1080, sh = rec?.h || P.media[c.media]?.h || 1920;
     const st = c.stab && c.stab !== "off" && stabCorr(stabSrc(c), c.stab), ts = srcAt(c, loc.local);
     const fr = { ...frameAt(c, loc.local), ...(st ? { stab: stabAt(st, ts) } : {}) };
@@ -1360,8 +1370,9 @@ export async function openEditor(P, onExit) {
     if (x < 0 || y < 0 || x > 1 || y > 1) return toast("Эта точка вне кадра клипа");
     sel = c.id; renderPanel();
     try {
-      const req = await requestTrack(c.media, P.media[c.media]?.name, { x, y, t: ts, size: trackSize });
-      if (req && alive) { begin(); c.track = { req, x, y, t: ts }; if (!c.stab || c.stab === "off") c.stab = "mid"; layout(); draw(); renderPanel(); save(); }
+      const sz = size || trackSize;
+      const req = await requestTrack(c.media, P.media[c.media]?.name, { x, y, t: ts, size: sz });
+      if (req && alive) { begin(); c.track = { req, x, y, t: ts, size: sz }; if (!c.stab || c.stab === "off") c.stab = "mid"; layout(); draw(); renderPanel(); save(); }
     } catch (e) { toast(e.message, 5000); if (alive) renderPanel(); }
   }
   let demoGl = null; const demoCv = document.createElement("canvas");
@@ -1580,6 +1591,7 @@ export async function openEditor(P, onExit) {
     return null;
   }
   function renderPanel() {
+    syncPick();
     renderPanel0();
     const m = panel && myFor(panel), hd = side.querySelector(".panel-head");
     if (m && hd) hd.after(mine(m[0], m[1], m[2], renderPanel));
@@ -1700,7 +1712,7 @@ export async function openEditor(P, onExit) {
       if (!objMode && !motions.get(c.media) && !stabBusy.has(c.media)) { stabBusy.add(c.media); motionOf(c.media, name).then(() => { if (alive) { draw(); renderPanel(); } }).catch(() => {}); }
       const job = busyOf(c.media), tr = c.track && tracks.get(c.track.req);
       const okPct = tr ? Math.round((tr.ok.reduce((x, y) => x + y, 0) / Math.max(1, tr.ok.length)) * 100) : 0;
-      const pickBtn = (label) => h("button.btn.wide" + (pickPoint ? ".on" : ".primary"), { "data-pick": "1", onclick: () => { pickPoint = !pickPoint; renderPanel(); if (pickPoint) toast("Нажмите на видео — на точку или объект, который должен стоять на месте", 4000); } }, pickPoint ? "Нажмите на видео…" : label);
+      const pickBtn = (label) => h("button.btn.wide" + (pickPoint ? ".on" : ".primary"), { "data-pick": "1", onclick: () => { pickPoint = !pickPoint; pickDrag = null; pause(); renderPanel(); syncPick(); } }, pickPoint ? "Отмена выбора" : label);
       side.replaceChildren(...[head("Стабилизация", (lvl !== "off" || c.track) && (() => { begin(); delete c.stab; delete c.track; layout(); draw(); renderPanel(); save(); })),
         h("div.sl-top", {}, "Что держать"),
         h("div.seg.retime", {}, [["cam", "Камеру целиком"], ["obj", "Точку или объект"]].map(([k, n]) => h("button" + ((objMode ? "obj" : "cam") === k ? ".on" : ""), { "data-stabmode": k, onclick: () => {
@@ -2027,7 +2039,10 @@ export async function openEditor(P, onExit) {
   const ptrs = new Map(); let g0 = null;
   canvas.addEventListener("pointerdown", (e) => {
     if (full) return;   // на полном экране видео только смотрим
-    if (pickPoint && panel === "stab") { const r = canvas.getBoundingClientRect(); e.preventDefault(); pickTrackAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); renderPanel(); return; }
+    if (pickPoint && panel === "stab") {   // выбор точки: касание — точка, провести пальцем — рамка вокруг объекта
+      const r = canvas.getBoundingClientRect(); e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+      const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height; pickDrag = { id: e.pointerId, x0: x, y0: y, x1: x, y1: y }; draw(); return;
+    }
     const cl = objKind() === "cloud" && P.clouds.find((x) => x.id === cloudSel);
     const mk = panel === "mask" && target()?.mask;
     const free = !panel;   // без панели касание по видео выбирает наложение или текст под пальцем (иначе — пуск/пауза)
@@ -2059,6 +2074,7 @@ export async function openEditor(P, onExit) {
     else { const st = subApi.cur(); g0 = { mode, s0: { x: st.x, y: st.y, size: st.size }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; }
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (pickDrag && e.pointerId === pickDrag.id) { const r = canvas.getBoundingClientRect(); pickDrag.x1 = clamp((e.clientX - r.left) / r.width, 0, 1); pickDrag.y1 = clamp((e.clientY - r.top) / r.height, 0, 1); draw(); return; }
     if (!ptrs.has(e.pointerId) || !g0) return;
     ptrs.set(e.pointerId, e);
     const ps = [...ptrs.values()], r = canvas.getBoundingClientRect(), k = ps.length >= 2 && g0.d ? Math.hypot(ps[0].clientX - ps[1].clientX, ps[0].clientY - ps[1].clientY) / g0.d : 0;
@@ -2098,7 +2114,15 @@ export async function openEditor(P, onExit) {
     if ((g?.mode === "ov" || g?.mode === "txt") && !g.moved) return;
     renderPanel(); save();
   };
-  canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+  const pickUp = (e) => {
+    if (!pickDrag || e.pointerId !== pickDrag.id) return false;
+    const d = pickDrag, o = out(), wpx = Math.abs(d.x1 - d.x0) * o.w, hpx = Math.abs(d.y1 - d.y0) * o.h; pickDrag = null;
+    if (e.type === "pointercancel") { draw(); return true; }
+    const box = Math.max(wpx, hpx) > Math.min(o.w, o.h) * 0.04;   // провели — рамка: её центр и размер; иначе — точка выбранного размера
+    pickTrackAt(box ? (d.x0 + d.x1) / 2 : d.x0, box ? (d.y0 + d.y1) / 2 : d.y0, box ? clamp(Math.max(wpx, hpx) / Math.min(o.w, o.h), 0.04, 0.6) : trackSize);
+    syncPick(); draw(); renderPanel(); return true;
+  };
+  canvas.addEventListener("pointerup", (e) => { if (!pickUp(e)) up(e); }); canvas.addEventListener("pointercancel", (e) => { if (!pickUp(e)) up(e); });
 
   const onKey = (e) => {
     if (e.target.closest("input, textarea") || document.querySelector(".backdrop")) return;
