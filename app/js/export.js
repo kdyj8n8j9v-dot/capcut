@@ -81,7 +81,7 @@ export function openExport(P, out) {
           loadErr && h("p.error", {}, loadErr),
           h("button.btn.primary.wide.big.save", { onclick: saveToFiles, disabled: loading }, icon("down", 18), loading ? "Скачиваю…" : blob ? "Сохранить в «Файлы»" : "Скачать на устройство"),
           h("button.btn.wide", { onclick: () => { P.export = null; blob = null; saveP(); intro(); } }, "Собрать заново")]
-        : [h("p.muted", {}, "Можно закрыть это окно и приложение: сборка идёт в облаке. Обычно это занимает в несколько раз больше длительности ролика."),
+        : [h("p.muted", {}, "Можно закрыть это окно и приложение: сборка идёт в облаке, частями на нескольких машинах сразу."),
           h("button.btn.wide", { onclick: () => { P.export = null; saveP(); alive = false; s.close(); } }, "Отменить слежение")]);
     if (toDevice && !blob && !loading && !loadErr && !P.export.saved) fetchResult();   // скачать само, как только готово
   }
@@ -108,19 +108,14 @@ export function openExport(P, out) {
     const req = P.export.req;
     let phase = "queued", pct = "";
     progress(phase);
-    const poll = setInterval(async () => {
-      if (!alive) return clearInterval(poll);
-      if (phase !== "work") return;
-      try {
-        await cloud.refresh();
-        const p = JSON.parse(await cloud.getText(PATHS.jobs, req + ".progress.json"));
-        if (p.total) {
-          const left = p.done > 0 ? p.elapsed * (p.total - p.done) / p.done : 0;
-          pct = Math.round(100 * p.done / p.total) + " %" + (left > 60 ? `, осталось около ${Math.ceil(left / 60)} мин` : "");
-          if (alive && phase === "work") progress(phase, pct);
-        }
-      } catch {}
-    }, 30000);
+    // ход — по GitHub: экспорт собирается частями на нескольких машинах сразу; сколько частей готово, потом склейка
+    const onState = (s) => {
+      if (!s.parts || !alive) return;
+      const { done, total, glue } = s.parts;
+      pct = glue ? "склеиваю части и загружаю" : `готово частей ${done} из ${total}`;
+      if (phase === "work") progress(phase, pct);
+    };
+    const poll = setInterval(async () => { if (!alive) return clearInterval(poll); if (phase === "work") try { onState(await github.state(req)); } catch {} }, 15000);
     try {
       const st = await waitRun(req, (ph) => { phase = ph; if (alive && ph !== "done" && ph !== "failed") progress(ph, pct); }, 8000, () => alive && P.export?.req === req);
       clearInterval(poll);

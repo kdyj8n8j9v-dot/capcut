@@ -39,13 +39,20 @@ const real = {
     if (!run) return { phase: "queued" };
     if (run.status === "completed") return { phase: run.conclusion === "success" ? "done" : "failed", url: run.html_url };
     if (run.status !== "in_progress") return { phase: "queued", url: run.html_url };
-    let phase = "setup";
+    let phase = "setup", parts = null;
     try {
-      const j = await api(`/actions/runs/${run.id}/jobs`);
-      const steps = j.jobs?.[0]?.steps || [];
-      if (steps.some((s) => s.name === "run" && s.status !== "queued" && s.status !== "pending")) phase = "work";
+      const j = await api(`/actions/runs/${run.id}/jobs?per_page=50`), jobs = j.jobs || [];
+      // экспорт идёт частями на нескольких машинах сразу («часть 0», «часть 1», …) — сколько готово
+      const ps = jobs.filter((x) => /^часть /.test(x.name || ""));
+      if (ps.length) {
+        parts = { done: ps.filter((x) => x.status === "completed").length, total: ps.length, glue: jobs.some((x) => x.name === "final" && x.status !== "queued" && x.status !== "waiting" && x.status !== "pending") };
+        phase = "work";
+      } else {
+        const steps = jobs[0]?.steps || [];
+        if (steps.some((s) => s.name === "run" && s.status !== "queued" && s.status !== "pending")) phase = "work";
+      }
     } catch {}
-    return { phase, url: run.html_url };
+    return { phase, url: run.html_url, parts };
   },
 };
 export const github = window.__fakeGithub || real;

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+import lut as LUT
 from fractions import Fraction
 from pathlib import Path
 
@@ -816,7 +817,7 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
     else:
         framed = G.apply_frame(frame, fr, out_w, out_h)
     img = G.vignette(np.clip(G.detail(framed, g), 0, 1), g, uv)
-    img = G.color(img, g) if own else img
+    img = LUT.color(img, g) if own else img   # свой цвет клипа — таблицей 65³ (как цвет ролика в ffmpeg), в десятки раз быстрее
     if own and project.get("effects"):   # effects on the frame's pixels — after the colour, as in the preview
         pf = [e for e in pfx_at(project["effects"], tg) if e["kind"] != "trail"]
         if pf:
@@ -824,7 +825,20 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
     return img
 
 
-def render(project, out, draft=False):
+def plan(project):
+    """кадров в ролике и частота (для деления на части)"""
+    clips, segs = project["clips"], project["timeline"]
+    infos = {k: probe(clip_path(clips[k])) for k in dict.fromkeys(s["clip"] for s in segs)}
+    fps = infos[segs[0]["clip"]]["fps"]
+    if project.get("fps"):
+        fps = Fraction(str(project["fps"])).limit_denominator(1001)
+    xk = [round(float(s.get("xfade") or 0) * fps) if i < len(segs) - 1 else 0 for i, s in enumerate(segs)]
+    return sum(round(seg_len(s) * fps) for s in segs) - sum(xk), fps
+
+
+def render(project, out, draft=False, part=None, preset="medium"):
+    """part = (a, b): только кадры ролика a…b−1 и без звука — часть для параллельной сборки (склеивает concat).
+    Перед a — «разгон»: кадры считаются (шлейф, наплывы, плавные кадры), но не пишутся — шва на стыке нет."""
     clips = project["clips"]
     segs = project["timeline"]
     # only the takes the timeline uses: a take added and cut out again may have no original in MEGA any more
@@ -840,7 +854,8 @@ def render(project, out, draft=False):
     work = ROOT / "work" / project.get("id", "project")
     work.mkdir(parents=True, exist_ok=True)
     wav, cube = work / "audio.wav", work / "grade.cube"
-    build_audio(project, wav)
+    if not part:   # части — без звука: звук собирается один раз (склейка)
+        build_audio(project, wav)
     G.write_cube(G.settings(project.get("grade")), cube)
     # dissolve: the last k frames of a take are blended with the first k of the next — the film is k frames shorter
     xk = [round(float(s.get("xfade") or 0) * fps) if i < len(segs) - 1 else 0 for i, s in enumerate(segs)]
@@ -849,6 +864,11 @@ def render(project, out, draft=False):
     fxp = [f for f in project.get("effects") or [] if f.get("kind") in PFX]
     own = own or bool(fxp)   # pixel effects come after the colour: colour per frame here too
     trail = {"n": 0, "acc": None}   # «Шлейф»: memory of the previous frames, in film order
+    A, Bend = (part if part else (0, total))
+    has_trail = any(f.get("kind") == "trail" for f in fxp)
+    PRE = 0 if not part or A == 0 else (150 if has_trail else 12)   # разгон: у «Шлейфа» память длинная (0,95^150 ≈ 0)
+    trail["n"] = max(0, A - PRE)
+    nout = Bend - A
 
     def wr(img):
         if fxp:
@@ -862,6 +882,8 @@ def render(project, out, draft=False):
             else:
                 trail["acc"] = img.astype(np.float32)
         trail["n"] += 1
+        if trail["n"] - 1 < A or trail["n"] - 1 >= Bend:   # разгон или после части — не пишем
+            return 1 if trail["n"] - 1 >= Bend else 0
         return write(p, img)
     vf = ("" if own else f"lut3d=file='{cube}':interp=tetrahedral,") + "scale=in_range=pc:out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv422p10le"
     sub_in, vmap = [], ["-map", "0:v", "-vf", vf]
@@ -887,7 +909,7 @@ def render(project, out, draft=False):
         pj = work / "subs.json"
         pj.write_text(json.dumps({"subs": {"style": {}, **layer}}, ensure_ascii=False))
         r = subprocess.run(["node", str(ROOT / "worker" / "subs.mjs"), str(pj), str(sub), f"{fps.numerator}/{fps.denominator}",
-                            str(out_w), str(out_h), str(total)], capture_output=True, text=True, check=True)
+                            str(out_w), str(out_h), str(nout), str(A)], capture_output=True, text=True, check=True)
         band = json.loads(r.stdout.strip().splitlines()[-1])
         sub_in = ["-i", str(sub)]
         # blend modes (app/js/effects.mjs): one opaque layer per mode, filled with the mode's neutral colour; mixed with the
@@ -901,12 +923,15 @@ def render(project, out, draft=False):
         chain.append(f"{cur}scale=" + vf.split("scale=", 1)[1] + "[v]")
         vmap = ["-filter_complex", ";".join(chain) + ";[2:v]scale=in_range=pc:out_color_matrix=bt709:out_range=tv,format=yuva422p10le[s];"
                                    f"[v][s]overlay=0:{band['y']}:format=yuv422p10:eof_action=pass[o]", "-map", "[o]"]
+    # часть ролика — без звука (звук добавит склейка); входы слоёв — те же номера: 0 видео, 1 звук или пустышка, 2… слои
+    aud = ["-i", str(wav)] if not part else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+    amap = ["-map", "1:a", "-c:a", "aac", "-b:a", "320k"] if not part else []
     enc = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", f"{out_w}x{out_h}",
-           "-r", str(fps), "-i", "-", "-i", str(wav), *sub_in, *vmap, "-map", "1:a",
-           "-c:v", "libx265", "-profile:v", "main422-10", "-preset", "ultrafast" if draft else "medium",
+           "-r", str(fps), "-i", "-", *aud, *sub_in, *vmap, *amap,
+           "-c:v", "libx265", "-profile:v", "main422-10", "-preset", "ultrafast" if draft else preset,
            "-crf", "24" if draft else "12", "-x265-params", "log-level=error",
            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-           "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", str(out)]
+           "-tag:v", "hvc1", *(["-movflags", "+faststart"] if not part else []), str(out)]
     p = subprocess.Popen(enc, stdin=subprocess.PIPE)
     done, t_start = 0, time.time()
     prog = work / "progress.json"
@@ -916,6 +941,13 @@ def render(project, out, draft=False):
             info = infos[seg["clip"]]
             k_in, k_out = (xk[si - 1] if si else 0), xk[si]
             n = round(seg_len(seg) * fps)
+            g0 = sum(round(seg_len(x) * fps) - xk[q] for q, x in enumerate(segs[:si]))   # first frame of this take in the film
+            if g0 >= Bend:   # часть ролика кончилась
+                break
+            if g0 + n <= A - PRE:   # клип целиком до части (и до разгона) — не нужен
+                tail = []
+                continue
+            skip = 0
             sf = float(info["fps"])
             mode = seg.get("interp") or ("flow" if seg.get("smooth") else "nearest")
             if mode == "auto":
@@ -934,6 +966,10 @@ def render(project, out, draft=False):
                 src = curve_frames(decode(clip_path(clips[seg["clip"]]), seg["in"], seg["out"] - seg["in"], info["w"], info["h"]),
                                    seg["map"], n, float(fps), float(info["fps"]))
                 src = exactly(src, n)
+            elif info["fps"] == fps and spd(seg) == 1 and A - PRE - g0 > 0:
+                # часть ролика, клип без пересчёта частоты: сразу с нужного кадра (ffmpeg -ss точно по кадрам)
+                skip = min(n, A - PRE - g0)
+                src = decode(clip_path(clips[seg["clip"]]), seg["in"] + skip / float(fps) - 1e-5, (n - skip) / fps, info["w"], info["h"])
             else:
                 src = decode(clip_path(clips[seg["clip"]]), seg["in"], n / fps * spd(seg), info["w"], info["h"],
                              fps if (info["fps"] != fps or spd(seg) != 1) else None, spd(seg), n if spd(seg) != 1 else None)
@@ -942,7 +978,6 @@ def render(project, out, draft=False):
             if draft:
                 src = (f[::2, ::2] for f in src)
             pending, j, new_tail = [], 0, []
-            g0 = sum(round(seg_len(x) * fps) - xk[q] for q, x in enumerate(segs[:si]))   # first frame of this take in the film
 
             def emit(img):
                 nonlocal_j = emit.j
@@ -954,8 +989,14 @@ def render(project, out, draft=False):
                     new_tail.append(img.astype(np.float16))
                     return 0
                 return wr(img)
-            emit.j = 0
-            for fi, frame in enumerate(src):
+            emit.j = skip
+            for fi0, frame in enumerate(src):
+                fi = fi0 + skip
+                if g0 + fi >= Bend:   # дальше части — не нужно
+                    break
+                if g0 + fi < A - PRE:   # до разгона — не считаем
+                    emit.j = fi + 1
+                    continue
                 pending.append(pool.submit(process, frame, project, seg, out_w, out_h, uv, own, fi / float(fps), (g0 + fi) / float(fps)))
                 if len(pending) >= 6:
                     done += emit(pending.pop(0).result())
@@ -968,7 +1009,7 @@ def render(project, out, draft=False):
     p.stdin.close()
     if p.wait() != 0:
         raise SystemExit("encoder failed")
-    return verify(out, out_w, out_h, float(total / fps))
+    return verify(out, out_w, out_h, float(nout / fps), audio=not part)
 
 
 def exactly(src, n):
@@ -991,7 +1032,7 @@ def write(p, img):
     return 1
 
 
-def verify(out, w, h, dur):
+def verify(out, w, h, dur, audio=True):
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
                         "stream=codec_name,profile,pix_fmt,width,height,color_space:format=duration",
                         "-of", "json", str(out)], capture_output=True, text=True, check=True)
@@ -1034,12 +1075,25 @@ if __name__ == "__main__":
     ap.add_argument("--out")
     ap.add_argument("--still", nargs=2, metavar=("SECONDS", "PNG"))
     ap.add_argument("--draft", action="store_true")
+    ap.add_argument("--part", help="i/K — часть i из K (без звука), для параллельной сборки")
+    ap.add_argument("--plan", action="store_true", help="кадров в ролике и частота (JSON)")
+    ap.add_argument("--audio", help="только звук ролика — в этот .wav")
+    ap.add_argument("--preset", default="medium", help="настройка x265")
     a = ap.parse_args()
     proj = json.loads(Path(a.project).read_text())
+    if a.plan:
+        n, f = plan(proj); print(json.dumps({"frames": n, "fps": f"{f.numerator}/{f.denominator}"})); sys.exit(0)
+    if a.audio:
+        build_audio(proj, Path(a.audio)); sys.exit(0)
     if a.still:
         still(proj, float(a.still[0]), a.still[1])
     else:
         name = (proj.get("name") or proj.get("id") or "edit").replace("/", "-")
         out = Path(a.out) if a.out else ROOT / "work" / f"{name}-10bit.mov"
-        rep = render(proj, out, a.draft)
+        part = None
+        if a.part:   # часть i из K: кадры поровну
+            i, k = (int(x) for x in a.part.split("/"))
+            n, _ = plan(proj)
+            part = (n * i // k, n * (i + 1) // k)
+        rep = render(proj, out, a.draft, part, a.preset)
         sys.exit(0 if rep["ok"] else 1)

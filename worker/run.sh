@@ -3,7 +3,8 @@
 #   bash worker/run.sh prepare <файл в IN>     → прокси 1080p H.264 + субтитры (слова) → MEGA OUT/.studio/
 #   bash worker/run.sh track   <номер задания>  → слежение за точкой (задание в MEGA jobs/<номер>.json) → jobs/<номер>.track.json
 #   bash worker/run.sh motion  <файл в IN>     → движение камеры для стабилизации по готовой копии → MEGA OUT/.studio/
-#   bash worker/run.sh export  <номер задания>  → проект из MEGA OUT/.studio/jobs → H.265 10 бит 4:2:2 из оригиналов → MEGA OUT
+#   bash worker/run.sh export  <номер задания>  → проект из MEGA OUT/.studio/jobs → H.265 10 бит 4:2:2 из оригиналов → MEGA OUT (одна машина)
+#   export-prep / export-part i/K / export-final — то же параллельно на нескольких машинах (studio-worker.yml)
 # MEGA_EMAIL / MEGA_PASSWORD — секреты репозитория (Settings → Secrets → Actions), не в git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -95,7 +96,9 @@ PY
     mega-get "$STUDIO/$stem.proxy.mp4" "work/$stem.proxy.mp4" >/dev/null || { echo "копии для монтажа ещё нет" >&2; exit 1; }
     python3 worker/motion.py "work/$stem.proxy.mp4" "work/$stem.motion.json"
     mega_up "work/$stem.motion.json" "$STUDIO" ;;
-  export)
+  export|export-prep)
+    # export-prep — первая часть параллельной сборки (studio-worker.yml: prep → part ×K → final): проект и исходники из MEGA,
+    # звук ролика, план частей; всё складывается в pack/ и уходит другим машинам артефактом GitHub (без MEGA).
     # $arg — номер задания: проект лежит в MEGA «$STUDIO/jobs/<номер>.json» (в GitHub не передаётся: репозиторий публичный).
     # «selftest» — проверка сборки без приложения: 2 секунды первого файла из IN, итог никуда не загружается.
     req="$arg"; mkdir -p work
@@ -170,6 +173,18 @@ PY
     echo "::add-mask::$name"
     files=$(python3 -c 'import json,sys;p=json.load(open(sys.argv[1]));u={s["clip"] for s in p["timeline"]}|{o["clip"] for o in p.get("overlays") or [] if o.get("kind")=="video"};print("\n".join(p["clips"][k]["file"] for k in u))' work/project.json)
     while IFS= read -r f; do echo "::add-mask::$f"; echo "::add-mask::${f%.*}"; ANY_SOURCE=1 bash scripts/cloud.sh pull "$f" </dev/null; [ -f "originals/$f" ] || { echo "оригинал не скачался" >&2; exit 1; }; done <<< "$files"
+    if [ "$job" = export-prep ]; then
+      if [ "$req" = selftest ]; then echo "Кодирование на настоящем видео (качество и скорость):"; bash tests/encbench.sh "originals/$first" 1 || true; fi
+      python3 render.py work/project.json --audio work/audio.wav
+      # частей: примерно по 90 кадров на машину (≈1,5 мин), не больше 16; пробная сборка — 3, чтобы проверить склейку
+      read -r frames fps < <(python3 -c 'import json,subprocess,sys;d=json.loads(subprocess.run([sys.executable,"render.py",sys.argv[1],"--plan"],capture_output=True,text=True,check=True).stdout);print(d["frames"],d["fps"])' work/project.json)
+      k=$(( (frames + 89) / 90 )); [ "$k" -lt 1 ] && k=1; [ "$k" -gt 16 ] && k=16; [ "$req" = selftest ] && k=3
+      echo "кадров $frames ($fps к/с) → частей $k"
+      echo "n=$k" >> "$GITHUB_OUTPUT"; echo "parts=$(python3 -c "import json;print(json.dumps(list(range($k))))")" >> "$GITHUB_OUTPUT"
+      echo "$req" > work/req.txt
+      mkdir -p pack; mv originals work pack/
+      exit 0
+    fi
     # ход сборки → MEGA (приложение показывает проценты)
     if [ "$req" != selftest ]; then
       ( while sleep 30; do
@@ -188,6 +203,44 @@ PY
     if [ "$deliver" = device ]; then
       tmp="$STUDIO/out"; mega-mkdir -p "$tmp" 2>/dev/null || true
       # забытые копии старше 3 дней — убрать
+      mega-find "$tmp" --mtime=+3d 2>/dev/null | while IFS= read -r old; do [ -n "$old" ] && mega-rm -f "$old" >/dev/null 2>&1; done || true
+      mv "work/$name-10bit.mov" "work/$req.mov"; size=$(stat -c %s "work/$req.mov")
+      echo "загрузка для устройства: $((size / 1000000)) МБ"
+      mega-put "work/$req.mov" "$tmp/" >/dev/null
+      remote=$(mega-ls -l "$tmp" | awk -v n="$req.mov" 'index($0, n) {print $3}' | head -1)
+      [ "$remote" = "$size" ] && echo "  ✓ готово, приложение скачает его на устройство" || { echo "  ✗ размер не совпал" >&2; exit 1; }
+    else
+      bash scripts/cloud.sh put "work/$name-10bit.mov"
+    fi
+    mega-rm -f "$STUDIO/jobs/$req.json" "$STUDIO/jobs/$req.progress.json" >/dev/null 2>&1 || true ;;
+  export-part)
+    # часть i/K ролика (кадры поровну), без звука — x265 с той же настройкой, что и целиком
+    mv pack/originals pack/work . ; mkdir -p parts
+    i="${arg%/*}"
+    python3 render.py work/project.json --part "$arg" --preset "${X265_PRESET:-medium}" --out "parts/part_$(printf %03d "$i").mov" ;;
+  export-final)
+    # склейка частей без перекодирования + звук; проверка; доставка (как раньше)
+    req="$arg"; mv pack/originals pack/work . ; mkdir -p work
+    name=$(python3 -c 'import json,sys;p=json.load(open(sys.argv[1]));print((p.get("name") or p.get("id") or "edit").replace("/","-"))' work/project.json)
+    echo "::add-mask::$name"
+    ls parts/part_*.mov | sort | sed "s|^|file '$PWD/|; s|\$|'|" > work/parts.txt
+    echo "частей: $(wc -l < work/parts.txt)"
+    ffmpeg -v error -y -f concat -safe 0 -i work/parts.txt -i work/audio.wav -map 0:v -map 1:a -c:v copy -tag:v hvc1 \
+      -c:a aac -b:a 320k -movflags +faststart "work/$name-10bit.mov"
+    python3 - "work/$name-10bit.mov" work/project.json <<'PY'
+import json, sys, render
+p = json.load(open(sys.argv[2])); n, fps = render.plan(p)
+info = render.probe(sys.argv[1]) if hasattr(render, "probe") else None
+first = render.probe(render.clip_path(p["clips"][p["timeline"][0]["clip"]]))
+w, h = render.output_size(p, first)
+rep = render.verify(sys.argv[1], w, h, float(n / fps))
+sys.exit(0 if rep["ok"] else 1)
+PY
+    if [ "$req" = selftest ]; then echo "  ✓ проверка сборки прошла (части + склейка)"; exit 0; fi
+    bash scripts/cloud.sh status >/dev/null
+    deliver=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("deliver") or "mega")' work/project.json)
+    if [ "$deliver" = device ]; then
+      tmp="$STUDIO/out"; mega-mkdir -p "$tmp" 2>/dev/null || true
       mega-find "$tmp" --mtime=+3d 2>/dev/null | while IFS= read -r old; do [ -n "$old" ] && mega-rm -f "$old" >/dev/null 2>&1; done || true
       mv "work/$name-10bit.mov" "work/$req.mov"; size=$(stat -c %s "work/$req.mov")
       echo "загрузка для устройства: $((size / 1000000)) МБ"

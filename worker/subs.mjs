@@ -9,8 +9,8 @@ import { drawSubs, drawClouds, drawMaskCached, drawTransitions, band, FONTS } fr
 import { drawOverlays } from "../app/js/overlays.mjs";
 import { drawEffects, blendModes, blendGroups, drawBlend, blendOf } from "../app/js/effects.mjs";
 
-const [, , proj, out, fpsS, Ws, Hs, Ns] = process.argv;
-const W = +Ws, H = +Hs, N = +Ns, [fn, fd] = fpsS.split("/").map(Number), fps = fn / (fd || 1);
+const [, , proj, out, fpsS, Ws, Hs, Ns, Ss] = process.argv;   // Ss — с какого кадра ролика (часть при параллельной сборке)
+const S0 = +(Ss || 0), W = +Ws, H = +Hs, N = +Ns, [fn, fd] = fpsS.split("/").map(Number), fps = fn / (fd || 1);
 const { style, lines = [], fonts, clouds = [], masks = [], overlays = [], transitions = [], effects = [] } = JSON.parse(fs.readFileSync(proj, "utf8")).subs;
 for (const f of fonts || []) if (f.file && fs.existsSync(f.file)) GlobalFonts.registerFromPath(f.file, f.name);   // свой шрифт владельца из MEGA
 for (const [name, file] of Object.entries(FONTS)) GlobalFonts.registerFromPath(fileURLToPath(new URL("../app/fonts/" + file, import.meta.url)), name);
@@ -30,10 +30,10 @@ const modes = blendModes(overlays, effects), bl = modes.map((m) => {
 
 // ——— источники наложений: картинки целиком, видео — кадр за кадром из ffmpeg (размер — как на экране)
 class Frames {
-  constructor(o) {
+  constructor(o, t) {   // t — время ролика, с которого нужен первый кадр (часть может начинаться посреди наложения)
     this.w = Math.max(2, Math.round(o.scale * W / 2) * 2); this.h = Math.max(2, Math.round(this.w * o.h / o.w / 2) * 2);
     this.size = this.w * this.h * 4; this.bufs = []; this.len = 0; this.ended = false; this.wait = [];
-    this.p = spawn("ffmpeg", ["-v", "error", "-ss", String(o.from || 0), "-i", o.src, "-t", String(o.end - o.start + 1), "-an",
+    this.p = spawn("ffmpeg", ["-v", "error", "-ss", String((o.from || 0) + Math.max(0, Math.round((t || 0) * fps) - Math.ceil(o.start * fps - 1e-9)) / fps), "-i", o.src, "-t", String(o.end - o.start + 1), "-an",
       "-vf", `fps=${fpsS},scale=${this.w}:${this.h}:flags=bicubic,format=rgba`, "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "ignore"] });   // ошибка при закрытии — не ошибка
     this.p.stdout.on("data", (d) => { this.bufs.push(d); this.len += d.length; if (this.len > this.size * 3) this.p.stdout.pause(); this.wake(); });
     this.p.stdout.on("end", () => { this.ended = true; this.wake(); });
@@ -57,7 +57,8 @@ for (const o of overlays) {
 }
 const ovSrc = (o) => srcs.get(o) || null;
 const make = (w, h) => createCanvas(w, h);
-for (let n = 0; n < N; n++) {
+for (let n0 = 0; n0 < N; n0++) {
+  const n = n0 + S0;   // номер кадра в ролике
   ctx.clearRect(0, 0, W, b.h);
   ctx.save(); ctx.translate(0, -b.y);
   const tm = (n + 0.5) / fps, mk = masks.find((m) => tm >= m.start && tm < m.end), c0 = drawMaskCached(ctx, W, H, mk && { ...mk, start: 0, end: 0 }, make);
@@ -65,7 +66,7 @@ for (let n = 0; n < N; n++) {
     if (o.kind !== "video" || !o.src || !o.w) continue;
     const on = n / fps >= o.start && n / fps < o.end;
     let f = srcs.get(o);
-    if (on && !f && !o.dead) { f = new Frames(o); srcs.set(o, f); f.src = { img: f.cv, w: o.w, h: o.h }; }
+    if (on && !f && !o.dead) { f = new Frames(o, n / fps); srcs.set(o, f); f.src = { img: f.cv, w: o.w, h: o.h }; }
     if (on && f && !(await f.next())) { f.close(); o.dead = true; srcs.set(o, null); }   // видео не читается — без него
     if (!on && f && n / fps >= o.end) { f.close(); srcs.set(o, null); }
   }
