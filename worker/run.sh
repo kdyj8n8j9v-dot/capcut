@@ -182,7 +182,16 @@ PY
       echo "кадров $frames ($fps к/с) → частей $k"
       echo "n=$k" >> "$GITHUB_OUTPUT"; echo "parts=$(python3 -c "import json;print(json.dumps(list(range($k))))")" >> "$GITHUB_OUTPUT"
       echo "$req" > work/req.txt
-      mkdir -p pack; mv originals work pack/
+      # каждой части — только её куски оригиналов (worker/slice.py, без перекодирования); склейке — проект, звук и план
+      python3 worker/slice.py work/project.json "$k" pack
+      for d in pack/*/work; do for x in fonts ov; do [ -d "work/$x" ] && cp -r "work/$x" "$d/"; done; done   # свои шрифты, картинки-наложения
+      python3 - work/project.json > work/plan.json <<'PY'
+import json, sys, render
+p = json.load(open(sys.argv[1])); n, fps = render.plan(p)
+w, h = render.output_size(p, render.probe(render.clip_path(p["clips"][p["timeline"][0]["clip"]])))
+print(json.dumps({"frames": n, "fps": [fps.numerator, fps.denominator], "w": w, "h": h}))
+PY
+      mkdir -p pack/final; mv work pack/final/; rm -rf originals
       exit 0
     fi
     # ход сборки → MEGA (приложение показывает проценты)
@@ -222,7 +231,7 @@ PY
     echo "часть $arg: $((SECONDS - t0)) с счёта" ;;
   export-final)
     # склейка частей без перекодирования + звук; проверка; доставка (как раньше)
-    req="$arg"; mv pack/originals pack/work . ; mkdir -p work
+    req="$arg"; mv pack/work . ; mkdir -p work
     name=$(python3 -c 'import json,sys;p=json.load(open(sys.argv[1]));print((p.get("name") or p.get("id") or "edit").replace("/","-"))' work/project.json)
     echo "::add-mask::$name"
     ls parts/part_*.mov | sort | sed "s|^|file '$PWD/|; s|\$|'|" > work/parts.txt
@@ -231,11 +240,8 @@ PY
       -c:a aac -b:a 320k -movflags +faststart "work/$name-10bit.mov"
     python3 - "work/$name-10bit.mov" work/project.json <<'PY'
 import json, sys, render
-p = json.load(open(sys.argv[2])); n, fps = render.plan(p)
-info = render.probe(sys.argv[1]) if hasattr(render, "probe") else None
-first = render.probe(render.clip_path(p["clips"][p["timeline"][0]["clip"]]))
-w, h = render.output_size(p, first)
-rep = render.verify(sys.argv[1], w, h, float(n / fps))
+q = json.load(open("work/plan.json"))   # оригиналов у склейки нет — план посчитан при подготовке
+rep = render.verify(sys.argv[1], q["w"], q["h"], q["frames"] * q["fps"][1] / q["fps"][0])
 sys.exit(0 if rep["ok"] else 1)
 PY
     if [ "$req" = selftest ]; then echo "  ✓ проверка сборки прошла (части + склейка)"; exit 0; fi

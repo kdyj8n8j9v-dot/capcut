@@ -65,9 +65,71 @@ jobs:
         env: { REQ: "${{ inputs.req }}" }
         run: bash worker/run.sh export-prep "$REQ"
       # исходники, проект, звук — другим машинам (внутри GitHub, без MEGA): только зашифрованными (worker/seal.sh), 1 день
-      - run: bash worker/seal.sh close pack sealed/src.bin
+      - run: |
+          for d in pack/*/; do d=${d%/}; bash worker/seal.sh close "$d" "sealed/src-${d#pack/}.bin"; done
       - uses: actions/upload-artifact@v4
-        with: { name: src, path: "sealed/src.bin", retention-days: 1, compression-level: 0 }
+        with: { name: src-final, path: "sealed/src-final.bin", retention-days: 1, compression-level: 0 }
+      # по артефакту на часть (их до 20): так каждая машина скачивает только свои куски
+      - if: steps.prep.outputs.n > 0
+        uses: actions/upload-artifact@v4
+        with: { name: src-0, path: "sealed/src-0.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 1
+        uses: actions/upload-artifact@v4
+        with: { name: src-1, path: "sealed/src-1.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 2
+        uses: actions/upload-artifact@v4
+        with: { name: src-2, path: "sealed/src-2.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 3
+        uses: actions/upload-artifact@v4
+        with: { name: src-3, path: "sealed/src-3.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 4
+        uses: actions/upload-artifact@v4
+        with: { name: src-4, path: "sealed/src-4.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 5
+        uses: actions/upload-artifact@v4
+        with: { name: src-5, path: "sealed/src-5.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 6
+        uses: actions/upload-artifact@v4
+        with: { name: src-6, path: "sealed/src-6.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 7
+        uses: actions/upload-artifact@v4
+        with: { name: src-7, path: "sealed/src-7.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 8
+        uses: actions/upload-artifact@v4
+        with: { name: src-8, path: "sealed/src-8.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 9
+        uses: actions/upload-artifact@v4
+        with: { name: src-9, path: "sealed/src-9.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 10
+        uses: actions/upload-artifact@v4
+        with: { name: src-10, path: "sealed/src-10.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 11
+        uses: actions/upload-artifact@v4
+        with: { name: src-11, path: "sealed/src-11.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 12
+        uses: actions/upload-artifact@v4
+        with: { name: src-12, path: "sealed/src-12.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 13
+        uses: actions/upload-artifact@v4
+        with: { name: src-13, path: "sealed/src-13.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 14
+        uses: actions/upload-artifact@v4
+        with: { name: src-14, path: "sealed/src-14.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 15
+        uses: actions/upload-artifact@v4
+        with: { name: src-15, path: "sealed/src-15.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 16
+        uses: actions/upload-artifact@v4
+        with: { name: src-16, path: "sealed/src-16.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 17
+        uses: actions/upload-artifact@v4
+        with: { name: src-17, path: "sealed/src-17.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 18
+        uses: actions/upload-artifact@v4
+        with: { name: src-18, path: "sealed/src-18.bin", retention-days: 1, compression-level: 0 }
+      - if: steps.prep.outputs.n > 19
+        uses: actions/upload-artifact@v4
+        with: { name: src-19, path: "sealed/src-19.bin", retention-days: 1, compression-level: 0 }
 
   part:
     needs: prep
@@ -83,11 +145,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/tools
       - uses: actions/download-artifact@v4
-        with: { name: src, path: sealed/ }
+        with: { name: "src-${{ matrix.i }}", path: sealed/ }
       - name: run
         env: { I: "${{ matrix.i }}", N: "${{ needs.prep.outputs.n }}" }
         run: |
-          bash worker/seal.sh open sealed/src.bin pack
+          bash worker/seal.sh open "sealed/src-$I.bin" pack
           bash worker/run.sh export-part "$I/$N"
           bash worker/seal.sh close parts "sealed/part-$I.bin"
       - uses: actions/upload-artifact@v4
@@ -105,13 +167,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/tools
       - uses: actions/download-artifact@v4
-        with: { name: src, path: sealed/ }
+        with: { name: src-final, path: sealed/ }
       - uses: actions/download-artifact@v4
         with: { pattern: "part-*", path: sealed/, merge-multiple: true }
       - name: run
         env: { REQ: "${{ inputs.req }}" }
         run: |
-          bash worker/seal.sh open sealed/src.bin pack
+          bash worker/seal.sh open sealed/src-final.bin pack
           for f in sealed/part-*.bin; do bash worker/seal.sh open "$f" parts; done
           bash worker/run.sh export-final "$REQ"
       # артефакты этой сборки больше не нужны — удаляем сразу (не ждём суток)
