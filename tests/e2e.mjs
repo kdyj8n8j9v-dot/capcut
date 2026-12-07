@@ -256,6 +256,14 @@ async function run(label, viewport, scale) {
   ok(await page.locator("nav.clipbar:not([hidden])").count() === 1 && !!(await ed(() => window.__ed.sel)), "нажатие на клип открывает строку его действий");
   await shot("9d-clipbar");
   const nC = await ed(() => window.__ed.P.clips.length);
+  // «Цвет» из строки клипа: окно не пустое (на iPad было пусто)
+  await page.click("nav.clipbar [data-tool=color]"); await page.waitForTimeout(300);
+  const colN = await page.evaluate(() => ({ kids: document.querySelector(".panel")?.children.length || 0, txt: (document.querySelector(".panel")?.textContent || "").slice(0, 80) }));
+  ok(colN.kids > 2 && /Цвет/.test(colN.txt), "«Цвет» из строки клипа: окно с настройками " + JSON.stringify(colN));
+  await page.waitForFunction(() => [...document.querySelectorAll(".looks img")].filter((i) => (i.src || "").startsWith("data:image")).length >= 3, null, { timeout: 8000 }).then(() => ok(true, "миниатюры пресетов цвета дорисовались после показа окна"), () => ok(false, "миниатюры пресетов цвета дорисовались после показа окна"));
+  await shot("8c-clipcolor");
+  await page.click('.panel-head >> text=Готово');
+  if (await page.locator("nav.clipbar[hidden]").count()) await page.locator(".tl-track .clip").first().click();
   await page.click("nav.clipbar [data-tool=c-dup]");
   ok(await ed(() => window.__ed.P.clips.length) === nC + 1, "«Копия» клипа");
   await page.click('[aria-label="Отменить"]');

@@ -1638,7 +1638,14 @@ export async function openEditor(P, onExit) {
   let panelKey = "";
   function renderPanel() {
     syncPick();
-    renderPanel0();
+    try { renderPanel0(); }
+    catch (e) {   // окно не должно оставаться пустым: показать, что сломалось (скриншот — разработчику)
+      console.error(e);
+      side.hidden = false;
+      side.replaceChildren(h("div.panel-head", {}, h("b", {}, "Ошибка окна"), h("div", {}, h("button.link.strong", { onclick: () => openPanel(panel) }, "Закрыть"))),
+        h("p.hint.warn", {}, "Окно не открылось. Пришлите, пожалуйста, скриншот этого текста:"), h("p.hint", { style: { userSelect: "text", wordBreak: "break-word" } }, String(e && e.stack || e).slice(0, 600)));
+      return;
+    }
     const m = panel && myFor(panel), hd = side.querySelector(".panel-head");
     if (m && hd) hd.after(mine(m[0], m[1], m[2], renderPanel));
     let key = panel || "";
@@ -1702,7 +1709,7 @@ export async function openEditor(P, onExit) {
             h("img", { alt: "" }), h("span", {}, name), id !== "natural" && favStar("look", id, renderPanel)))),
           lk && lk[0] !== "natural" ? slider("Сила пресета", () => S.look.k, (v) => apply(S.look.id, v), { min: 0, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }) : null,
           h("p.hint", {}, "Пресет ставит ползунки во вкладках «Свет», «Цвет», «Детали» — их можно подправить после.")].filter(Boolean);
-        requestAnimationFrame(lookThumbs);
+        lookThumbs();
       } else if (colorTab <= GROUPS.length) body = GROUPS[colorTab - 1][1].map(([k, label, min]) => slider(label, () => g[k] ?? GRADE_DEFAULT[k], (v) => g[k] = v, { min: min ?? -1 }));
       else {
         const b = HSL_BANDS[band], arr = () => ((g.hsl ||= {})[b] ||= [0, 0, 0]);
@@ -1711,7 +1718,7 @@ export async function openEditor(P, onExit) {
       }
       // «Сбросить»: у ролика — без цвета; у клипа — снова как у ролика
       side.replaceChildren(head(own ? "Цвет · этот клип" : "Цвет", () => { begin(); if (own) { delete cc.grade; delete cc.look; layout(); } else { P.grade = {}; delete P.look; } renderPanel(); draw(); save(); }),
-        scope,
+        ...(scope ? [scope] : []),
         h("div.seg.scroll", {}, tabs.map((n, i) => h("button" + (i === colorTab ? ".on" : ""), { onclick: () => { colorTab = i; renderPanel(); } }, n))),
         h("div.sliders", {}, body), h("p.hint", {}, own ? (cc.grade ? "У этого клипа свой цвет; остальные — по цвету ролика. «Сбросить» вернёт ему цвет ролика." : "Сейчас клип в цвете ролика. Любая правка здесь даст ему свой цвет.")
           : "Цвет всего ролика. У клипов со своим цветом (значок ◐ на дорожке) — их цвет. Нажмите на число, чтобы вернуть ноль."));
@@ -2010,17 +2017,33 @@ export async function openEditor(P, onExit) {
   }
   // превью пресетов цвета на текущем кадре
   let lookR = null; const lookCv = document.createElement("canvas");
+  // миниатюры пресетов цвета: после показа окна, из маленького снимка кадра (а не из полного видео 15 раз подряд —
+  // на iPad это подвешивало отрисовку, и окно «Цвет» оставалось пустым), по одной за кадр анимации
+  let lookGen = 0; const lookSnap = document.createElement("canvas");
   function lookThumbs() {
-    const loc = locate(t), rec = loc && vids.get(loc.clip.media);
-    if (!rec || !rec.ok) return;
-    const o = out(); lookCv.width = 96; lookCv.height = Math.round(96 * o.h / o.w);
-    lookR ||= createRenderer(lookCv);
-    if (!lookR) return;
-    for (const b of side.querySelectorAll(".looks button")) {
-      const L = LOOKS.find((x) => x[0] === b.dataset.look);
-      lookR.draw(rec.v, rec.w, rec.h, o, loc.clip.frame, scaleLook(L[2], 1));
-      try { b.querySelector("img").src = lookCv.toDataURL("image/jpeg", 0.75); } catch {}
-    }
+    const gen = ++lookGen;
+    setTimeout(() => {
+      try {
+        const loc = locate(t), rec = loc && vids.get(loc.clip.media);
+        if (gen !== lookGen || !rec || !rec.ok || !rec.v.videoWidth) return;
+        const o = out(), sw = 192, sh = Math.max(2, Math.round((sw * rec.h) / Math.max(1, rec.w)));
+        lookSnap.width = sw; lookSnap.height = sh; lookSnap.getContext("2d").drawImage(rec.v, 0, 0, sw, sh);
+        lookCv.width = 96; lookCv.height = Math.round((96 * o.h) / o.w);
+        lookR ||= createRenderer(lookCv);
+        if (!lookR) return;
+        const btns = [...side.querySelectorAll(".looks button")];
+        const step = (i) => {
+          if (gen !== lookGen || i >= btns.length || !btns[i].isConnected) return;
+          try {
+            const L = LOOKS.find((x) => x[0] === btns[i].dataset.look);
+            lookR.draw(lookSnap, sw, sh, o, loc.clip.frame, scaleLook(L[2], 1));
+            btns[i].querySelector("img").src = lookCv.toDataURL("image/jpeg", 0.75);
+          } catch {}
+          requestAnimationFrame(() => step(i + 1));
+        };
+        step(0);
+      } catch {}
+    }, 60);
   }
   // ——— переходы: стыки клипов (переход хранится у клипа слева: clip.tr)
   let trSel = null;
