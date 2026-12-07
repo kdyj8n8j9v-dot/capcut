@@ -39,6 +39,7 @@ export async function openEditor(P, onExit) {
   P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.format ||= "9:16"; P.volume ??= 1; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= [];
   const root = document.getElementById("app");
   let t = 0, sel = null, pps = 40, playing = false, pi = 0, panel = null, alive = true, lastTick = 0;
+  let fxReplace = false;   // в окне эффекта открыт список «Заменить на»
   let stabMode = "cam", pickPoint = false, trackSize = 0.12, pickDrag = null, stabCompare = false, stabGraph = null;   // стабилизация по точке: выбор на видео
   const undo = [], redo = [];
   const vids = new Map();     // key → { v, w, h, ok }
@@ -976,11 +977,11 @@ export async function openEditor(P, onExit) {
   function removeCloud() { begin(); P.clouds = P.clouds.filter((c) => c.id !== cloudSel); cloudSel = null; layoutClouds(); draw(); renderPanel(); syncBar(); save(); }
   // ——— эффекты: своя дорожка (вспышка, затемнение, зерно, блик, тряска…)
   let fxSel = null;
-  const layoutFx = spanRow(fxRow, () => P.effects, () => fxSel, (id) => { clearObjSel("fx"); fxSel = id; objView = "f-edit"; }, "fx", (f) => fxName(f.kind), "fx");
+  const layoutFx = spanRow(fxRow, () => P.effects, () => fxSel, (id) => { clearObjSel("fx"); fxSel = id; objView = "f-edit"; fxReplace = false; }, "fx", (f) => fxName(f.kind), "fx");
   function addFx(kind) {
     begin(); pause();
     const tot = total(), d = FX_LEN[kind] || 3, start = Math.max(0, Math.min(t, tot - 0.3)), f = { id: uid(), kind, start, end: Math.min(tot, start + d), amount: 1 };
-    clearObjSel("fx"); P.effects.push(f); fxSel = f.id; objView = "f-edit";
+    clearObjSel("fx"); P.effects.push(f); fxSel = f.id; objView = "f-edit"; fxReplace = false;
     if (panel !== "fx") { panel = "fx"; requestAnimationFrame(fit); }
     layoutFx(); draw(); renderPanel(); syncBar(); save();
     if (!playing && f.end - f.start > 0.2) { stopAt = f.end; play(); }   // сразу показать, как выглядит
@@ -1633,11 +1634,16 @@ export async function openEditor(P, onExit) {
     }
     return null;
   }
+  // окно открывается сверху, когда сменилось, что настраиваем (иначе прокрутка от списка эффектов прятала ползунки)
+  let panelKey = "";
   function renderPanel() {
     syncPick();
     renderPanel0();
     const m = panel && myFor(panel), hd = side.querySelector(".panel-head");
     if (m && hd) hd.after(mine(m[0], m[1], m[2], renderPanel));
+    let key = panel || "";
+    try { key = [panel, fxSel, txtSel, ovSel, sndSel, cloudSel, sel].join("|"); } catch {}   // при запуске часть ещё не объявлена
+    if (key !== panelKey) { panelKey = key; side.scrollTop = 0; }
   }
   function renderPanel0() {
     side.hidden = !panel;
@@ -1744,8 +1750,9 @@ export async function openEditor(P, onExit) {
           ONE_SHOT.has(f.kind) ? slider("Частота (повторов)", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 1, max: 8, step: 1, def: 1, show: (v) => "×" + v })
             : slider("Частота", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") })),
         h("button.btn.wide", { onclick: () => { const s0 = f.start; pause(); seek(Math.max(0, s0 - 0.3)); stopAt = f.end + 0.2; play(); } }, icon("play", 16), "Посмотреть"),
-        h("div.sl-top", {}, "Заменить на"),
-        fxTiles(EFFECTS, f.kind, (k) => ch(() => { f.kind = k; })));
+        // замена — по кнопке, чтобы ползунки «Сила» и «Частота» всегда были на виду
+        fxReplace ? h("div.sl-top", {}, "Заменить на") : h("button.btn.wide", { "data-fx-replace": "1", onclick: () => { fxReplace = true; renderPanel(); } }, "Заменить эффект…"),
+        ...(fxReplace ? [fxTiles(EFFECTS, f.kind, (k) => ch(() => { f.kind = k; fxReplace = false; }))] : []));
     } else if (panel === "stab") {
       const c = target(); shown = c?.id;
       if (!c) return side.replaceChildren(head("Стабилизация"), h("p.muted", {}, "Добавьте видео."));

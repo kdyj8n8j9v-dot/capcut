@@ -607,15 +607,21 @@ async function run(label, viewport, scale) {
   const demo2 = await page.evaluate(() => { const c = document.querySelector(".fx-tiles [data-fx=zoom] canvas"); return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data].reduce((a, v) => a + v, 0); });
   ok(demo.n >= 41 && demo.g >= 10 && demo.a > 0 && demo2 !== demo.a, `40 эффектов и облако по ${demo.g} группам, на плитках живые образцы (играют)`);
   await shot("7m0-fxlist");
+  await page.evaluate(() => { const p = document.querySelector(".panel"); p.scrollTop = p.scrollHeight; });   // список пролистан вниз, как у владельца
   await page.click('.fx-tiles [data-fx="flash"]');
   await page.waitForFunction(() => window.__ed.P.effects.length === 1 && document.querySelector(".fx.sel"));
+  await page.waitForTimeout(200);
+  const vis = await page.evaluate(() => { const p = document.querySelector(".panel").getBoundingClientRect();
+    return ['Сила', 'Частота (повторов)'].every((n) => { const r = document.querySelector(`.panel input[aria-label="${n}"]`)?.getBoundingClientRect(); return !!r && r.top >= p.top && r.bottom <= p.bottom; }); });
+  await shot("7m1-fxnew");
+  ok(vis && await page.locator(".panel .fx-tiles").count() === 0, "после выбора эффекта сразу видны «Сила» и «Частота» (список замены — по кнопке)");
   await ed(() => window.__ed.pause());
   const fx0 = await ed(() => window.__ed.P.effects[0]);
   await ed(() => window.__ed.seek(window.__ed.P.effects[0].start + 0.12)); await page.waitForTimeout(250);
   const wh = await page.evaluate(() => { const c = document.querySelector("canvas.over"), d = c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data; return d[0] > 240 && d[3] > 100; });
   ok(fx0.kind === "flash" && wh, "«Вспышка» встала с места линии и белит кадр");
-  await page.click('.fx-tiles [data-fx="shake"]');
-  ok(await ed(() => window.__ed.P.effects[0].kind) === "shake", "эффект меняется касанием плитки");
+  await page.click('.panel [data-fx-replace]'); await page.click('.fx-tiles [data-fx="shake"]');
+  ok(await ed(() => window.__ed.P.effects[0].kind) === "shake" && await page.locator(".panel .fx-tiles").count() === 0, "«Заменить эффект…» → плитка: эффект меняется, снова видны ползунки");
   await page.locator('.panel input[aria-label="Сила"]').fill("1.2");
   await page.locator('.panel input[aria-label="Частота"]').fill("2");
   ok(await ed(() => window.__ed.job().effects[0].rate) === 2, "«Частота» эффекта ×2 уходит сборщику");
