@@ -43,6 +43,7 @@ def main(src, jobf, out):
     half = max(8.0, float(job.get("size") or 0.12) * min(w, h) / 2)
     P = [None] * n   # [cx, cy, a, ls] в точках копии
     ok = [0] * n
+    PRED = {}
     P[i0], ok[i0] = [float(job["x"]) * w, float(job["y"]) * h, 0.0, 0.0], 1
 
     def feats(g, cx, cy, hs):
@@ -55,15 +56,19 @@ def main(src, jobf, out):
 
     r0 = int(half)
     X0, Y0 = int(P[i0][0]) - r0, int(P[i0][1]) - r0
-    ref = fr[i0][max(0, Y0):Y0 + 2 * r0, max(0, X0):X0 + 2 * r0].copy()   # образец объекта в момент выбора
+    # образец объекта в момент выбора; у края кадра он обрезан — запоминаем, где в нём сам объект (сдвиг центра)
+    xa, ya, xb, yb = max(0, X0), max(0, Y0), min(w, X0 + 2 * r0), min(h, Y0 + 2 * r0)
+    ref = (fr[i0][ya:yb, xa:xb].copy(), (xa + xb) / 2 - P[i0][0], (ya + yb) / 2 - P[i0][1])
 
     def find(g, cx, cy, rad, tpls):
         """где объект по образцу рядом с (cx, cy): (оценка 0…1, x, y) — с точностью до долей точки (парабола по соседям пика)"""
         best = (-1.0, cx, cy)
-        for tpl in tpls:
+        ox0, oy0 = cx, cy
+        for tpl, ox, oy in tpls:
             th, tw = tpl.shape[:2]
             if th < 8 or tw < 8:
                 continue
+            cx, cy = ox0 + ox, oy0 + oy   # где должен быть центр образца
             x0, y0 = int(max(0, cx - rad - tw / 2)), int(max(0, cy - rad - th / 2))
             x1, y1 = int(min(w, cx + rad + tw / 2)), int(min(h, cy + rad + th / 2))
             area = g[y0:y1, x0:x1]
@@ -81,7 +86,7 @@ def main(src, jobf, out):
                     u, c0, dn = res[ml[1] - 1, ml[0]], res[ml[1], ml[0]], res[ml[1] + 1, ml[0]]
                     dd = u - 2 * c0 + dn
                     if dd < 0: fy += float(np.clip(0.5 * (u - dn) / dd, -0.5, 0.5))
-                best = (float(mv), x0 + fx + tw / 2, y0 + fy + th / 2)
+                best = (float(mv), x0 + fx + tw / 2 - ox, y0 + fy + th / 2 - oy)
         return best
 
     def cam_step(i, j):
@@ -100,16 +105,26 @@ def main(src, jobf, out):
     # точностью до долей точки) — поток уехал на помеху → берём место по образцу; 3) образец не нашёлся (объект закрыт) →
     # объект едет вместе с камерой (+ своя скорость), кадр помечается потерянным; 4) снова виден — ищем образец рядом с
     # ожидаемым местом, только уверенно (иначе можно «перепрыгнуть» на похожее место в другом углу кадра).
+    # насколько точку легко вести: углов в рамке и насколько образец отличается от соседних мест (разница с 2-м пиком)
+    f0 = feats(fr[i0], P[i0][0], P[i0][1], half)
+    ncorners, uniq, tpl0 = (0 if f0 is None else len(f0)), 1.0, ref[0]
+    R0 = int(3 * half); xa_, ya_ = int(max(0, P[i0][0] - R0)), int(max(0, P[i0][1] - R0))
+    area0 = fr[i0][ya_:int(min(h, P[i0][1] + R0)), xa_:int(min(w, P[i0][0] + R0))]
+    if tpl0.shape[0] >= 8 and tpl0.shape[1] >= 8 and area0.shape[0] > tpl0.shape[0] and area0.shape[1] > tpl0.shape[1]:
+        res0 = cv2.matchTemplate(area0, tpl0, cv2.TM_CCOEFF_NORMED)
+        _, mv0, _, ml0 = cv2.minMaxLoc(res0)
+        r2 = max(3, int(0.3 * half)); res0[max(0, ml0[1] - r2):ml0[1] + r2 + 1, max(0, ml0[0] - r2):ml0[0] + r2 + 1] = -1
+        uniq = float(max(0.0, mv0 - res0.max()))
     SEEN, FOUND = 0.6, 0.72
     for step in (1, -1):
         cx, cy, a, ls = P[i0]
-        pts, age, lost, vel, recent = feats(fr[i0], cx, cy, half), 0, 0, [0.0, 0.0], ref
+        pts, age, lost, vel, recent, refound = feats(fr[i0], cx, cy, half), 0, 0, [0.0, 0.0], ref, False
         i = i0
         while 0 <= i + step < n:
             j = i + step
             hs = half * np.exp(ls)
             px, py = cx, cy
-            C = cam_step(i, j) if lost else None
+            C = cam_step(i, j)
             if C is not None:   # где был бы объект, если бы стоял в мире
                 q = C[:, :2] @ np.array([px, py]) + C[:, 2]
                 ex, ey = float(q[0]) + vel[0], float(q[1]) + vel[1]
@@ -130,11 +145,6 @@ def main(src, jobf, out):
                             a += da; ls += dl
                         pts = nxt[good][inl.ravel() == 1].reshape(-1, 1, 2) if inl is not None else nxt[good].reshape(-1, 1, 2)
                         moved = True
-            if not lost and not moved:   # поток не справился (рывок камеры) — ищем вокруг места по движению всего кадра
-                C = cam_step(i, j)
-                if C is not None:
-                    q = C[:, :2] @ np.array([px, py]) + C[:, 2]
-                    fx_, fy_ = float(q[0]) + vel[0], float(q[1]) + vel[1]
             if not lost:
                 sc, mx, my = find(fr[j], fx_, fy_, (0.35 if moved else 1.2) * hs + 2, [ref, recent])
                 if not moved and sc < FOUND:
@@ -145,24 +155,37 @@ def main(src, jobf, out):
                     else:
                         cx, cy, pts = mx, my, None   # поток уехал (на помеху) — место по образцу
                     ok[j] = 1
+                    # своя скорость объекта (без камеры) скачком меняться не может — иначе это помеха; объект считаем закрытым
+                    if not refound and np.hypot(cx - ex, cy - ey) > max(4.0, 0.35 * hs):
+                        lost, cx, cy, pts, ok[j] = 1, ex, ey, None, 0
                 else:   # объект закрыт — по движению камеры и своей скорости
                     lost, cx, cy, pts, ok[j] = 1, ex, ey, None, 0
             else:
                 rad = hs * min(3.0, 0.6 + 0.25 * lost)
-                sc, mx, my = find(fr[j], ex, ey, rad, [ref, recent])
+                sc, mx, my = find(fr[j], min(max(ex, 0), w - 1), min(max(ey, 0), h - 1), rad, [ref, recent])
+                if sc < FOUND and lost >= 10:   # долго не видно (склейка, ушёл из кадра) — по всему кадру, только очень уверенно
+                    s2, mx2, my2 = find(fr[j], w / 2, h / 2, max(w, h), [ref])
+                    if s2 >= 0.8:
+                        sc, mx, my = s2, mx2, my2
                 if sc >= FOUND:
+                    PRED[j] = (ex, ey)
                     cx, cy, lost, ok[j], pts = mx, my, 0, 1, None
+                    vel, refound = [0.0, 0.0], True   # нашёлся снова (после склейки — в другом месте): прежняя скорость не в счёт
                 else:
                     cx, cy, ok[j] = ex, ey, 0; lost += 1
+            was_refound, refound = refound, False
             if ok[j]:
                 if sc >= 0.82:   # уверенно — образец «сейчас» обновляется (свет, ракурс меняются)
                     rr = int(hs); y0, x0 = int(round(cy)) - rr, int(round(cx)) - rr
                     if y0 >= 0 and x0 >= 0 and y0 + 2 * rr <= h and x0 + 2 * rr <= w:
-                        recent = fr[j][y0:y0 + 2 * rr, x0:x0 + 2 * rr].copy()
-                vel = [0.8 * vel[0] + 0.2 * (cx - px), 0.8 * vel[1] + 0.2 * (cy - py)]
+                        recent = (fr[j][y0:y0 + 2 * rr, x0:x0 + 2 * rr].copy(), rr - (cx - x0), rr - (cy - y0))
+                if not was_refound:   # своя скорость объекта — относительно места по движению камеры
+                    qq = (C[:, :2] @ np.array([px, py]) + C[:, 2]) if C is not None else np.array([px, py])
+                    vel = [0.8 * vel[0] + 0.2 * (cx - qq[0]), 0.8 * vel[1] + 0.2 * (cy - qq[1])]
             else:
                 vel = [0.9 * vel[0], 0.9 * vel[1]]   # пока закрыт — своя скорость затухает
-            cx, cy = float(min(max(cx, 0), w - 1)), float(min(max(cy, 0), h - 1))
+            if ok[j]:   # потерянный объект может быть и за краем кадра (едет с камерой); найденный — в кадре
+                cx, cy = float(min(max(cx, 0), w - 1)), float(min(max(cy, 0), h - 1))
             P[j] = [cx, cy, a, ls]
             age += 1
             if not lost and (pts is None or len(pts) < 20 or age >= 10):   # обновить точки внутри рамки
@@ -185,19 +208,19 @@ def main(src, jobf, out):
             # куда пришли бы, продолжая угадывать, и где нашли на самом деле (по направлению прохода)
             fwd = b + 1 > i0
             if fwd:
-                ext = [2 * P[b][k] - P[b - 1][k] if b - 1 >= 0 else P[b][k] for k in (0, 1)]
+                ext = PRED.get(b + 1, [2 * P[b][k] - P[b - 1][k] if b - 1 >= 0 else P[b][k] for k in (0, 1)])
                 err = [P[b + 1][k] - ext[k] for k in (0, 1)]
                 for q in range(a, b + 1):
                     f = (q - a + 1) / (b - a + 2)
                     P[q][0] += err[0] * f; P[q][1] += err[1] * f
             else:
-                ext = [2 * P[a][k] - P[a + 1][k] if a + 1 < n else P[a][k] for k in (0, 1)]
+                ext = PRED.get(a - 1, [2 * P[a][k] - P[a + 1][k] if a + 1 < n else P[a][k] for k in (0, 1)])
                 err = [P[a - 1][k] - ext[k] for k in (0, 1)]
                 for q in range(a, b + 1):
                     f = (b - q + 1) / (b - a + 2)
                     P[q][0] += err[0] * f; P[q][1] += err[1] * f
     p = [[round(c[0] / w, 5), round(c[1] / h, 5), round(c[2], 5), round(c[3], 5)] for c in P]
-    json.dump({"v": 2, "fps": 30, "w": W, "h": H, "i0": i0, "size": float(job.get("size") or 0.12), "p": p, "ok": ok}, open(out, "w"), separators=(",", ":"))
+    json.dump({"v": 2, "fps": 30, "w": W, "h": H, "i0": i0, "size": float(job.get("size") or 0.12), "corners": ncorners, "uniq": round(uniq, 3), "p": p, "ok": ok}, open(out, "w"), separators=(",", ":"))
     print(f"  ✓ слежение: {sum(ok)} из {n} кадров")
 
 

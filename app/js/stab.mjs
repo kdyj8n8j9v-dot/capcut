@@ -66,8 +66,7 @@ export function stabCorr(mo, level, opt) {
       if (st.fill ? st.info.filled < 0.1 : st.info.limited < 0.03) { best = st; break; }
       if (!best || st.info.ratio > best.info.ratio) best = st;   // ни одна не помещается — та, что убирает больше дрожания
     }
-    if (best) best.info.auto = best.info.level;
-    return best;
+    return best && { ...best, info: { ...best.info, auto: best.info.level } };   // копия: у «Как штатив» и др. своя подпись
   }
   const sig = (STAB.find((x) => x[0] === level) || [])[2];
   if (!mo || !sig || sig < 0) return null;
@@ -82,7 +81,9 @@ function solve(mo, sig, o) {
   const fps = mo.fps || 30, W = mo.w || 1080, H = mo.h || 1920, cx = W / 2, cy = H / 2, track = !!mo.track;
   const n = track ? mo.p.length : mo.m.length, tr = o.mode === "tr";
   // куски между склейками
-  const cuts = track ? [] : (mo.cuts || []).filter((i) => i > 0 && i < n).sort((a, b) => a - b);
+  // склейки: у камеры — свои, у объекта — из движения камеры (по ним путь объекта тоже режется)
+  const cutSrc = track ? (mo.cam && mo.cam.cuts ? mo.cam.cuts.map((i) => Math.round((i * fps) / (mo.cam.fps || 30))) : []) : mo.cuts || [];
+  const cuts = cutSrc.filter((i) => i > 0 && i < n).sort((a, b) => a - b);
   const segs = []; { let a = 0; for (const c of cuts) { if (c > a) segs.push([a, c]); a = c; } segs.push([a, n]); }
   // 1) путь X: 4 ряда — x, y (точки исходника), поворот, log масштаба
   const X = [0, 1, 2, 3].map(() => new Float64Array(n));
@@ -152,6 +153,17 @@ function solve(mo, sig, o) {
     // зажимается в коридор, много раз — получается гладкий путь, который касается стенок только там, где иначе нельзя
     // (а не ослабление всей поправки на трудном участке — тогда возвращалась бы и тряска).
     z = o.crop;
+    const sg2 = Math.max(1, (lock ? 0.5 * fps : sg) * 0.5);
+    // поворот — тоже в коридоре: не больше угла, который съедает половину запаса обрезки (остальное — на сдвиг)
+    if (useRot) {
+      const zr = 1 + 0.5 * (z - 1); let th = 0;
+      for (let k = 0; k < 40; k++) { const t2 = th + 0.002; if (Math.cos(t2) * cx + Math.sin(t2) * cy <= zr * cx && Math.sin(t2) * cx + Math.cos(t2) * cy <= zr * cy) th = t2; else break; }
+      for (let it = 0, sgk = sg2; it < 40; it++, sgk = Math.max(1.5, sgk * 0.9)) {
+        const A = S[2]; for (let i = 0; i < n; i++) A[i] = Math.min(X[2][i] + th, Math.max(X[2][i] - th, A[i]));
+        S[2] = gaussSeg(A, sgk, segs);
+      }
+      for (let i = 0; i < n; i++) S[2][i] = Math.min(X[2][i] + th, Math.max(X[2][i] - th, S[2][i]));
+    }
     const lo = [new Float64Array(n), new Float64Array(n)], hi = [new Float64Array(n), new Float64Array(n)], G = [Float64Array.from(S[0]), Float64Array.from(S[1])];
     for (let i = 0; i < n; i++) {
       const a = S[2][i] - X[2][i], e = Math.exp(S[3][i] - X[3][i]), co = Math.abs(Math.cos(a)), si = Math.abs(Math.sin(a));
@@ -162,17 +174,25 @@ function solve(mo, sig, o) {
       if (track) { const ex = X[0][i] - cx, ey = X[1][i] - cy, cA = Math.cos(a), sA = Math.sin(a); ox = cx + e * (cA * ex - sA * ey); oy = cy + e * (sA * ex + cA * ey); }
       lo[0][i] = ox - mx; hi[0][i] = ox + mx; lo[1][i] = oy - my; hi[1][i] = oy + my;
     }
-    const sg2 = Math.max(1, (lock ? 0.5 * fps : sg) * 0.5);
     const clamp = (j) => { const A = S[j]; for (let i = 0; i < n; i++) A[i] = Math.min(hi[j][i], Math.max(lo[j][i], A[i])); };
     // сглаживание всё мягче (σ от σ₂ до 1,5 кадра): в конце зажим почти ничего не меняет — без изломов
     for (let it = 0, sgk = sg2; it < 60; it++, sgk = Math.max(1.5, sgk * 0.92)) for (const j of [0, 1]) { clamp(j); S[j] = gaussSeg(S[j], sgk, segs); }
     clamp(0); clamp(1);
     for (let i = 0; i < n; i++) if (Math.hypot(S[0][i] - G[0][i], S[1][i] - G[1][i]) > 1) limited++;
-    // на всякий случай: где краёв всё же не хватает (большой поворот) — поправка на этом кадре слабее
+    // где краёв всё же не хватает (большой поворот камеры): поправка слабее — но плавно (минимум по окну и сглаживание),
+    // а не по каждому кадру отдельно, иначе возвращаются толчки
+    const tf = new Float64Array(n).fill(1); let any = false;
     for (let i = 0; i < n; i++) {
       if (need(corr(i, at(i, 1, S), z, c4), z) <= z * 1.0005) continue;
       let l = 0, h = 1; for (let k = 0; k < 14; k++) { const m = (l + h) / 2; if (need(corr(i, at(i, m, S), z, c4), z) <= z) l = m; else h = m; }
-      for (let j = 0; j < 4; j++) S[j][i] = X[j][i] + l * (S[j][i] - X[j][i]);
+      tf[i] = l; any = true;
+    }
+    if (any) {
+      const r = Math.max(1, Math.round(0.3 * fps)), env = new Float64Array(n);
+      for (let i = 0; i < n; i++) { let m = 1; for (let d = -r; d <= r; d++) { const q = i + d; if (q >= 0 && q < n) m = Math.min(m, tf[q]); } env[i] = m; }
+      const te = gaussSeg(env, r / 2, segs);
+      for (let i = 0; i < n; i++) { const t = Math.min(te[i], tf[i]); if (t < 0.999) { limited++; for (let j = 0; j < 4; j++) S[j][i] = X[j][i] + t * (S[j][i] - X[j][i]); } }
+      limited = Math.min(n, limited);
     }
   }
   const c = new Float32Array(n * 4);

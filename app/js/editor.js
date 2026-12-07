@@ -1786,7 +1786,8 @@ export async function openEditor(P, onExit) {
           h("div.sl-top", {}, "Размер объекта"),
           h("div.seg.retime", {}, [[0.06, "Точка"], [0.12, "Средний"], [0.22, "Крупный"]].map(([v, n]) => h("button" + (Math.abs(trackSize - v) < 1e-6 ? ".on" : ""), { onclick: () => { trackSize = v; renderPanel(); } }, n))),
           job && jobFor("track", c.media) ? h("p.hint.busy", {}, job.text + "… можно работать дальше — результат придёт сам") : pickBtn(c.track ? "Выбрать другую точку" : "Выбрать точку на видео"),
-          tr ? h("p.hint", {}, `Точка найдена в ${okPct} % кадров` + (okPct < 70 ? " — объект часто теряется; попробуйте точку крупнее или контрастнее." : ".")) : null]
+          tr ? h("p.hint", {}, `Точка найдена в ${okPct} % кадров` + (okPct < 70 ? " — объект часто теряется; попробуйте точку крупнее или контрастнее." : ".")) : null,
+          tr && ((tr.uniq ?? 1) < 0.1 || (tr.corners ?? 99) < 6) ? h("p.hint.warn", { "data-track-weak": "1" }, "Выбранное место плохо отличается от соседних (однотонное или с повторяющимся узором) — слежение может сбиваться. Лучше обвести пальцем заметный предмет с деталями.") : null]
           : [!mo ? (motionJob ? h("p.hint.busy", {}, job.text + "… можно работать дальше — результат придёт сам")
             : h("button.btn.primary.wide", { onclick: ask }, "Посчитать движение камеры (1–2 минуты)")) : null,
             old ? (motionJob ? h("p.hint.busy", {}, job.text + "…") : h("button.btn.wide", { "data-stab-redo": "1", onclick: () => ask(true) }, "Пересчитать точнее (новый анализ)")) : null]),
