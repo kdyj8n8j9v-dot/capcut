@@ -176,9 +176,9 @@ PY
     if [ "$job" = export-prep ]; then
       if [ "$req" = selftest ]; then echo "Кодирование на настоящем видео (качество и скорость):"; bash tests/encbench.sh "originals/$first" 1 || true; fi
       python3 render.py work/project.json --audio work/audio.wav
-      # частей: примерно по 90 кадров на машину (≈1,5 мин), не больше 16; пробная сборка — 3, чтобы проверить склейку
+      # частей: примерно по 45 кадров на машину (≈20–30 с счёта), не больше 20 (столько машин GitHub даёт сразу бесплатно); пробная сборка — 3
       read -r frames fps < <(python3 -c 'import json,subprocess,sys;d=json.loads(subprocess.run([sys.executable,"render.py",sys.argv[1],"--plan"],capture_output=True,text=True,check=True).stdout);print(d["frames"],d["fps"])' work/project.json)
-      k=$(( (frames + 89) / 90 )); [ "$k" -lt 1 ] && k=1; [ "$k" -gt 16 ] && k=16; [ "$req" = selftest ] && k=3
+      k=$(( (frames + 44) / 45 )); [ "$k" -lt 1 ] && k=1; [ "$k" -gt 20 ] && k=20; [ "$req" = selftest ] && k=3
       echo "кадров $frames ($fps к/с) → частей $k"
       echo "n=$k" >> "$GITHUB_OUTPUT"; echo "parts=$(python3 -c "import json;print(json.dumps(list(range($k))))")" >> "$GITHUB_OUTPUT"
       echo "$req" > work/req.txt
@@ -217,7 +217,9 @@ PY
     # часть i/K ролика (кадры поровну), без звука — x265 с той же настройкой, что и целиком
     mv pack/originals pack/work . ; mkdir -p parts
     i="${arg%/*}"
-    python3 render.py work/project.json --part "$arg" --preset "${X265_PRESET:-fast}" --out "parts/part_$(printf %03d "$i").mov" ;;
+    t0=$SECONDS
+    python3 render.py work/project.json --part "$arg" --preset "${X265_PRESET:-fast}" --out "parts/part_$(printf %03d "$i").mov"
+    echo "часть $arg: $((SECONDS - t0)) с счёта" ;;
   export-final)
     # склейка частей без перекодирования + звук; проверка; доставка (как раньше)
     req="$arg"; mv pack/originals pack/work . ; mkdir -p work

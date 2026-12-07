@@ -67,3 +67,41 @@ def color(img, g):
         return G.color(img, g)
     a = np.ascontiguousarray(img, dtype=np.float32)
     return _apply(a, table(g), np.empty_like(a))
+
+
+# Перевод кадра между 16-битными точками (труба ffmpeg rgb48le) и float32 0…1 — на всех ядрах, без лишних копий
+# (numpy делал это в одном потоке: ~60 мс и ~150 мс на кадр 4K, а это главный поток сборки — он и тормозил).
+if nb is not None:
+    @nb.njit(parallel=True, fastmath=True, cache=True, nogil=True)
+    def _u2f(a, out):
+        h = a.shape[0]
+        for y in nb.prange(h):
+            for i in range(a.shape[1]):
+                out[y, i] = a[y, i] * np.float32(1.0 / 65535.0)
+        return out
+
+    @nb.njit(parallel=True, fastmath=True, cache=True, nogil=True)
+    def _f2u(a, out):
+        h = a.shape[0]
+        for y in nb.prange(h):
+            for i in range(a.shape[1]):
+                v = a[y, i]
+                v = 0.0 if v < 0.0 else (1.0 if v > 1.0 else v)   # NaN → 0 тоже (как np.clip + astype у прежнего кода — не важно)
+                out[y, i] = np.uint16(v * 65535.0 + 0.5)
+        return out
+
+
+def u2f(buf, h, w):
+    """байты rgb48le → float32 HxWx3 (0…1)"""
+    a = np.frombuffer(buf, "<u2").reshape(h, w * 3)
+    if nb is None:
+        return a.reshape(h, w, 3).astype(np.float32) / 65535.0
+    return _u2f(a, np.empty((h, w * 3), np.float32)).reshape(h, w, 3)
+
+
+def f2u(img):
+    """float32 HxWx3 → байты rgb48le (с обрезкой в 0…1 и округлением, как прежде)"""
+    h, w = img.shape[0], img.shape[1]
+    if nb is None or img.dtype != np.float32:
+        return (np.clip(img, 0, 1) * 65535 + 0.5).astype("<u2").tobytes()
+    return _f2u(np.ascontiguousarray(img).reshape(h, w * 3), np.empty((h, w * 3), "<u2")).data

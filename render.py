@@ -66,7 +66,7 @@ def decode(path, t0, dur, w, h, fps=None, speed=1.0, count=None):
             buf = p.stdout.read(n)
             if len(buf) < n:
                 break
-            yield np.frombuffer(buf, "<u2").reshape(h, w, 3).astype(np.float32) / 65535.0
+            yield LUT.u2f(buf, h, w)
     finally:
         if p.poll() is None:   # not all frames were needed: stop quietly
             p.kill()
@@ -815,8 +815,15 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
         if seg["stab"].get("fill"):
             framed = stab_fill(frame, Ms, framed, out_w, out_h)
     else:
-        framed = G.apply_frame(frame, fr, out_w, out_h)
-    img = G.vignette(np.clip(G.detail(framed, g), 0, 1), g, uv)
+        m = G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h)
+        if frame.shape[:2] == (out_h, out_w) and np.allclose(m, [[1, 0, 0], [0, 1, 0]], atol=1e-9):
+            framed = frame   # кадр как есть (тот же размер, без сдвига): перенос без изменений — не тратим 35 мс на кадр
+        else:
+            framed = G.apply_frame(frame, fr, out_w, out_h)
+    img = G.detail(framed, g)
+    if img is not framed or own or g.get("vignette"):
+        img = np.clip(img, 0, 1, out=img if img is not framed and img.dtype == np.float32 else None)
+    img = G.vignette(img, g, uv)   # иначе обрезка в 0…1 — при записи (LUT.f2u)
     img = LUT.color(img, g) if own else img   # свой цвет клипа — таблицей 65³ (как цвет ролика в ffmpeg), в десятки раз быстрее
     if own and project.get("effects"):   # effects on the frame's pixels — after the colour, as in the preview
         pf = [e for e in pfx_at(project["effects"], tg) if e["kind"] != "trail"]
@@ -1028,7 +1035,7 @@ def exactly(src, n):
 
 
 def write(p, img):
-    p.stdin.write((np.clip(img, 0, 1) * 65535 + 0.5).astype("<u2").tobytes())
+    p.stdin.write(img if isinstance(img, (bytes, memoryview)) else LUT.f2u(img))
     return 1
 
 

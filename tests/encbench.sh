@@ -9,7 +9,7 @@ ffmpeg -v error -y -ss "$t0" -t 2 -i "$src" -an -vf "$vf" -f rawvideo "$d/raw"
 n=$(( $(stat -c %s "$d/raw") / (2160 * 3840 * 6) )); echo "кадров: $n"
 to="scale=in_range=pc:out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv422p10le"
 ffmpeg -v error -y -f rawvideo -pix_fmt rgb48le -s 2160x3840 -r 30 -i "$d/raw" -vf "$to" -c:v ffv1 "$d/ref.mkv"
-for p in medium fast faster veryfast; do
+for p in ${PRESETS:-medium fast veryfast superfast ultrafast}; do
   s=$(date +%s.%N)
   ffmpeg -v error -y -f rawvideo -pix_fmt rgb48le -s 2160x3840 -r 30 -i "$d/raw" -vf "$to" -c:v libx265 -profile:v main422-10 -preset $p -crf 12 -x265-params log-level=error "$d/$p.mov"
   e=$(date +%s.%N)
