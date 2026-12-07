@@ -54,6 +54,15 @@ const real = {
       } catch (e) { opening = null; throw new Error(explain(e)); }
     })();
   },
+  // лёгкое обновление: только изменения с прошлого раза (один короткий запрос «sc», без всего дерева) —
+  // для частых проверок (проект от чата «Монтаж», другое устройство). Не вышло — полное перечитывание.
+  async update() {
+    if (!st) return this.open();
+    const s = st;
+    return (s._upd ||= (async () => {
+      try { await (await sync()).catchUp(s); } catch { try { await fresh(s); } catch (e) { throw new Error(explain(e)); } }
+    })().finally(() => { s._upd = null; }));
+  },
   // дерево заново: иначе megajs оставляет в списке удалённые и не видит переименованные
   async refresh() { if (st) { try { await fresh(st); } catch (e) { throw new Error(explain(e)); } } else await this.open(); },
   async folder(path, create) {

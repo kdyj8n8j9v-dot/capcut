@@ -121,7 +121,7 @@ async function prepare(m) {
   const s = await waitRun(job.req, (ph) => PHASE[ph] && setBusy(m.key, PHASE[ph]));
   forget();
   if (s.phase !== "done") throw new Error("Сборщик не смог подготовить файл. Подходит видео с камеры или телефона (MOV, MP4).");
-  await cloud.refresh();
+  await cloud.update();
 }
 
 // Сделать файл готовым к монтажу: возвращает запись с длительностью и размером кадра.

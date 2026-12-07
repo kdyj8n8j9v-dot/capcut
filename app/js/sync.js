@@ -15,7 +15,7 @@ const files = async (dir) => (await cloud.list(PATHS[dir]) || []).filter((f) => 
 // Удалённый на устройстве проект сам не возвращается — только если чат пришлёт его новую версию.
 export async function pullProjects(refresh = true) {
   if (!cloud.signedIn()) return 0;
-  if (refresh) await cloud.refresh();
+  await (refresh === "full" ? cloud.refresh() : cloud.update());
   let n = 0;
   for (const [pre, dir] of SOURCES) for (const f of await files(dir)) {
     const id = f.name.slice(0, -5);
@@ -41,7 +41,7 @@ export async function removeProject(id) { if (cloud.signedIn()) { try { await cl
 // Есть ли в облаке версия новее открытого проекта (чат прислал новую или правили на другом устройстве).
 export async function remoteNewer(P) {
   if (!cloud.signedIn()) return null;
-  await cloud.refresh();
+  await cloud.update();
   let best = null;
   for (const [pre, dir] of SOURCES) {
     const f = (await files(dir)).find((x) => x.name === P.id + ".json");

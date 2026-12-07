@@ -217,7 +217,7 @@ PY
     # часть i/K ролика (кадры поровну), без звука — x265 с той же настройкой, что и целиком
     mv pack/originals pack/work . ; mkdir -p parts
     i="${arg%/*}"
-    python3 render.py work/project.json --part "$arg" --preset "${X265_PRESET:-medium}" --out "parts/part_$(printf %03d "$i").mov" ;;
+    python3 render.py work/project.json --part "$arg" --preset "${X265_PRESET:-fast}" --out "parts/part_$(printf %03d "$i").mov" ;;
   export-final)
     # склейка частей без перекодирования + звук; проверка; доставка (как раньше)
     req="$arg"; mv pack/originals pack/work . ; mkdir -p work
