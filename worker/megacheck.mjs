@@ -57,8 +57,13 @@ if (cmd === "upload") {
   const norm = (n) => (n || "").normalize("NFC").trim().toLowerCase();
   const tag = (n) => (n ? (norm(n.name) === "исходники" ? "похожа на «Исходники»" : say(n.name) + " #" + crypto.createHash("sha1").update(n.nodeId).digest("hex").slice(0, 4)) : "?");
   const keyInfo = (c) => { const raw = (raw0[c.nodeId] || ""); const ids = raw.split("/").map((p) => p.split(":")[0]); return `ключей ${ids.length}, свой: ${ids.includes(st.user)}, по общей папке: ${ids.some((i) => st.shareKeys[i])}, загрузил ${c.owner === st.user ? "сам владелец" : "другой пользователь"}`; };
-  for (const { c } of bad) console.log(`  · папка ${tag(c.parent)} (в ней ${c.parent.children.length}), ${keyInfo(c)}, общая папка выше: ${!!shareUp(c)}`);
+  if (0) for (const { c } of bad) console.log(`  · папка ${tag(c.parent)} (в ней ${c.parent.children.length}), ${keyInfo(c)}, общая папка выше: ${!!shareUp(c)}`);
   for (const { c, trail } of bad) console.log(`  · ${c.directory ? "папка" : "файл"} в «${trail.join("/")}», ${Math.round(c.size / 1e5) / 10} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 10)}, ключ ${c.key ? c.key.length : 0} байт`);
+  const out = (resp.s || []); const okH = new Set((resp.ok || []).map((x) => x.h));
+  console.log(`  общих папок (исходящих): ${new Set(out.map((x) => x.h)).size}, ключей общих папок в старом виде: ${okH.size}, с ключом у библиотеки: ${Object.keys(st.shareKeys).length}`);
+  const shTag = (n) => { for (let p = n; p; p = p.parent) { const o = out.filter((x) => x.h === p.nodeId); if (o.length) return `${p === n ? "сама" : "папка выше"} общая (${o.length} польз., доступ ${o.map((x) => x.r).join("/")}, старый ключ: ${okH.has(p.nodeId)})`; } return "не общая"; };
+  const inF = folder(path); if (inF) console.log(`  «Исходники»: ${shTag(inF)}`);
+  for (const p of new Set(bad.map((b) => b.c.parent))) console.log(`  папка ${tag(p)}: ${shTag(p)}`);
   const f = folder(path);
   if (f) for (const c of (f.children || []).filter((x) => !x.directory)) console.log(`  «Исходники»: файл ${Math.round(c.size / 1e5) / 10} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 10)}, имя читается: ${!!c.name}, ключ ${c.key ? c.key.length : 0} байт, владелец свой: ${c.owner === st.user}`);
   if (arg === "clean") for (const { c } of bad) { try { await c.delete(false); console.log("  ✓ в Корзину MEGA"); } catch (e) { console.log("  ✗ не удалилось: " + e.message); } }
