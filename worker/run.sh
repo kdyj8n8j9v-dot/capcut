@@ -43,6 +43,29 @@ for l in sys.stdin:
     mega_up "work/$stem.proxy.mp4" "$STUDIO"
     mega_up "work/$stem.transcript.json" "$STUDIO"
     [ -f "work/$stem.motion.json" ] && mega_up "work/$stem.motion.json" "$STUDIO" ;;
+  megacheck)
+    # загрузка из приложения: та же библиотека MEGA (app/vendor/mega.mjs) кладёт тестовые файлы, официальный MEGAcmd проверяет имя и
+    # содержимое; файлы без имени (нерасшифрованные) в «Исходниках» — в Корзину MEGA. Имена файлов владельца не печатаются.
+    bash scripts/cloud.sh status >/dev/null; mkdir -p work
+    echo "Исходники:"; node worker/megacheck.mjs scan "$IN"
+    T="$STUDIO/проверка-загрузки"; mega-rm -r -f "$T" >/dev/null 2>&1 || true
+    node worker/megacheck.mjs upload "$T" work/mc.json
+    sleep 5; mega-reload >/dev/null 2>&1 || true
+    echo "MEGAcmd видит в тестовой папке:"; mega-ls "$T" || true
+    python3 - work/mc.json "$T" <<'PY'
+import json, subprocess, sys, hashlib, os
+ok = True
+for f in json.load(open(sys.argv[1])):
+    dst = "work/mc_" + str(f["size"])
+    r = subprocess.run(["mega-get", sys.argv[2] + "/" + f["name"], dst], capture_output=True, text=True)
+    if r.returncode or not os.path.exists(dst):
+        print(f"  ✗ {f['size']} байт: MEGAcmd не может скачать ({(r.stderr or r.stdout).strip()[:120]})"); ok = False; continue
+    same = hashlib.sha256(open(dst, "rb").read()).hexdigest() == f["sha"]
+    print(f"  {'✓' if same else '✗'} {f['size']} байт: имя читается, содержимое {'совпадает' if same else 'НЕ совпадает'}"); ok &= same
+print("  итог:", "загрузка исправна" if ok else "ЗАГРУЗКА ПОРТИТ ФАЙЛЫ")
+PY
+    mega-rm -r -f "$T" >/dev/null 2>&1 || true
+    echo "Уборка нерасшифрованных в «Исходниках»:"; node worker/megacheck.mjs scan "$IN" clean ;;
   track)
     # слежение за точкой для стабилизации по объекту: задание (точка, секунда, размер) — в MEGA «jobs/<номер>.json»
     req="$arg"; case "$req" in *[!A-Za-z0-9]*|"") echo "плохой номер задания" >&2; exit 2 ;; esac

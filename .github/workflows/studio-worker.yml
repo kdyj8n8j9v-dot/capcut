@@ -64,6 +64,8 @@ jobs:
           [ -z "$FILE" ] || echo "::add-mask::$FILE"
           if [ "$JOB" = export ]; then
             bash worker/run.sh export "$REQ"
+          elif [ "$JOB" = megacheck ]; then
+            bash worker/run.sh megacheck -
           elif [ "$JOB" = track ]; then
             bash worker/run.sh track "$REQ"
           elif [ "$JOB" = motion ]; then
