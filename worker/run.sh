@@ -46,6 +46,10 @@ for l in sys.stdin:
   megacheck)
     # загрузка из приложения: та же библиотека MEGA (app/vendor/mega.mjs) кладёт тестовые файлы, официальный MEGAcmd проверяет имя и
     # содержимое; файлы без имени (нерасшифрованные) в «Исходниках» — в Корзину MEGA. Имена файлов владельца не печатаются.
+    if [ "$arg" = look ]; then   # только посмотреть (один вход в MEGA, ничего не меняет): что видит приложение в «Исходниках»
+      echo "Папки «Исходники»:"; node worker/megacheck.mjs folders "${IN#/}"
+      echo "Как видит приложение (cloud.js):"; node worker/megacheck.mjs applist "${IN#/}"; exit 0
+    fi
     bash scripts/cloud.sh status >/dev/null; mkdir -p work
     echo "Папки «Исходники»:"; node worker/megacheck.mjs folders "${IN#/}"
     echo "Всё хранилище:"; node worker/megacheck.mjs all "$IN"

@@ -73,6 +73,17 @@ if (cmd === "upload") {
   const f = folder(path);
   if (f) for (const c of (f.children || []).filter((x) => !x.directory)) console.log(`  «Исходники»: файл ${Math.round(c.size / 1e5) / 10} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 10)}, имя читается: ${!!c.name}, ключ ${c.key ? c.key.length : 0} байт, владелец свой: ${c.owner === st.user}`);
   if (arg === "clean") for (const { c } of bad) { try { await c.delete(false); console.log("  ✓ в Корзину MEGA"); } catch (e) { console.log("  ✗ не удалилось: " + e.message); } }
+} else if (cmd === "applist") {
+  // тот же поиск папки, что в app/js/cloud.js (NFC, затем без учёта регистра), и та же проверка копий в «10 бит/.studio»
+  const norm = (x) => (x || "").normalize("NFC");
+  const find = (p) => { let f = st.root; for (const part of p.split("/").filter(Boolean)) { const ch = f.children || [];
+    const n = ch.find((c) => c.directory && norm(c.name) === norm(part)) || ch.find((c) => c.directory && norm(c.name).toLowerCase() === norm(part).toLowerCase()); if (!n) return null; f = n; } return f; };
+  const src = find(path), studio = find("10 бит/.studio");
+  const prox = new Set((studio?.children || []).map((c) => norm(c.name)));
+  const vids = (src?.children || []).filter((c) => !c.directory && /\.(mov|mp4|m4v|mkv|avi|mts|webm)$/i.test(c.name || ""));
+  console.log(`  папка найдена: ${!!src}, всего узлов в ней: ${(src?.children || []).length}, видео: ${vids.length}`);
+  for (const c of vids) console.log(`  · ${Math.round(c.size / 1e6)} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 16)}, копия в .studio: ${prox.has(norm(c.name).replace(/\.[^.]+$/, "") + ".proxy.mp4")}`);
+  for (const c of (src?.children || []).filter((c) => c.directory)) console.log(`  · подпапка (файлов ${(c.children || []).length})`);
 } else if (cmd === "folders") {
   // все папки, похожие на «Исходники» (любое написание), где они и сколько в них файлов (размеры, без имён)
   const norm = (n) => (n || "").normalize("NFC").trim().toLowerCase();
