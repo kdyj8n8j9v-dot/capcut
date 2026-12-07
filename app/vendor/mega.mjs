@@ -15642,6 +15642,7 @@ var Storage = class _Storage extends import_events3.EventEmitter {
     this.mounts = [];
     this.api.request({ a: "f", c: 1 }, (err, response) => {
       if (err) return cb(err);
+      this.treeSn = response.sn;   // браузеру сервер отдаёт дерево из кэша: догоняется изменениями с этого номера (app/js/megasync.mjs)
       this.shareKeys = response.ok.reduce((shares, share) => {
         const handler = share.h;
         const auth = this.aes.encryptECB(import_buffer.Buffer.from(handler + handler));
@@ -15666,7 +15667,7 @@ var Storage = class _Storage extends import_events3.EventEmitter {
       }
       cb(null, this.mounts);
     });
-    this.api.on("sc", (arr) => {
+    if (!this._scOn) this._scOn = true, this.api.on("sc", (arr) => {   // один обработчик, сколько бы раз ни перечитывали дерево
       const deleted = {};
       arr.forEach((o) => {
         if (o.a === "u") {
@@ -15685,10 +15686,10 @@ var Storage = class _Storage extends import_events3.EventEmitter {
             if (file) {
               delete deleted[f.h];
               const oldparent = file.parent;
-              if (oldparent.nodeId === f.p) return;
-              oldparent.children.splice(oldparent.children.indexOf(file), 1);
+              if (oldparent && oldparent.nodeId === f.p) return;
+              if (oldparent && oldparent.children && oldparent.children.indexOf(file) >= 0) oldparent.children.splice(oldparent.children.indexOf(file), 1);
               file.parent = this.files[f.p];
-              file.parent.children.push(file);
+              if (file.parent) { (file.parent.children ||= []).push(file); }
               file.emit("move", oldparent);
               this.emit("move", file, oldparent);
             } else {
@@ -15699,8 +15700,10 @@ var Storage = class _Storage extends import_events3.EventEmitter {
       });
       Object.keys(deleted).forEach((n) => {
         const file = this.files[n];
+        if (!file) return;
+        delete this.files[n];
         const parent = file.parent;
-        parent.children.splice(parent.children.indexOf(file), 1);
+        if (parent && parent.children && parent.children.indexOf(file) >= 0) parent.children.splice(parent.children.indexOf(file), 1);
         this.emit("delete", file);
         file.emit("delete");
       });

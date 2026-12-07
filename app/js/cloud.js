@@ -6,6 +6,9 @@ const norm = (s) => (s || "").normalize("NFC");
 let st = null, opening = null;
 const lib = () => import("../vendor/mega.mjs");
 const keys = () => import("./megakeys.mjs");
+const sync = () => import("./megasync.mjs");
+// перечитать дерево и догнать его изменениями (браузеру MEGA отдаёт дерево из кэша — см. megasync.mjs)
+async function fresh(s) { s.files = {}; await s.reload(true); await (await sync()).catchUp(s); }
 
 function explain(e) {
   const m = String(e && e.message || e);
@@ -28,7 +31,8 @@ const real = {
       const s = new Storage({ email, password, secondFactorCode: code || undefined, keepalive: false });
       await s.ready;
       // ключи общих папок нового вида — иначе загруженное у второго участника папки «нерасшифрованное»
-      if (await (await keys()).loadShareKeys(s)) { s.files = {}; await s.reload(true); }
+      await (await keys()).loadShareKeys(s);
+      await fresh(s);
       const j = s.toJSON();
       // пароль не сохраняем: только ключ сеанса
       settings.set("mega", { email, key: j.key, sid: j.sid, name: j.name, user: j.user });
@@ -45,13 +49,13 @@ const real = {
       try {
         const s = Storage.fromJSON({ key: j.key, sid: j.sid, name: j.name, user: j.user, options: { keepalive: false } });
         await (await keys()).loadShareKeys(s);
-        await s.reload(true);
+        await fresh(s);
         return (st = s);
       } catch (e) { opening = null; throw new Error(explain(e)); }
     })();
   },
   // дерево заново: иначе megajs оставляет в списке удалённые и не видит переименованные
-  async refresh() { if (st) { try { st.files = {}; await st.reload(true); } catch (e) { throw new Error(explain(e)); } } else await this.open(); },
+  async refresh() { if (st) { try { await fresh(st); } catch (e) { throw new Error(explain(e)); } } else await this.open(); },
   async folder(path, create) {
     const s = await this.open();
     let f = s.root;
