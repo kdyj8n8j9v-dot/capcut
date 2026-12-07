@@ -73,6 +73,16 @@ if (cmd === "upload") {
   const f = folder(path);
   if (f) for (const c of (f.children || []).filter((x) => !x.directory)) console.log(`  «Исходники»: файл ${Math.round(c.size / 1e5) / 10} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 10)}, имя читается: ${!!c.name}, ключ ${c.key ? c.key.length : 0} байт, владелец свой: ${c.owner === st.user}`);
   if (arg === "clean") for (const { c } of bad) { try { await c.delete(false); console.log("  ✓ в Корзину MEGA"); } catch (e) { console.log("  ✗ не удалилось: " + e.message); } }
+} else if (cmd === "folders") {
+  // все папки, похожие на «Исходники» (любое написание), где они и сколько в них файлов (размеры, без имён)
+  const norm = (n) => (n || "").normalize("NFC").trim().toLowerCase();
+  const walk = (f, depth, where) => { for (const c of f.children || []) if (c.directory) {
+    if (norm(c.name) === norm(path)) { const fl = (c.children || []).filter((x) => !x.directory);
+      console.log(`  ${where}, глубина ${depth}, точное имя: ${c.name === path}, NFC: ${c.name === c.name.normalize("NFC")}, пробелы: ${c.name !== c.name.trim()}, общая: ${!!st.shareKeys[c.nodeId]}, файлов ${fl.length}: ${fl.map((x) => Math.round(x.size / 1e6) + " МБ").join(", ")}`); }
+    walk(c, depth + 1, where); } };
+  walk(st.root, 1, "Облако"); if (st.trash) walk(st.trash, 1, "Корзина");
+  console.log(`  папок в корне: ${(st.root.children || []).filter((c) => c.directory).length}, входящих общих (mounts): ${(st.mounts || []).length}`);
+  for (const m of st.mounts || []) if (m !== st.root && m !== st.trash && m !== st.inbox) walk(m, 1, "входящая общая");
 } else if (cmd === "repair") {
   console.log(`  ключи своих файлов в общих папках переданы участникам: ${await repairShares(st)}`);
 }
