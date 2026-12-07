@@ -103,6 +103,8 @@ const real = {
     await Promise.race([feed, fail]);
   },
   async remove(path, name) { const n = await this.node(path, name); if (n) await n.delete(true); },
+  // в Корзину MEGA (можно вернуть из приложения MEGA), а не навсегда
+  async trash(path, name) { const n = await this.node(path, name); if (n) await n.delete(false); },
   async putText(path, name, text) { await this.upload(path, name, new Blob([text])); },
   async getText(path, name) { return (await this.download(path, name)).text(); },
 };

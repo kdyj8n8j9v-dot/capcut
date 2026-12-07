@@ -32,6 +32,27 @@ export async function library(refresh) {
   return out.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 
+// Очистка списка «Медиа». С устройства: копия, слова, движение камеры, запись — освобождает место (в MEGA всё остаётся).
+export async function forgetLocal(key) {
+  files.delete(key); urls.delete(key); motions.delete(key);
+  for (const k of [key, key + ".words", key + ".motion"]) await db.del("blobs", k).catch(() => {});
+  await db.del("media", key).catch(() => {});
+  emit();
+}
+// И из MEGA: оригинал из «Исходников» и служебные файлы (копия, слова, движение) — в Корзину MEGA, их можно вернуть.
+export async function removeMedia(m, fromCloud) {
+  await forgetLocal(m.key);
+  if (!fromCloud) return;
+  await cloud.trash(PATHS.in, m.name);
+  for (const ext of [".proxy.mp4", ".transcript.json", ".motion.json"]) await cloud.trash(PATHS.studio, stem(m.name) + ext).catch(() => {});
+  await cloud.refresh().catch(() => {});
+}
+// в каких проектах на устройстве есть этот файл
+export async function projectsUsing(keys) {
+  const ps = await db.all("projects").catch(() => []);
+  return ps.filter((p) => (p.clips || []).some((c) => keys.includes(c.media)) || (p.overlays || []).some((o) => keys.includes(o.media))).map((p) => p.name || "Проект");
+}
+
 // Адрес для превью: файл этого сеанса или сохранённая копия. null — на устройстве копии нет.
 // сам файл копии (для быстрого воспроизведения через WebCodecs)
 export async function mediaBlob(key) { return files.get(key) || await db.get("blobs", key); }

@@ -727,6 +727,19 @@ async function run(label, viewport, scale) {
   ok(await ed(() => window.__ed.P.clips[0].in > 0.1 && window.__ed.P.look?.id && window.__ed.lines.length > 0), "быстрый монтаж: паузы обрезаны, субтитры, голос и цвет — одной кнопкой");
   await page.click('[aria-label="Отменить"]');
   ok(await ed(() => !window.__ed.P.subs && window.__ed.P.clips[0].in === 0), "и отменяется одной стрелкой");
+  // очистка списка «Медиа»: один файл — только с устройства, потом весь список — из MEGA (в Корзину)
+  await tool("media"); await page.waitForSelector(".lib .item >> text=Съёмка 1.mov");
+  await page.click('.lib .item-x[aria-label="Убрать Съёмка 1.mov"]'); await page.click("[data-clean-local]");
+  await page.waitForFunction(() => [...document.querySelectorAll(".lib .item")].some((i) => i.textContent.includes("Съёмка 1") && !i.textContent.includes("на устройстве")), null, { timeout: 10000 });
+  ok(await page.evaluate(() => Object.keys(window.__fakeFiles).some((k) => k === "Исходники/Съёмка 1.mov")), "«Убрать с устройства»: копия убрана, оригинал в MEGA остался");
+  await shot("5b-clean");
+  await page.click('.lib [data-clean="all"]'); await page.click("[data-clean-cloud]");
+  await page.waitForSelector(".sheet >> text=Видео есть в проектах", { timeout: 5000 });   // предупреждает: видео в проектах
+  ok(true, "перед удалением из MEGA предупреждает, что видео есть в проектах");
+  await page.click(".sheet .btn.danger >> text=Удалить");
+  await page.waitForSelector(".lib >> text=В папке «Исходники» пока нет видео.", { timeout: 15000 });
+  ok(await page.evaluate(() => !Object.keys(window.__fakeFiles).some((k) => k.startsWith("Исходники/")) && window.__fakeLog.some((l) => l.startsWith("trash Исходники/"))), "«Очистить» → из MEGA: список пуст, файлы ушли в Корзину MEGA");
+  await page.click('.sheet [aria-label="Закрыть"]');
   ok(errors.length === 0, "нет ошибок в консоли" + (errors.length ? ": " + errors.slice(0, 5).join(" | ") : ""));
   await ctx.close();
 }

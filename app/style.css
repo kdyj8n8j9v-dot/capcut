@@ -356,3 +356,6 @@ textarea.txt { font-size: 17px; }
 .cscope { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 8px; font-size: 13px; color: var(--muted); }
 .pick-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 4; pointer-events: none; background: rgba(0,0,0,.72); color: #fff; padding: 8px 14px; border-radius: 12px; font-size: 14px; white-space: nowrap; box-shadow: 0 0 0 1px #30d158; }
 .view.picking canvas { cursor: crosshair; }
+.item-row { display: flex; align-items: stretch; gap: 4px; } .item-row .item { flex: 1; min-width: 0; }
+.item-x { flex: 0 0 40px; display: flex; align-items: center; justify-content: center; color: var(--muted); border-radius: 10px; }
+.sec-links { display: flex; gap: 16px; } .danger-link { color: var(--danger) !important; }

@@ -29,6 +29,7 @@
     async download(path, name, onProgress) { await ready; const b = files[path + "/" + name]; if (!b) throw new Error("В MEGA нет файла: " + name); onProgress && onProgress(1); return b; },
     async upload(path, name, blob, onProgress) { onProgress && onProgress(0.5); await new Promise((r) => setTimeout(r, 300)); files[path + "/" + name] = blob; stamps[path + "/" + name] = ++clock; log.push("upload " + path + "/" + name); },
     async remove(path, name) { delete files[path + "/" + name]; },
+    async trash(path, name) { delete files[path + "/" + name]; log.push("trash " + path + "/" + name); },
     async putText(path, name, text) { files[path + "/" + name] = new Blob([text]); stamps[path + "/" + name] = ++clock; log.push("put " + path + "/" + name); },
     async getText(path, name) { return (await this.download(path, name)).text(); },
   };

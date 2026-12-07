@@ -2,7 +2,8 @@
 import { h, icon, sheet, toast, fmtSize, fmtTime } from "./ui.js";
 import { cloud } from "./cloud.js";
 import { github } from "./github.js";
-import { library, ensure, addFromDevice, onMedia, busyOf, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl } from "./media.js";
+import { ask } from "./ui.js";
+import { library, ensure, addFromDevice, onMedia, busyOf, removeMedia, projectsUsing, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl } from "./media.js";
 
 export function openLibrary({ onPick }) {
   let items = null, error = null, picked = [];
@@ -10,8 +11,33 @@ export function openLibrary({ onPick }) {
   const file = h("input", { type: "file", accept: "video/*", multiple: true, hidden: true, onchange: fromDevice });
   const body = h("div.lib", {},
     h("button.item.accent", { onclick: () => file.click() }, icon("device"), h("span.item-main", {}, h("b", {}, "С этого устройства"), h("small", {}, "«Фото» или «Файлы». Оригинал сам загрузится в MEGA.")), file),
-    h("div.sec", {}, h("span", {}, "MEGA · Исходники"), h("button.link", { onclick: () => load(true) }, "Обновить")),
+    h("div.sec", {}, h("span", {}, "MEGA · Исходники"), h("span.sec-links", {}, h("button.link.danger-link", { "data-clean": "all", onclick: () => clean(items || []) }, "Очистить"),
+      h("button.link", { onclick: () => load(true) }, "Обновить"))),
     list, h("div.lib-foot", {}, addBtn));
+  // очистка: убрать копии с устройства (место) или удалить и из MEGA (в Корзину MEGA — можно вернуть)
+  function clean(ms) {
+    if (!ms.length) return toast("Список пуст");
+    const one = ms.length === 1, what = one ? `«${ms[0].name}»` : `${ms.length} видео`;
+    const run = async (cloudToo) => {
+      c.close();
+      if (cloudToo) {
+        const used = await projectsUsing(ms.map((m) => m.key));
+        if (used.length && !(await ask("Видео есть в проектах", `Оно используется в: ${[...new Set(used)].slice(0, 5).join(", ")}. Без оригинала эти проекты не соберутся. Всё равно удалить?`, "Удалить"))) return;
+      }
+      let bad = 0;
+      for (const m of ms) { try { await removeMedia(m, cloudToo); } catch { bad++; } }
+      picked = picked.filter((k) => !ms.some((m) => m.key === k));
+      toast(bad ? `Не удалось удалить: ${bad}` : cloudToo ? "Удалено. В MEGA файлы лежат в Корзине — их можно вернуть 30 дней" : "Копии убраны с устройства. В MEGA всё осталось");
+      load(cloudToo);
+    };
+    const c = sheet(one ? "Убрать видео" : "Очистить список", [
+      h("p.muted", {}, `Что сделать с ${what}?`),
+      h("button.btn.wide", { "data-clean-local": "1", onclick: () => run(false) }, "Убрать с устройства"),
+      h("p.hint", {}, "Освободит место на iPad. Оригиналы в MEGA останутся — видео можно снова скачать."),
+      h("button.btn.wide.danger", { "data-clean-cloud": "1", onclick: () => run(true) }, "Удалить из MEGA и с устройства"),
+      h("p.hint", {}, "Оригиналы и копии уйдут в Корзину MEGA (их можно вернуть в приложении MEGA)."),
+      h("button.btn.wide", { onclick: () => c.close() }, "Отмена")]);
+  }
   const s = sheet("Медиа", body, { wide: true, onclose: () => off() });
   let reT; const off = onMedia(() => { render(); clearTimeout(reT); reT = setTimeout(() => s.el.isConnected && load(), 400); });
 
@@ -33,8 +59,9 @@ export function openLibrary({ onPick }) {
     if (!items) return list.replaceChildren(h("p.muted.pad", {}, "Загружаю список…"));
     if (error) return list.replaceChildren(h("p.muted.pad", {}, error));
     if (!items.length) return list.replaceChildren(h("p.muted.pad", {}, "В папке «Исходники» пока нет видео."));
-    list.replaceChildren(...items.map((m) => h("button.item" + (picked.includes(m.key) ? ".picked" : ""), { onclick: () => tap(m) },
-      icon("film"), h("span.item-main", {}, h("b", {}, m.name), h("small", {}, fmtSize(m.size) + (m.local ? " · на устройстве" : m.proxy ? " · в MEGA" : " · нужна подготовка, около 4 минут"))), state(m))));
+    list.replaceChildren(...items.map((m) => h("div.item-row", {}, h("button.item" + (picked.includes(m.key) ? ".picked" : ""), { onclick: () => tap(m) },
+      icon("film"), h("span.item-main", {}, h("b", {}, m.name), h("small", {}, fmtSize(m.size) + (m.local ? " · на устройстве" : m.proxy ? " · в MEGA" : " · нужна подготовка, около 4 минут"))), state(m)),
+      h("button.item-x", { "aria-label": "Убрать " + m.name, onclick: () => clean([m]) }, icon("close", 16)))));
   }
   async function tap(m) {
     if (busyOf(m.key)) return;
