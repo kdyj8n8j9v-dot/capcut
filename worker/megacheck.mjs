@@ -81,7 +81,9 @@ if (cmd === "upload") {
   const src = find(path), studio = find("10 бит/.studio");
   const prox = new Set((studio?.children || []).map((c) => norm(c.name)));
   const vids = (src?.children || []).filter((c) => !c.directory && /\.(mov|mp4|m4v|mkv|avi|mts|webm)$/i.test(c.name || ""));
-  console.log(`  папка найдена: ${!!src}, всего узлов в ней: ${(src?.children || []).length}, видео: ${vids.length}`);
+  const hh = (x) => { let a = 7; for (const ch of String(x)) a = (a * 31 + ch.charCodeAt(0)) >>> 0; return a.toString(16).slice(-5); };
+  console.log(`  папка найдена: ${!!src} [${src && hh(src.nodeId)}], всего узлов в ней: ${(src?.children || []).length}, видео: ${vids.length}; узлов в дереве: ${Object.keys(st.files).length}`);
+  for (const c of src?.children || []) console.log(`    · [${hh(c.nodeId)}] ${Math.round(c.size / 1e6)} МБ ${new Date(c.timestamp * 1000).toISOString().slice(0, 16)}`);
   for (const c of vids) console.log(`  · ${Math.round(c.size / 1e6)} МБ, ${new Date(c.timestamp * 1000).toISOString().slice(0, 16)}, копия в .studio: ${prox.has(norm(c.name).replace(/\.[^.]+$/, "") + ".proxy.mp4")}`);
   for (const c of (src?.children || []).filter((c) => c.directory)) console.log(`  · подпапка (файлов ${(c.children || []).length})`);
 } else if (cmd === "folders") {

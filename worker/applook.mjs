@@ -16,7 +16,13 @@ const look = (label) => page.evaluate(async (label) => {
     const s = await cloud.open();
     out.push(`  корень: ${(s.root.children || []).length} узлов, без имени: ${(s.root.children || []).filter((c) => !c.name).length}, ключей общих папок: ${Object.keys(s.shareKeys || {}).length}`);
     const f = await cloud.folder(PATHS.in);
-    out.push(`  «Исходники» найдена: ${!!f}, файлов: ${f ? (f.children || []).length : "-"}`);
+    const hh = (x) => { let a = 7; for (const ch of String(x)) a = (a * 31 + ch.charCodeAt(0)) >>> 0; return a.toString(16).slice(-5); };
+    out.push(`  «Исходники» найдена: ${!!f} [${f && hh(f.nodeId)}], файлов: ${f ? (f.children || []).length : "-"}`);
+    if (f) for (const c of f.children || []) out.push(`    · [${hh(c.nodeId)}] ${Math.round(c.size / 1e6)} МБ ${new Date(c.timestamp * 1000).toISOString().slice(0, 16)}, родитель в ответе: ${c.parent === f}`);
+    const raw = await new Promise((ok, no) => s.api.request({ a: "f", c: 1 }, (e, r) => (e ? no(e) : ok(r))));
+    const kids = raw.f.filter((n) => f && n.p === f.nodeId);
+    out.push(`  в ответе сервера прямо сейчас у «Исходников» детей: ${kids.length} — ` + kids.map((n) => `[${hh(n.h)}] ${Math.round((n.s || 0) / 1e6)} МБ ${new Date(n.ts * 1000).toISOString().slice(0, 16)}`).join("; "));
+    out.push(`  узлов в ответе: ${raw.f.length}, в дереве: ${Object.keys(s.files).length}`);
     for (const refresh of [false, true]) {
       const lib = await library(refresh);
       out.push(`  список «Из MEGA» (обновить: ${refresh}): ${lib.length} — ` + lib.map((m) => `${Math.round(m.size / 1e6)} МБ ${new Date((m.ts || 0) * 1000).toISOString().slice(0, 10)}${m.proxy ? " копия" : ""}`).join("; "));

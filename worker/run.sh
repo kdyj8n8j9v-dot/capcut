@@ -47,6 +47,7 @@ for l in sys.stdin:
     # загрузка из приложения: та же библиотека MEGA (app/vendor/mega.mjs) кладёт тестовые файлы, официальный MEGAcmd проверяет имя и
     # содержимое; файлы без имени (нерасшифрованные) в «Исходниках» — в Корзину MEGA. Имена файлов владельца не печатаются.
     if [ "$arg" = look ]; then   # только посмотреть (один вход в MEGA, ничего не меняет): что видит приложение в «Исходниках»
+      echo "Node (та же библиотека):"; node worker/megacheck.mjs applist "${IN#/}"
       echo "Само приложение в браузере:"
       npm i --no-save --silent playwright@1.49.1 >/dev/null 2>&1 && npx playwright install --with-deps chromium >/dev/null 2>&1 || echo "  браузер не установился"
       python3 tests/serve.py 8765 >/dev/null 2>&1 & sleep 2
