@@ -78,3 +78,40 @@ export const fmtTime = (t, frac = false) => {
 export const fmtSize = (b) => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " ГБ" : Math.max(1, Math.round(b / 1e6)) + " МБ";
 export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 export const fill = (el, ...kids) => el.replaceChildren(...kids.flat(9).filter((k) => k != null && k !== false));
+
+// Ползунки — стрелками клавиатуры (iPad с клавиатурой и мышью): нажали на ползунок — он «активный» (рамка);
+// ↑ / → — прибавить на шаг, ↓ / ← — убавить, с Shift — шаг ×10, Esc или касание в другом месте — снять.
+// Изменение идёт тем же путём, что и движение пальцем (события pointerdown → input → change), поэтому
+// отмена стрелкой «назад» и сохранение работают как обычно. Safari не даёт ползунку фокус от касания —
+// поэтому свой обработчик, а не встроенный в браузер.
+let kbRange = null, kbT = 0;
+const kbSet = (el) => { if (kbRange && kbRange !== el) kbRange.classList.remove("kb-on"); kbRange = el; el?.classList.add("kb-on"); };   // выбранный — синий кружок
+if (typeof window !== "undefined" && !window.__kbRanges) {
+  window.__kbRanges = true;
+  window.addEventListener("pointerdown", (e) => {
+    const r = e.target.closest && e.target.closest('input[type="range"]');
+    if (r) kbSet(r); else if (kbRange && !e.target.closest(".sl, label")) kbSet(null);
+  }, true);
+  window.addEventListener("keydown", (e) => {
+    if (!kbRange) return;
+    if (!kbRange.isConnected) {   // окно перерисовалось — тот же ползунок по подписи
+      const lb = kbRange.getAttribute("aria-label"), again = lb && [...document.querySelectorAll('input[type="range"]')].find((x) => x.getAttribute("aria-label") === lb);
+      kbRange = null; if (again) kbSet(again); else return;
+    }
+    if (kbRange.disabled || kbRange.offsetParent === null) { kbSet(null); return; }
+    if (e.key === "Escape") { kbSet(null); return; }
+    const up = e.key === "ArrowUp" || e.key === "ArrowRight", down = e.key === "ArrowDown" || e.key === "ArrowLeft";
+    if (!up && !down) return;
+    const t = e.target;
+    if (t && t !== kbRange && t.closest && t.closest("input:not([type=range]), textarea, [contenteditable]")) return;   // печатают текст
+    e.preventDefault(); e.stopImmediatePropagation();
+    const min = +kbRange.min || 0, max = kbRange.max === "" ? 100 : +kbRange.max, st = kbRange.step === "any" || !+kbRange.step ? (max - min) / 100 : +kbRange.step;
+    const d = st * (e.shiftKey ? 10 : 1) * (up ? 1 : -1), v = Math.min(max, Math.max(min, +kbRange.value + d));
+    const dec = (String(st).split(".")[1] || "").length;
+    if (Date.now() - kbT > 800) kbRange.dispatchEvent(new Event("pointerdown", { bubbles: true }));   // новая серия нажатий — новая точка отмены
+    kbT = Date.now();
+    kbRange.value = String(+v.toFixed(Math.min(6, dec + 1)));
+    kbRange.dispatchEvent(new Event("input", { bubbles: true }));
+    kbRange.dispatchEvent(new Event("change", { bubbles: true }));
+  }, true);
+}

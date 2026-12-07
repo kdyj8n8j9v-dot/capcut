@@ -378,3 +378,6 @@ textarea.txt { font-size: 17px; }
 .pick-cancel { position: absolute; right: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 6; background: rgba(0,0,0,.72); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 16px; font-weight: 600; box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
 .view input.pick-seek { position: absolute; right: auto; left: 16px; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 6; width: calc(100% - 32px); box-sizing: border-box; margin: 0; accent-color: #30d158; height: 32px; }
 .ed.pickfull .pick-hint { bottom: calc(100px + env(safe-area-inset-bottom)); }
+/* ползунок, которым управляют стрелками клавиатуры: кружок синий */
+input[type=range].kb-on::-webkit-slider-thumb { background: #0a84ff; }
+input[type=range].kb-on::-moz-range-thumb { background: #0a84ff; }

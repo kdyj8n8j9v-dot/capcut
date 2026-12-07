@@ -366,7 +366,7 @@ async function run(label, viewport, scale) {
   await page.click(".panel-head >> text=Сбросить");
   ok(await ed(() => !window.__ed.P.clips.some((c) => c.stab || c.track)), "«Сбросить» убирает стабилизацию и точку");
   // объект — рамкой: провести пальцем по видео; подсказка внизу видео, а не поверх
-  await page.click('.panel [data-stabmode="obj"]'); await page.click(".panel [data-pick]");
+  await page.click('.panel [data-stabmode="obj"]'); await page.click(".panel [data-pick]"); await page.waitForTimeout(400);   // видео раскрылось на весь экран
   ok(await page.locator(".pick-hint:not([hidden])").count() === 1 && !(await page.locator(".toast", { hasText: "Нажмите" }).count()), "выбор точки: подсказка внизу видео, уведомление не закрывает кадр");
   const vbq = await page.locator(".view canvas").first().boundingBox();
   await page.mouse.move(vbq.x + vbq.width * 0.3, vbq.y + vbq.height * 0.3); await page.mouse.down();
@@ -639,6 +639,20 @@ async function run(label, viewport, scale) {
   ok(fx0.kind === "flash" && wh, "«Вспышка» встала с места линии и белит кадр");
   await page.click('.panel [data-fx-replace]'); await page.click('.fx-tiles [data-fx="shake"]');
   ok(await ed(() => window.__ed.P.effects[0].kind) === "shake" && await page.locator(".panel .fx-tiles").count() === 0, "«Заменить эффект…» → плитка: эффект меняется, снова видны ползунки");
+  if (label !== "iphone") {   // на iPad с клавиатурой; на iPhone клавиатуры нет — не проверяем
+    // стрелки клавиатуры: нажали на ползунок «Сила» — ↑ прибавляет шаг, ↓ убавляет, Shift — ×10, отмена работает
+    const sil = page.locator('.panel input[aria-label="Сила"]'); await sil.scrollIntoViewIfNeeded(); const sb = await sil.boundingBox();
+    await page.mouse.click(sb.x + sb.width * 0.5, sb.y + sb.height / 2);
+    const a0 = await ed(() => window.__ed.P.effects[0].amount);
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+    const a1 = await ed(() => window.__ed.P.effects[0].amount);
+    await page.keyboard.press("ArrowDown"); await page.keyboard.press("Shift+ArrowUp");
+    const a2 = await ed(() => window.__ed.P.effects[0].amount);
+    const shown = await page.locator(".panel .kb-on").count();
+    await page.click('[aria-label="Отменить"]'); const a3 = await ed(() => window.__ed.P.effects[0].amount);
+    ok(Math.abs(a1 - a0 - 0.03) < 1e-6 && Math.abs(a2 - a1 - 0.09) < 1e-6 && shown === 1 && a3 < a2 - 1e-6 && a3 >= a0 - 1e-6, `ползунок стрелками: ${a0} → ↑↑↑ ${a1} → ↓ Shift+↑ ${a2}, синий кружок ${shown}, отмена → ${a3}`);
+    await page.keyboard.press("Escape");
+  }
   await page.locator('.panel input[aria-label="Сила"]').fill("1.2");
   await page.locator('.panel input[aria-label="Частота"]').fill("2");
   ok(await ed(() => window.__ed.job().effects[0].rate) === 2, "«Частота» эффекта ×2 уходит сборщику");
