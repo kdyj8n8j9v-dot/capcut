@@ -33,6 +33,26 @@ const look = (label) => page.evaluate(async (label) => {
 const login = await page.evaluate(async ([e, p]) => { const { cloud } = await import("./js/cloud.js"); try { await cloud.login(e, p); return "вход: ок"; } catch (x) { return "вход: " + x.message; } }, [process.env.MEGA_EMAIL, process.env.MEGA_PASSWORD]);
 console.log(login);
 console.log(await look("После входа:"));
+// сверка: тот же запрос «f» с тем же сеансом — из браузера по-разному и из Node
+const probe = await page.evaluate(async () => {
+  const { cloud, PATHS } = await import("./js/cloud.js");
+  const s = await cloud.open(), f = await cloud.folder(PATHS.in), out = { sid: s.sid, h: f.nodeId, r: {} };
+  const ask = async (body, qs = "") => { const r = await fetch(`https://g.api.mega.co.nz/cs?id=${Date.now() % 1e6}&sid=${s.sid}${qs}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify([body]) }); const j = await r.json(); const x = j[0]; return typeof x === "number" ? "ошибка " + x : `${x.f.length} узлов, детей «Исходников»: ${x.f.filter((n) => n.p === f.nodeId).length}`; };
+  out.r["браузер f c:1"] = await ask({ a: "f", c: 1 });
+  out.r["браузер f c:1 r:1"] = await ask({ a: "f", c: 1, r: 1 });
+  out.r["браузер f c:1 ca:1"] = await ask({ a: "f", c: 1, ca: 1 });
+  out.r["браузер f c:1 + v=3"] = await ask({ a: "f", c: 1 }, "&v=3");
+  return out;
+});
+for (const [k, v] of Object.entries(probe.r)) console.log("  " + k + ": " + v);
+{
+  const r = await fetch(`https://g.api.mega.co.nz/cs?id=1&sid=${probe.sid}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify([{ a: "f", c: 1 }]) });
+  const x = (await r.json())[0];
+  console.log("  Node с тем же сеансом f c:1: " + (typeof x === "number" ? "ошибка " + x : `${x.f.length} узлов, детей «Исходников»: ${x.f.filter((n) => n.p === probe.h).length}`));
+  const r2 = await fetch(`https://g.api.mega.co.nz/cs?id=2&sid=${probe.sid}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:8765" }, body: JSON.stringify([{ a: "f", c: 1 }]) });
+  const x2 = (await r2.json())[0];
+  console.log("  Node с тем же сеансом и заголовком Origin: " + (typeof x2 === "number" ? "ошибка " + x2 : `${x2.f.length} узлов, детей «Исходников»: ${x2.f.filter((n) => n.p === probe.h).length}`));
+}
 await page.reload();   // как перезапуск приложения: вход из сохранённого сеанса (fromJSON)
 console.log(await look("После перезапуска:"));
 await page.evaluate(() => localStorage.clear());   // сеанс не оставляем
