@@ -11,7 +11,7 @@ concurrency: { group: "studio-${{ inputs.job }}-${{ inputs.file }}${{ inputs.req
 jobs:
   # всё, кроме экспорта: одна машина (подготовка, движение камеры, слежение, проверки)
   run:
-    if: inputs.job != 'export'
+    if: inputs.job != 'export' && inputs.job != 'hwbench'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -35,6 +35,16 @@ jobs:
           else
             bash worker/run.sh prepare "$FILE"
           fi
+
+  # проверка аппаратного сжатия HEVC 10 бит 4:2:2 на бесплатных Mac GitHub (Apple M1, VideoToolbox) — без MEGA и без видео владельца
+  hwbench:
+    if: inputs.job == 'hwbench'
+    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/hwbench.sh
 
   # ——— экспорт параллельно: подготовка (MEGA → GitHub) → части на нескольких машинах сразу → склейка (→ MEGA)
   prep:
