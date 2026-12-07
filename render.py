@@ -30,7 +30,23 @@ ORIG = ROOT / "originals"
 FADE = 0.012  # s, audio fade at every join
 
 
+PROBES = {}   # часть сборки из кусков оригиналов (worker/slice.py): размер и частота — от целого файла, не от куска
+
+
+def use_probes(project):
+    PROBES.clear()
+    for name, i in (project.get("probe") or {}).items():
+        PROBES[name] = {**i, "fps": Fraction(str(i["fps"]))}
+
+
+def seg_n(s, fps):
+    """кадров в отрезке; у части из кусков — число из целого проекта (иначе сдвиг времени мог бы перевернуть округление)"""
+    return int(s["_n"]) if s.get("_n") is not None else round(seg_len(s) * fps)
+
+
 def probe(path):
+    if Path(path).name in PROBES:
+        return dict(PROBES[Path(path).name])
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                           "stream=width,height,r_frame_rate,pix_fmt,profile,color_space,color_transfer,color_primaries:stream_side_data=rotation",
                           "-of", "json", str(path)], capture_output=True, text=True, check=True)
@@ -55,10 +71,18 @@ def decode(path, t0, dur, w, h, fps=None, speed=1.0, count=None):
     fps: the output rate, given only for a take shot at another rate (frames are dropped/repeated to match).
     speed ≠ 1 (the app's clip speed): source time is squeezed/stretched, then sampled at fps (needs fps)."""
     vf = "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb48le"
-    pre = f"setpts=(PTS-STARTPTS)/{speed:.6f},fps={fps}," if speed != 1 else (f"fps={fps}," if fps else "")
+    pre = f"setpts=PTS/{speed:.6f},fps={fps}," if speed != 1 else (f"fps={fps}," if fps else "")
     # -t before -i: dur is SOURCE seconds (after -i it limited the slowed output — a slowed take froze after its first part)
-    cmd = ["ffmpeg", "-v", "error", "-ss", f"{t0:.6f}", "-t", f"{dur:.6f}", "-i", str(path), "-an",
-           "-vf", pre + vf, *(["-frames:v", str(count)] if count else []), "-f", "rawvideo", "-"]
+    # без fps: ffmpeg и так выдаёт кадры с постоянной частотой клипа (r_frame_rate) — называем её явно: у куска оригинала
+    # с переменной частотой (iPhone в темноте; worker/slice.py) своя r_frame_rate, а кадры должны быть те же, что у целого файла
+    rate = [] if fps else ["-r", str(probe(path)["fps"])]
+    # поиск в два шага: грубо на 1 с раньше (ffmpeg -ss до -i ищет опорный кадр по dts — у HEVC с B-кадрами, как у iPhone,
+    # рядом с опорным кадром он терял кадры перед ним и повторял соседний), точно — обрезкой по времени после декодирования
+    # (trim: кадры раньше t0 выбрасываются; −1 мкс — кадр ровно в t0 остаётся при любом шуме в последнем знаке)
+    c0 = max(0.0, t0 - 1.0)
+    cut = f"trim=start={max(0.0, t0 - c0 - 1e-6):.6f},setpts=PTS-STARTPTS,"
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{c0:.6f}", "-t", f"{t0 - c0 + dur:.6f}", "-i", str(path), "-an",
+           "-vf", cut + pre + vf, *rate, *(["-frames:v", str(count)] if count else []), "-f", "rawvideo", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     n = w * h * 3 * 2
     try:
@@ -834,18 +858,20 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
 
 def plan(project):
     """кадров в ролике и частота (для деления на части)"""
+    use_probes(project)
     clips, segs = project["clips"], project["timeline"]
     infos = {k: probe(clip_path(clips[k])) for k in dict.fromkeys(s["clip"] for s in segs)}
     fps = infos[segs[0]["clip"]]["fps"]
     if project.get("fps"):
         fps = Fraction(str(project["fps"])).limit_denominator(1001)
     xk = [round(float(s.get("xfade") or 0) * fps) if i < len(segs) - 1 else 0 for i, s in enumerate(segs)]
-    return sum(round(seg_len(s) * fps) for s in segs) - sum(xk), fps
+    return sum(seg_n(s, fps) for s in segs) - sum(xk), fps
 
 
-def render(project, out, draft=False, part=None, preset="ultrafast", crf=9):
+def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
     """part = (a, b): только кадры ролика a…b−1 и без звука — часть для параллельной сборки (склеивает concat).
     Перед a — «разгон»: кадры считаются (шлейф, наплывы, плавные кадры), но не пишутся — шва на стыке нет."""
+    use_probes(project)
     clips = project["clips"]
     segs = project["timeline"]
     # only the takes the timeline uses: a take added and cut out again may have no original in MEGA any more
@@ -866,7 +892,7 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=9):
     G.write_cube(G.settings(project.get("grade")), cube)
     # dissolve: the last k frames of a take are blended with the first k of the next — the film is k frames shorter
     xk = [round(float(s.get("xfade") or 0) * fps) if i < len(segs) - 1 else 0 for i, s in enumerate(segs)]
-    total = sum(round(seg_len(s) * fps) for s in segs) - sum(xk)
+    total = sum(seg_n(s, fps) for s in segs) - sum(xk)
     own = any(s.get("grade") for s in segs)   # a take with its own colour: colour per frame in process(), no LUT in the encoder
     fxp = [f for f in project.get("effects") or [] if f.get("kind") in PFX]
     own = own or bool(fxp)   # pixel effects come after the colour: colour per frame here too
@@ -947,8 +973,8 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=9):
         for si, seg in enumerate(segs):
             info = infos[seg["clip"]]
             k_in, k_out = (xk[si - 1] if si else 0), xk[si]
-            n = round(seg_len(seg) * fps)
-            g0 = sum(round(seg_len(x) * fps) - xk[q] for q, x in enumerate(segs[:si]))   # first frame of this take in the film
+            n = seg_n(seg, fps)
+            g0 = sum(seg_n(x, fps) - xk[q] for q, x in enumerate(segs[:si]))   # first frame of this take in the film
             if g0 >= Bend:   # часть ролика кончилась
                 break
             if g0 + n <= A - PRE:   # клип целиком до части (и до разгона) — не нужен
@@ -984,22 +1010,24 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=9):
                     src = exactly(src, n)
             if draft:
                 src = (f[::2, ::2] for f in src)
-            pending, j, new_tail = [], 0, []
+            # хвост для наплыва — по номеру кадра (у части кадры до разгона не считаются: место пустое, нужным оно не бывает —
+            # кадр начала следующего клипа стоит в ролике там же, где кадр хвоста, и тоже до разгона)
+            pending, j, new_tail = [], 0, [None] * k_out
 
             def emit(img):
                 nonlocal_j = emit.j
                 emit.j += 1
-                if nonlocal_j < k_in and nonlocal_j < len(tail):   # dissolve in: mix with the previous take's tail
+                if nonlocal_j < k_in and nonlocal_j < len(tail) and tail[nonlocal_j] is not None:   # dissolve in: mix with the previous take's tail
                     w = (nonlocal_j + 0.5) / k_in
                     img = tail[nonlocal_j].astype(np.float32) * (1 - w) + img * w
                 if k_out and nonlocal_j >= n - k_out:              # dissolve out: keep for the next take
-                    new_tail.append(img.astype(np.float16))
+                    new_tail[nonlocal_j - (n - k_out)] = img.astype(np.float16)
                     return 0
                 return wr(img)
             emit.j = skip
             for fi0, frame in enumerate(src):
                 fi = fi0 + skip
-                if g0 + fi >= Bend:   # дальше части — не нужно
+                if g0 + fi >= Bend or fi >= n:   # дальше части (или лишний кадр в конце клипа) — не нужно
                     break
                 if g0 + fi < A - PRE:   # до разгона — не считаем
                     emit.j = fi + 1
@@ -1085,10 +1113,10 @@ if __name__ == "__main__":
     ap.add_argument("--part", help="i/K — часть i из K (без звука), для параллельной сборки")
     ap.add_argument("--plan", action="store_true", help="кадров в ролике и частота (JSON)")
     ap.add_argument("--audio", help="только звук ролика — в этот .wav")
-    # x265 ultrafast CRF 9 (12-07, tests/hwbench.sh на настоящей съёмке 4K 10 бит): PSNR 46,2/44,9 дБ, SSIM 0,9908/0,9767 —
-    # как fast CRF 12 (45,6/44,9; 0,9905/0,9769), а кодирование в 2,6 раза быстрее (0,33 против 0,85 с/кадр на 4 ядрах GitHub)
+    # x265 ultrafast CRF 8 (12-07): на видео владельца (tests/encbench.sh) PSNR 46,93 дБ, SSIM 0,99490 — как fast CRF 12
+    # (46,97; 0,99515), кодирование в 2,3 раза быстрее (0,15 против 0,35 с/кадр); на съёмке Netflix (tests/hwbench.sh) — так же
     ap.add_argument("--preset", default="ultrafast", help="настройка x265")
-    ap.add_argument("--crf", type=int, default=9, help="качество x265 (меньше — лучше)")
+    ap.add_argument("--crf", type=int, default=8, help="качество x265 (меньше — лучше)")
     a = ap.parse_args()
     proj = json.loads(Path(a.project).read_text())
     if a.plan:

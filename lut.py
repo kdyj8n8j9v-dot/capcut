@@ -2,6 +2,7 @@
 один раз свести в таблицу 65³ (как .cube для ffmpeg) и применять тетраэдрической интерполяцией — тем же способом, что
 ffmpeg lut3d interp=tetrahedral у цвета всего ролика. Компилируется numba (на все ядра); без numba — прежний расчёт."""
 import json
+import threading
 import numpy as np
 import grade as G
 
@@ -12,6 +13,9 @@ except ImportError:   # без numba — точный расчёт по точк
 
 N = 65
 _cache = {}
+# параллельные ядра numba зовутся из нескольких потоков сборки; без OpenMP/TBB (слой workqueue) это падает —
+# по одному вызову за раз (каждый и так занимает все ядра)
+_lock = threading.Lock()
 
 
 def table(g):
@@ -66,7 +70,9 @@ def color(img, g):
     if nb is None:
         return G.color(img, g)
     a = np.ascontiguousarray(img, dtype=np.float32)
-    return _apply(a, table(g), np.empty_like(a))
+    t = table(g)
+    with _lock:
+        return _apply(a, t, np.empty_like(a))
 
 
 # Перевод кадра между 16-битными точками (труба ffmpeg rgb48le) и float32 0…1 — на всех ядрах, без лишних копий
@@ -96,7 +102,8 @@ def u2f(buf, h, w):
     a = np.frombuffer(buf, "<u2").reshape(h, w * 3)
     if nb is None:
         return a.reshape(h, w, 3).astype(np.float32) / 65535.0
-    return _u2f(a, np.empty((h, w * 3), np.float32)).reshape(h, w, 3)
+    with _lock:
+        return _u2f(a, np.empty((h, w * 3), np.float32)).reshape(h, w, 3)
 
 
 def f2u(img):
@@ -104,4 +111,6 @@ def f2u(img):
     h, w = img.shape[0], img.shape[1]
     if nb is None or img.dtype != np.float32:
         return (np.clip(img, 0, 1) * 65535 + 0.5).astype("<u2").tobytes()
-    return _f2u(np.ascontiguousarray(img).reshape(h, w * 3), np.empty((h, w * 3), "<u2")).data
+    a = np.ascontiguousarray(img).reshape(h, w * 3)
+    with _lock:
+        return _f2u(a, np.empty((h, w * 3), "<u2")).data

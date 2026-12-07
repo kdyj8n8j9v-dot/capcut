@@ -14,6 +14,7 @@
 Запас 1 с с каждой стороны."""
 import copy
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -61,7 +62,7 @@ def ranges(p, A, Bend):
 
     g0 = 0
     for si, seg in enumerate(segs):
-        n = round(R.seg_len(seg) * fps)
+        n = R.seg_n(seg, fps)
         a, b = max(0, lo - g0), min(n, Bend - g0)
         if a < b:
             info = infos[seg["clip"]]
@@ -80,18 +81,68 @@ def ranges(p, A, Bend):
         if o.get("kind") == "video" and o.get("clip") in clips and o.get("start", 0) < t1 + 1 and o.get("end", 0) > t0 - 6:
             f = float(o.get("from") or 0)
             add(o["clip"], f, f + float(o["end"]) - float(o["start"]) + 1)
-    return {k: [max(0.0, a - MARGIN), b + MARGIN] for k, (a, b) in out.items()}
+    return out   # без запаса: запас добавляет cut()
 
 
-def cut(src, t0, t1, dst):
-    """кусок оригинала без перекодирования, только видео; время куска 0 = t0 оригинала"""
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t0:.6f}", "-i", str(src), "-t", f"{t1 - t0:.6f}",
-                    "-map", "0:v:0", "-c", "copy", "-an", "-sn", "-dn", str(dst)], check=True)
+def _pk(path, interval=None):
+    """пакеты видео без декодирования: [(pts от начала файла, опорный?, md5 данных)] и start_time файла"""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets", "-show_data_hash", "MD5",
+           "-show_entries", "packet=pts_time,flags,data_hash:format=start_time", "-of", "json", str(path)]
+    if interval:
+        cmd[3:3] = ["-read_intervals", interval]
+    j = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+    st = float((j.get("format") or {}).get("start_time") or 0)
+    out = [(float(x["pts_time"]) - st, "K" in x.get("flags", ""), x.get("data_hash"), "D" in x.get("flags", ""))
+           for x in j.get("packets", []) if x.get("pts_time") not in (None, "N/A")]
+    return out
 
 
-def rebase(p, offs, names):
-    """проект части: клипы — куски, время оригинала сдвинуто на начало куска"""
+def vfr(path):
+    """переменная частота кадров (iPhone в темноте): шаги между кадрами разные"""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(path)],
+                       capture_output=True, text=True, check=True).stdout.split()
+    t = sorted(float(x) for x in r if x not in ("N/A", ""))
+    d = [b - a for a, b in zip(t, t[1:]) if b > a]
+    return bool(d) and max(d) > min(d) * 1.02 + 1e-4
+
+
+def cut(src, na, nb, dst, dur):
+    """кусок оригинала без перекодирования, только видео; возвращает сдвиг: время куска = время оригинала − сдвиг.
+    Время считается от start_time файла (так ищет ffmpeg -ss). Сдвиг не берётся на веру (ffmpeg режет с опорного кадра,
+    может сдвинуть начало на кадр, а у HEVC с B-кадрами — на следующий опорный): первый пакет куска побайтно тот же, что
+    в оригинале, — по его md5 находим его время в оригинале. Кусок обязан покрывать a…b, иначе режем раньше или берём файл целиком."""
+    a, b = max(0.0, na - MARGIN), nb + MARGIN
+    nb = min(nb, dur - 0.1)   # до конца файла: последний кадр может быть чуть раньше длины
+    for back in (0.0, 2.0, 6.0):
+        t0 = max(0.0, a - back)
+        if t0 == 0.0 and back:
+            break
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t0:.6f}", "-i", str(src), "-t", f"{b - t0 + 0.5:.6f}",
+                        "-map", "0:v:0", "-c", "copy", "-an", "-sn", "-dn", str(dst)], check=True)
+        sp = _pk(dst)
+        if not sp:
+            continue
+        first = sp[0]
+        op = [x for x in _pk(src, f"{max(0.0, t0 - 6):.3f}%{t0 + 6:.3f}") if x[2] == first[2]]
+        if len(op) < 1:
+            continue
+        o = min(op, key=lambda x: abs(x[0] - t0))
+        off = o[0] - first[0]
+        shown = [x[0] + off for x in sp if not x[3]]
+        if shown and min(shown) <= na + 1e-6 and max(shown) >= nb - 1e-6:
+            return off
+    shutil.copyfile(src, dst)   # не вышло ровно — целый файл (время то же)
+    return 0.0
+
+
+def rebase(p, offs, names, probes, fps):
+    """проект части: клипы — куски, время оригинала сдвинуто на начало куска; число кадров отрезков, частота ролика,
+    размер и частота клипов — от целого проекта (у куска переменной частоты r_frame_rate другая)"""
     q = copy.deepcopy(p)
+    q["fps"] = f"{fps.numerator}/{fps.denominator}"
+    q["probe"] = {names[k]: {**probes[k], "fps": f"{probes[k]['fps'].numerator}/{probes[k]['fps'].denominator}"} for k in names}
+    for seg in q["timeline"]:
+        seg["_n"] = R.seg_n(seg, fps)
     for k, c in q["clips"].items():
         if k in names:
             c["file"] = names[k]
@@ -116,6 +167,13 @@ def main(project, K, outdir):
     clips = p["clips"]
     used = list(dict.fromkeys([s["clip"] for s in p["timeline"]] + [o["clip"] for o in p.get("overlays") or [] if o.get("kind") == "video"]))
     sizes = []
+    fps = R.plan(p)[1]
+    probes = {k: R.probe(R.clip_path(clips[k])) for k in used}
+    durs = {k: float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(R.clip_path(clips[k]))],
+                                    capture_output=True, text=True, check=True).stdout.strip() or 0) for k in used}
+    whole = {k for k in used if vfr(R.clip_path(clips[k]))}
+    if whole:
+        print(f"переменная частота кадров у {len(whole)} из {len(used)} оригиналов — им частям целиком")
     for i in range(K):
         A, Bend = bounds(p, (i, K))
         rg = ranges(p, A, Bend)
@@ -124,12 +182,15 @@ def main(project, K, outdir):
         (d / "work").mkdir(parents=True, exist_ok=True)
         offs, names, total = {}, {}, 0
         for k in used:
-            a, b = rg.get(k, [0.0, 0.5])   # клип этой части не нужен — крошечный кусок (render.py читает у всех клипов размер и частоту)
+            a, b = rg.get(k, [0.0, 0.0])   # клип этой части не нужен — крошечный кусок (render.py читает у всех клипов размер и частоту)
             name = f"c_{k}.mov"
-            cut(R.clip_path(clips[k]), a, b, d / "originals" / name)
-            offs[k], names[k] = a, name
+            if k in whole:   # переменная частота: ffmpeg выравнивает такие кадры по-разному в куске и в целом файле — файл целиком
+                shutil.copyfile(R.clip_path(clips[k]), d / "originals" / name); offs[k] = 0.0
+            else:
+                offs[k] = cut(R.clip_path(clips[k]), a, b, d / "originals" / name, durs[k])
+            names[k] = name
             total += (d / "originals" / name).stat().st_size
-        (d / "work" / "project.json").write_text(json.dumps(rebase(p, offs, names), ensure_ascii=False))
+        (d / "work" / "project.json").write_text(json.dumps(rebase(p, offs, names, probes, fps), ensure_ascii=False))
         sizes.append(total)
     full = sum(R.clip_path(clips[k]).stat().st_size for k in used)
     print(f"нарезка: оригиналы {full // 1000000} МБ → частям в среднем {sum(sizes) // max(1, K) // 1000000} МБ, всего {sum(sizes) // 1000000} МБ")

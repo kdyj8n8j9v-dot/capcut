@@ -56,6 +56,7 @@ jobs:
     env:
       MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
       MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
     outputs:
       parts: ${{ steps.prep.outputs.parts }}
       n: ${{ steps.prep.outputs.n }}
@@ -144,6 +145,7 @@ jobs:
     name: "часть ${{ matrix.i }}"
     env:
       MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/tools
@@ -167,6 +169,7 @@ jobs:
     env:
       MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
       MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
     permissions: { actions: write, contents: read }
     steps:
       - uses: actions/checkout@v4

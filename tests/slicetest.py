@@ -70,5 +70,5 @@ for i in range(K):
     print(f"{'✓' if not diff else '✗'} часть {i}/{K}: кадров {len(a)}, отличий {diff}; кусков {sz // 1000} КБ")
 full = (d / "a.mov").stat().st_size + (d / "b.mov").stat().st_size
 print(f"оригиналы {full // 1000} КБ")
-shutil.rmtree(d)
+shutil.rmtree(d) if not bad else print("оставлено для разбора:", d)
 sys.exit(1 if bad else 0)
