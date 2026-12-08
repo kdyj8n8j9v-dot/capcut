@@ -2,7 +2,7 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons } from "./media.js";
+import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice } from "./media.js";
 import { drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt } from "./subs.mjs";
 import { useFont, packFonts } from "./fonts.js";
@@ -604,6 +604,7 @@ export async function openEditor(P, onExit) {
   }
   function pause() {
     stopAt = null; if (!playing) return; playing = false; tlSettle();
+    if (rec0 && rec0.mr.state === "recording") try { rec0.mr.stop(); } catch {}   // ролик остановился — запись голоса тоже
     for (const r of vids.values()) { r.v.pause(); r.v.__on = false; stopFast(r); r.fastOff = false; r.lagMs = 0; }
     for (const r of vids2.values()) { r.v.pause(); r.v.__on = false; }
     setVolume();
@@ -1034,6 +1035,36 @@ export async function openEditor(P, onExit) {
     }
   }
   const freeSndLayer = (s, e) => { for (let n = 0; ; n++) if (!P.sounds.some((x) => (x.layer | 0) === n && x.start < e && x.end > s)) return n; };
+  // ——— голос за кадром: микрофон → MediaRecorder, пока ролик играет без звука; файл — как звук с устройства (MEGA)
+  let rec0 = null;
+  async function startVoice() {
+    if (rec0) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") return toast("Это устройство не даёт записывать звук в браузере");
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+    catch { return toast("Нет доступа к микрофону — разрешите его в настройках браузера", 5000); }
+    const mime = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((m) => MediaRecorder.isTypeSupported?.(m)) || "";
+    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : {}), parts = [];
+    rec0 = { mr, stream, at: t, vol: P.volume };
+    mr.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+    mr.onstop = async () => {
+      const r = rec0; rec0 = null; stream.getTracks().forEach((x) => x.stop()); P.volume = r.vol; setVolume(); renderPanel();
+      const type = mr.mimeType || mime || "audio/webm", ext = type.includes("mp4") ? ".m4a" : ".webm";
+      const blob = new Blob(parts, { type }); if (blob.size < 2000) return toast("Запись слишком короткая");
+      const d = new Date(), name = `Голос ${d.toLocaleDateString("ru")} ${String(d.getHours()).padStart(2, "0")}-${String(d.getMinutes()).padStart(2, "0")}-${String(d.getSeconds()).padStart(2, "0")}${ext}`;
+      try {
+        const { rec, upload } = await addAudioFromDevice(new File([blob], name, { type }));
+        upload.catch((e) => toast("Не удалось загрузить голос в MEGA: " + e.message, 6000));
+        seek(r.at); addSound(rec);
+        const x = P.sounds.find((y) => y.id === sndSel); if (x) { x.volume = 1; x.fadeIn = 0; x.fadeOut = 0; x.duck = false; x.voice = true; layoutSnds(); save(); }
+        toast("Голос записан и стоит на дорожке звука");
+      } catch (e) { toast(e.message, 6000); }
+    };
+    P.volume = 0; setVolume();   // ролик без звука, чтобы микрофон не записал его
+    mr.start(500); stopAt = null; play(); renderPanel();
+    toast("Запись пошла");
+  }
+  function stopVoice() { if (!rec0) return; pause(); try { rec0.mr.stop(); } catch {} }
   function addSound(rec) {
     begin(); pause();
     P.audios[rec.key] = { name: rec.name, dur: rec.dur, path: rec.path };
@@ -2505,6 +2536,9 @@ export async function openEditor(P, onExit) {
         h("div.sl-top.strong", {}, "Голос и звук видео"),
         slider("Громкость видео", () => P.volume, (v) => { P.volume = v; setVolume(); }, { min: 0, max: 2, def: 1, show: pct }),
         ...voiceBox(),
+        h("div.sl-top.strong", {}, "Голос за кадром"),
+        h("button.btn.wide" + (rec0 ? ".rec-on" : ""), { "data-voice-rec": "1", onclick: () => (rec0 ? stopVoice() : startVoice()) }, rec0 ? "■ Остановить запись" : "● Записать голос с места линии"),
+        h("p.hint", {}, rec0 ? "Идёт запись — ролик играет без звука, говорите. Нажмите ещё раз, чтобы закончить." : "Ролик играет без звука, вы говорите — запись встанет на дорожку звука с этого места. Лучше в наушниках."),
         h("div.sl-top.strong", {}, "Музыка и звуки"),
         add,
         ...(x ? [h("div.ov-name", {}, icon("sound", 16), h("span", {}, sndName(x))),

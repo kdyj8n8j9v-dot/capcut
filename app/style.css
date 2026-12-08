@@ -466,3 +466,4 @@ ul.miss { margin: 4px 0 10px; padding-left: 20px; color: var(--muted); font-size
 .snapline { position: absolute; top: 0; width: 1px; height: 2000px; margin-left: -0.5px; background: #ffd60a; box-shadow: 0 0 3px #ffd60a; pointer-events: none; z-index: 6; }
 .mkr { position: absolute; top: 0; width: 12px; height: 14px; margin-left: -6px; padding: 0; border: 0; background: #ff9f0a; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); cursor: pointer; z-index: 4; }
 .magnet-btn.on { color: #ffd60a; }
+.btn.rec-on { background: #ff453a; color: #fff; }

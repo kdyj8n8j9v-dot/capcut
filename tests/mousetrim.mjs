@@ -6,7 +6,7 @@ import fs from "fs";
 const fake = fs.readFileSync(new URL("./fake.js", import.meta.url), "utf8");
 let failed = 0;
 const ok = (c, name) => { console.log((c ? "  ✓ " : "  ✗ ") + name); if (!c) failed++; };
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
 const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 1, locale: "ru-RU" });
 const page = await ctx.newPage();
 const errors = [];
@@ -310,6 +310,20 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   await page.waitForSelector(".lib", { timeout: 4000 }).catch(() => {});
   ok(await page.locator(".lib").count() > 0, "«Заменить» у клипа открывает выбор видео");
   await page.click('.sheet [aria-label="Закрыть"]').catch(() => {}); await page.keyboard.press("Escape").catch(() => {}); await page.waitForTimeout(200);
+}
+// голос за кадром: запись с микрофона (подставного) встаёт звуком на дорожку
+{
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([hidden]) [data-tool=back]").first().click().catch(() => {});
+  await ed(() => { window.__ed.pause(); window.__ed.seek(1); });
+  await page.click("nav.tools:not([hidden]) [data-tool=sound]");
+  const n0 = await ed(() => window.__ed.P.sounds.length);
+  await page.click("[data-voice-rec]"); await page.waitForTimeout(1800);
+  await page.click("[data-voice-rec]");
+  await page.waitForFunction((n0) => window.__ed.P.sounds.length > n0, n0, { timeout: 10000 }).catch(() => {});
+  const v = await ed(() => { const x = window.__ed.P.sounds.at(-1); return x && { voice: !!x.voice, start: x.start, dur: window.__ed.P.audios[x.audio]?.dur, vol: window.__ed.P.volume }; });
+  ok(v && v.voice && Math.abs(v.start - 1) < 0.05 && v.dur > 0.8 && v.vol > 0, "голос за кадром: запись встала звуком с места линии " + JSON.stringify(v));
+  await page.screenshot({ path: "tests/shots/mouse-voice.png" });
 }
 // «Помощник»: ключ только на устройстве; просьба → действия в проекте одним шагом отмены, инструкция, кнопка «Открыть»
 {
