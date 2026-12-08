@@ -5,8 +5,9 @@ import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js
 import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs } from "./media.js";
 import { drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES } from "./subs.mjs";
-import { useFont } from "./fonts.js";
+import { useFont, packFonts } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
+import { FONTS as SUB_FONTS } from "./subs.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
@@ -344,7 +345,37 @@ export async function openEditor(P, onExit) {
     await Promise.all(Object.keys(P.media).map(video));
     P.overlays.forEach(loadOv); P.sounds.forEach(loadSnd);
     layout(); seek(t);
-    restoreMissing();
+    restoreMissing().then(checkProject);
+  }
+  // Проверка проекта (особенно из чата «Монтаж»): чего нет ни на устройстве, ни в MEGA — показать списком, а не рисовать
+  // молча запасным шрифтом или пустым местом. Один раз на версию проекта.
+  async function checkProject() {
+    if (!alive || !cloud.signedIn()) return;
+    const mark = "checked:" + P.id + ":" + (P.updated || 0);
+    if (settings.get(mark)) return;
+    const miss = { video: [], image: [], audio: [], font: [] };
+    try {
+      for (const k of Object.keys(P.media)) if (!vids.has(k) && !(await mediaUrl(k))) {
+        const lib = await library().catch(() => []);
+        if (!lib.some((m) => m.key === k)) miss.video.push(P.media[k]?.name || k);
+      }
+      for (const [k, rec] of Object.entries(P.images || {})) if (P.overlays.some((o) => o.image === k) && !(await imageUrl(k)) && !(await ensureImage(k, rec).catch(() => null))) miss.image.push(rec?.name || k);
+      for (const [k, rec] of Object.entries(P.audios || {})) if (P.sounds.some((x) => x.audio === k) && !(await audioUrl(k)) && !(await ensureAudio(k, rec).catch(() => null))) miss.audio.push(rec?.name || k);
+      const st = [P.subs?.style, ...(P.subs?.styles || []).map((m) => m.style), ...Object.values(P.words || {}).flat().flatMap((w) => [w.ls, w.ws, w.rs]), ...(P.texts || []).map((x) => x.style)];
+      const names = [...new Set(st.map((x) => x && x.font).filter((f) => f && !SUB_FONTS[f]))];
+      if (names.length) {
+        let list = await packFonts(false);
+        if (names.some((n) => !list.some((f) => f.name === n))) list = await packFonts(true);
+        for (const n of names) if (!list.some((f) => f.name === n)) miss.font.push(n);
+      }
+    } catch (e) { console.warn("проверка проекта:", e); return; }   // нет связи — проверим в другой раз
+    if (!alive) return;
+    settings.set(mark, 1);
+    const parts = [["video", "Видео (MEGA «Исходники»)"], ["image", "Картинки"], ["audio", "Звуки и музыка"], ["font", "Шрифты (будет запасной шрифт)"]].filter(([k]) => miss[k].length);
+    if (!parts.length) return;
+    sheet("В проекте не всё нашлось", [
+      h("p.hint", {}, "Этого нет ни на устройстве, ни в MEGA. Положите файлы в MEGA («Для монтажа ПАК» — шрифты, картинки, звуки; «Исходники» — видео) и откройте проект заново."),
+      ...parts.flatMap(([k, n]) => [h("div.sl-top.strong", {}, n), h("ul.miss", { "data-miss": k }, miss[k].map((x) => h("li", {}, x)))])]);
   }
   // копии для превью, которых нет на этом устройстве, — подтянуть из MEGA
   let restoring = false;
@@ -2439,5 +2470,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { P, seek, layout, layoutTexts: () => layoutTexts(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }

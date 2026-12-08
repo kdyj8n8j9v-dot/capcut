@@ -410,3 +410,4 @@ input[type=range].kb-on::-moz-range-thumb { background: #0a84ff; }
 .rowbr { align-self: center; color: var(--accent); font-weight: 700; margin: 0 2px; }
 .sub-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: -4px 0 10px; color: var(--muted); font-size: 12px; }
 .sub-sum b { color: var(--text, #fff); } .sub-sum .sw { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(255,255,255,.4); }
+ul.miss { margin: 4px 0 10px; padding-left: 20px; color: var(--muted); font-size: 14px; } ul.miss li { margin: 2px 0; word-break: break-all; }

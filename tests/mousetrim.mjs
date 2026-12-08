@@ -124,6 +124,14 @@ await page.locator(".tx").first().click({ modifiers: ["Shift"] }); await page.lo
 ok(await page.locator(".tx.msel").count() === 2, "Shift + щелчок выделяет несколько");
 await page.keyboard.press("Escape"); await page.waitForTimeout(150);
 ok(!(await page.locator(".msel").count()), "Esc снимает выделение");
+// проект из чата с ненайденным шрифтом и картинкой: при открытии — список, а не молча запасной
+await ed(() => { const P = window.__ed.P; P.subs.style.font = "Нет Такого Шрифта"; P.images = { ...(P.images || {}), zz: { name: "нет-картинки.png", w: 10, h: 10, path: "Для монтажа ПАК/нет-картинки.png" } }; P.overlays.push({ id: "ovz", kind: "image", image: "zz", start: 0, end: 1, x: 0.5, y: 0.5, scale: 0.3 }); P.updated = Date.now(); });
+page.on("console", (m) => /проверка/.test(m.text()) && console.log("   консоль:", m.text()));
+await page.evaluate(() => window.__ed.checkProject && window.__ed.checkProject());
+await page.waitForSelector("[data-miss]", { timeout: 15000 }).catch(() => {});
+const missF = await page.locator('[data-miss=font]').innerText().catch(() => ""), missI = await page.locator('[data-miss=image]').innerText().catch(() => "");
+ok(/Нет Такого Шрифта/.test(missF) && /нет-картинки/.test(missI), "при открытии — список ненайденного: шрифт и картинка");
+await page.waitForTimeout(700); await page.screenshot({ path: "tests/shots/mouse-missing.png" });
 // курсор «⟷» на краю
 const cur = await ed(() => getComputedStyle(document.querySelector(".clip .grip.r")).cursor);
 ok(cur === "ew-resize", "на краю курсор «⟷»");
