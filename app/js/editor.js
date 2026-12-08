@@ -175,7 +175,7 @@ export async function openEditor(P, onExit) {
   const clipBar = h("nav.tools.clipbar", { hidden: true },
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
     tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("cvol", "sound", "Громкость", () => openPanel("cvol")),
-    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("mask", "mask", "Маска", () => openPanel("mask")),
+    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
     tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("c-dup", "copy", "Копия", duplicate));
   // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
   const ctxBars = {
@@ -968,6 +968,20 @@ export async function openEditor(P, onExit) {
     return d + best.dd;
   }
   const snapOff = () => { snapLine.hidden = true; };
+  // объекты после места правки едут вслед за клипами (ripple, как в Resolve): удалили или укоротили клип на ln —
+  // всё, что начиналось после его конца, сдвигается на ln; что было внутри удалённого куска — прижимается к месту склейки
+  function ripple(at, delta) {
+    if (Math.abs(delta) < 0.001) return;
+    const cut = at + Math.min(0, delta), tot = total();
+    for (const l of [P.texts, P.overlays, P.sounds, P.effects, P.clouds, P.masks]) for (const o of l || []) {
+      if (o.start >= at - 0.001) { o.start += delta; o.end += delta; }
+      else if (delta < 0 && o.start >= cut) { const ln = o.end - o.start; o.start = cut; o.end = cut + ln; }
+      o.start = Math.max(0, o.start); o.end = Math.min(Math.max(o.start + 0.1, o.end), Math.max(tot, o.start + 0.1));
+    }
+    for (const m of P.markers || []) if (m.t >= at - 0.001) m.t = Math.max(0, m.t + delta);
+    for (const k of P.cam || []) if (k.t >= at - 0.001) k.t = Math.max(0, k.t + delta);
+    layoutOvs(); layoutTexts(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); layoutMarkers();
+  }
   // ——— метки на линейке (как маркеры в Resolve): ⚑ или M — метка в месте линии, ещё раз — убрать; нажать на метку — перейти
   function toggleMarker() {
     P.markers ||= [];
@@ -1563,7 +1577,7 @@ export async function openEditor(P, onExit) {
     const clip = P.clips.find((c) => c.id === el.dataset.id), side = e.target.dataset.side;
     if (side && (clip.id === sel || e.pointerType === "mouse")) {   // мышью — край любого клипа
       e.preventDefault(); pause(); begin();
-      drag = { kind: "trim", side, clip, el, x: e.clientX, in0: clip.in, out0: clip.out, id: e.pointerId, t0: startOf(P.clips.indexOf(clip)) };
+      drag = { kind: "trim", side, clip, el, x: e.clientX, in0: clip.in, out0: clip.out, id: e.pointerId, t0: startOf(P.clips.indexOf(clip)), len0: len(clip) };
       track.setPointerCapture(e.pointerId);
       return;
     }
@@ -1612,7 +1626,7 @@ export async function openEditor(P, onExit) {
     if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
     const d = drag; drag = null;
     track.classList.remove("moving");
-    if (d.kind === "trim") { track.dataset.justDragged = "1"; setTimeout(() => delete track.dataset.justDragged, 50); }   // не снимать выбор щелчком
+    if (d.kind === "trim") { track.dataset.justDragged = "1"; setTimeout(() => delete track.dataset.justDragged, 50); ripple(d.t0 + d.len0, len(d.clip) - d.len0); }   // не снимать выбор щелчком; объекты после клипа — следом
     if (d.kind === "move") {
       if (d.to !== d.from) { P.clips.splice(d.to, 0, P.clips.splice(d.from, 1)[0]); sel = d.clip.id; } else undo.pop();
       track.dataset.justDragged = "1"; setTimeout(() => delete track.dataset.justDragged, 50);
@@ -1922,8 +1936,9 @@ export async function openEditor(P, onExit) {
     const i = P.clips.findIndex((c) => c.id === sel);
     if (i < 0) return;
     begin(); pause();
-    const at = startOf(i);
+    const at = startOf(i), ln = len(P.clips[i]);
     P.clips.splice(i, 1); sel = null;
+    ripple(at + ln, -ln);
     layout(); seek(Math.min(at, total())); save();
     toast("Удалено. Вернуть — стрелка «Отменить» вверху");
   }
@@ -1942,6 +1957,22 @@ export async function openEditor(P, onExit) {
     layout(); save();
   }
   function addMedia() { pause(); openLibrary({ onPick: addClips }); }
+  // «Заменить»: другое видео на месте выбранного клипа — длина, скорость, цвет, кадр, ключи, переход остаются (как в CapCut)
+  function replaceClip() {
+    const c = P.clips.find((x) => x.id === sel); if (!c) return toast("Выберите клип");
+    pause();
+    openLibrary({ onPick: (recs) => {
+      const m = recs[0]; if (!m) return;
+      begin();
+      const ln = c.out - c.in, i0 = P.clips.indexOf(c), l0 = len(c), e0 = startOf(i0) + l0;
+      P.media[m.key] = { name: m.name, dur: m.dur, w: m.w, h: m.h };
+      c.media = m.key; c.in = 0; c.out = Math.min(m.dur, ln);
+      delete c.track; delete c.stabData;   // слежение и движение камеры считались по старому видео
+      ripple(e0, len(c) - l0);
+      video(m.key).then(() => { layout(); seek(startOf(P.clips.indexOf(c))); });
+      layout(); save(); toast(m.dur < ln ? "Заменено: новое видео короче — клип стал короче" : "Клип заменён, настройки сохранены");
+    } });
+  }
   async function rename() {
     const n = await askText("Название проекта", P.name);
     if (n) { P.name = n; titleBtn.textContent = n; save(); }
@@ -2277,7 +2308,7 @@ export async function openEditor(P, onExit) {
       // после правки линия остаётся там же в исходнике (тот же кадр), а не прыгает в начало клипа
       const keep = () => { const loc = locate(t); return loc && loc.clip === c ? srcAt(c, loc.local) : null; };
       const done = (src = keep()) => { layout(); seek(src == null ? at + 0.01 : startOf(ci) + Math.min(outAt(c, src), len(c) - 0.02)); renderPanel(); save(); };
-      const set = (v) => { begin(); delete c.curve; if (v === 1) delete c.speed; else c.speed = v; done(); };
+      const set = (v) => { begin(); const i0 = P.clips.indexOf(c), e0 = startOf(i0) + len(c), l0 = len(c); delete c.curve; if (v === 1) delete c.speed; else c.speed = v; ripple(e0, len(c) - l0); done(); };
       const cur = sp(c), srcLen = c.out - c.in, mode = c.curve ? 1 : speedTab;
       const tabs = h("div.seg", {}, ["Обычная", "Кривая"].map((n, i) => h("button" + (mode === i ? ".on" : ""), { onclick: () => { speedTab = i; if (i === 0 && c.curve) { begin(); delete c.curve; done(); } else renderPanel(); } }, n)));
       const info = h("p.speed-info", {});

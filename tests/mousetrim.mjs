@@ -289,6 +289,28 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   await page.screenshot({ path: "tests/shots/mouse-snap.png" });
   await ed(() => { const P = window.__ed.P; P.effects = P.effects.filter((f) => f.id !== "snp"); P.markers = []; window.__ed.layout(); });
 }
+// объекты едут за клипами: удалили первый клип — титр после него сдвинулся на его длину
+{
+  if (await ed(() => window.__ed.P.clips.length) < 2) { await page.keyboard.press("Escape").catch(() => {}); await ed(() => { window.__ed.pause(); window.__ed.seek(2); }); await page.locator(".clip").first().click(); await page.keyboard.press("Control+b"); await page.waitForTimeout(200); }
+  const r0 = await ed(() => { const E = window.__ed, P = E.P; if (P.clips.length < 2) return null; const l0 = E.startOf(1); P.texts.push({ id: "rp1", text: "R", start: l0 + 0.2, end: l0 + 0.8, style: {} }); E.layout(); return { l0 }; });
+  if (r0) {
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.locator(".clip").first().click(); await page.waitForTimeout(150);
+    await page.click('[data-tool="delete"]'); await page.waitForTimeout(250);
+    const st = await ed(() => window.__ed.P.texts.find((x) => x.id === "rp1")?.start);
+    ok(Math.abs(st - 0.2) < 0.02, "удалили клип — титр после него сдвинулся следом " + JSON.stringify({ st, l0: r0.l0 }));
+    await page.click('[aria-label="Отменить"]'); await page.waitForTimeout(200);
+  } else console.log("   (один клип — проверка сдвига пропущена)");
+}
+// «Заменить» у клипа открывает выбор видео
+{
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.locator(".clip").first().click(); await page.waitForTimeout(150);
+  await page.click("nav.clipbar:not([hidden]) [data-tool=replace]").catch(() => {});
+  await page.waitForSelector(".lib", { timeout: 4000 }).catch(() => {});
+  ok(await page.locator(".lib").count() > 0, "«Заменить» у клипа открывает выбор видео");
+  await page.click('.sheet [aria-label="Закрыть"]').catch(() => {}); await page.keyboard.press("Escape").catch(() => {}); await page.waitForTimeout(200);
+}
 // «Помощник»: ключ только на устройстве; просьба → действия в проекте одним шагом отмены, инструкция, кнопка «Открыть»
 {
   let sent = null;
