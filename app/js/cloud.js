@@ -20,6 +20,7 @@ function explain(e) {
 }
 
 // megajs без постоянной связи не узнаёт о своих же удалениях: убираем узел из дерева сами (список сразу без него)
+const upQueue = new Map();
 function detach(n) { const p = n.parent; if (p && p.children) p.children = p.children.filter((c) => c !== n); n.parent = null; }
 
 const real = {
@@ -80,7 +81,7 @@ const real = {
   async list(path) {
     const f = await this.folder(path);
     if (!f) return null;
-    return (f.children || []).map((c) => ({ name: norm(c.name), size: c.size || 0, ts: c.timestamp || 0, dir: !!c.directory }));
+    return (f.children || []).map((c) => Object.defineProperty({ name: norm(c.name), size: c.size || 0, ts: c.timestamp || 0, dir: !!c.directory }, "_n", { value: c }));
   },
   // все файлы папки и её подпапок, подходящие под образец: [{ name, path, size }] (path — папка файла)
   async find(path, re) {
@@ -91,7 +92,8 @@ const real = {
   },
   async node(path, name) {
     const f = await this.folder(path);
-    return f && (f.children || []).find((c) => !c.directory && norm(c.name) === norm(name)) || null;
+    // одноимённых может быть несколько (старые копии) — берём самый свежий
+    return f && (f.children || []).filter((c) => !c.directory && norm(c.name) === norm(name)).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0] || null;
   },
   async download(path, name, onProgress) {
     const n = await this.node(path, name);
@@ -104,9 +106,16 @@ const real = {
       s.on("error", (e) => rej(new Error(explain(e))));
     });
   },
-  async upload(path, name, blob, onProgress) {
+  // одна запись в один файл за раз: две быстрые подряд иначе не видят друг друга и оставляют в MEGA два файла с одним именем
+  upload(path, name, blob, onProgress) {
+    const k = path + "/" + norm(name), prev = upQueue.get(k) || Promise.resolve();
+    const run = prev.catch(() => {}).then(() => this.upload0(path, name, blob, onProgress));
+    upQueue.set(k, run); run.finally(() => { if (upQueue.get(k) === run) upQueue.delete(k); }).catch(() => {});
+    return run;
+  },
+  async upload0(path, name, blob, onProgress) {
     const f = await this.folder(path, true);
-    const old = (f.children || []).find((c) => !c.directory && norm(c.name) === norm(name));
+    const olds = (f.children || []).filter((c) => !c.directory && norm(c.name) === norm(name));   // все прежние с этим именем (и накопившиеся копии)
     const up = f.upload({ name, size: blob.size });
     const fail = new Promise((_, rej) => up.on("error", (e) => rej(new Error(explain(e)))));
     const CH = 4 << 20;
@@ -118,11 +127,12 @@ const real = {
       }
       up.end();
       await up.complete;
-      if (old) { try { await old.delete(true); } catch {} }
+      for (const o of olds) { try { await o.delete(true); detach(o); } catch {} }
       onProgress && onProgress(1);
     })();
     await Promise.race([feed, fail]);
   },
+  async removeNode(f) { const n = f && f._n; if (n) { await n.delete(true); detach(n); } },
   async remove(path, name) { const n = await this.node(path, name); if (n) { await n.delete(true); detach(n); } },
   // в Корзину MEGA (можно вернуть из приложения MEGA), а не навсегда
   async trash(path, name) { const n = await this.node(path, name); if (n) { await n.delete(false); detach(n); } },

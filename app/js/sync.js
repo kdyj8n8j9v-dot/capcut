@@ -9,13 +9,28 @@ const stamp = (f) => f.ts + ":" + f.size;
 const seen = () => settings.get("psync") || {};
 const mark = (key, st) => settings.set("psync", { ...seen(), [key]: st });
 const SOURCES = [["in:", "inbox"], ["", "projects"]];   // приставка отметки, папка
-const files = async (dir) => (await cloud.list(PATHS[dir]) || []).filter((f) => !f.dir && f.name.endsWith(".json"));
+// по одному файлу на имя — самый свежий (если в MEGA скопились одноимённые копии, старые не скачиваются)
+const files = async (dir) => {
+  const best = new Map();
+  for (const f of (await cloud.list(PATHS[dir]) || []).filter((f) => !f.dir && f.name.endsWith(".json"))) {
+    const b = best.get(f.name);
+    if (!b || (f.ts || 0) > (b.ts || 0)) best.set(f.name, f);
+  }
+  return [...best.values()];
+};
+// в своей папке «projects» убрать накопившиеся одноимённые копии (оставить самую свежую); папку чата не трогаем
+async function dropDuplicates() {
+  const all = (await cloud.list(PATHS.projects) || []).filter((f) => !f.dir && f.name.endsWith(".json"));
+  const by = new Map(); for (const f of all) by.set(f.name, [...(by.get(f.name) || []), f]);
+  for (const [, l] of by) if (l.length > 1 && cloud.removeNode) for (const f of l.sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(1)) { try { await cloud.removeNode(f); } catch {} }
+}
 
 // Забрать из облака новые и обновлённые проекты. Возвращает, сколько проектов изменилось на устройстве.
 // Удалённый на устройстве проект сам не возвращается — только если чат пришлёт его новую версию.
 export async function pullProjects(refresh = true) {
   if (!cloud.signedIn()) return 0;
   await (refresh === "full" ? cloud.refresh() : cloud.update());
+  try { await dropDuplicates(); } catch {}
   let n = 0;
   for (const [pre, dir] of SOURCES) for (const f of await files(dir)) {
     const id = f.name.slice(0, -5);

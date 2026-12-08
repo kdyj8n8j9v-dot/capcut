@@ -21,6 +21,7 @@
 """
 import hashlib
 import json
+import re
 import os
 import subprocess
 import sys
@@ -58,19 +59,37 @@ def fetch(remote, suffix=""):
     return files[0] if files else None
 
 
+LS_LINE = re.compile(r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})\S*\s+(.+?)\s+<?(H:[^>\s]+)>?\s*$")
+
+
+def newest_files(folder):
+    """{имя: путь для mega-get} — по одному на имя, самый свежий. В MEGA могут лежать одноимённые копии
+    (раньше приложение не всегда удаляло старую): тогда берём по номеру (H:…) копию с самой поздней датой."""
+    out = sh("mega-ls", "-l", "--show-handles", "--time-format=ISO6081_WITH_TIME", folder, check=False)
+    best = {}
+    for line in out.splitlines():
+        m = LS_LINE.search(line.strip())
+        if m and m.group(2).endswith(".json"):
+            when, name, h = m.groups()
+            if name not in best or when > best[name][0]:
+                best[name] = (when, h)
+    if best:
+        return {name: h for name, (when, h) in best.items()}
+    # запасной путь: простой список имён (одинаковые — один раз)
+    return {n: f"{folder}/{n}" for n in dict.fromkeys(l.strip() for l in sh("mega-ls", folder, check=False).splitlines()) if n.endswith(".json")}
+
+
 def remote_projects():
     """Проекты из обеих папок; у каждого поле _src: «владелец» (папка приложения) или «чат»."""
     out = []
     for folder, src in ((PROJECTS, "владелец"), (INBOX, "чат")):
-        for line in sh("mega-ls", folder, check=False).splitlines():
-            name = line.strip()
-            if name.endswith(".json"):
-                f = fetch(f"{folder}/{name}")
-                if f:
-                    try:
-                        out.append({**json.loads(f.read_text()), "_src": src})
-                    except ValueError:
-                        pass
+        for name, remote in newest_files(folder).items():
+            f = fetch(remote)
+            if f:
+                try:
+                    out.append({**json.loads(f.read_text()), "_src": src})
+                except ValueError:
+                    pass
     return out
 
 
