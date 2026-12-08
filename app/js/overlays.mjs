@@ -1,7 +1,7 @@
 // Наложения: фото, стикеры и видео поверх основного видео. Один и тот же код рисует превью в приложении
 // и готовое видео на сборщике (worker/subs.mjs) — поэтому превью совпадает с итогом. Здесь нет ничего от браузера.
-import { drawMaskCached, ease } from "./subs.mjs";
-import { keyedAt, OV_KEYS } from "./keys.mjs";
+import { drawMaskCached, ease, MASK_DEFAULT } from "./subs.mjs";
+import { keyedAt, OV_KEYS, MASK_KEYS } from "./keys.mjs";
 
 export const OV_DEFAULT = { x: 0.5, y: 0.5, scale: 0.6, rot: 0, opacity: 1, radius: 0, flip: false,
   in: "fade", inDur: 0.3, out: "fade", outDur: 0.3, loop: "none" };
@@ -52,13 +52,16 @@ export function drawOverlays(ctx, W, H, t, overlays, src, make, fresh = make) {
   const list = (overlays || []).filter((o) => t >= o.start && t < o.end).sort((a, b) => (a.layer | 0) - (b.layer | 0));
   let any = false;
   for (const o of list) {
+    if (o.kind === "shape") { any = drawShape(ctx, W, H, t, o) || any; continue; }
     const s = src(o);
     if (!s || !s.img) continue;
     const F = ovPose(o, t, W, H, s.w, s.h);
     if (!F) continue;
     const ow = Math.max(1, Math.round(F.w)), oh = Math.max(1, Math.round(F.h));
     let img = s.img;
-    const m = o.mask && o.mask.shape && o.mask.shape !== "none" ? o.mask : null, r = (o.radius || 0) * Math.min(ow, oh) / 2;
+    let m = o.mask && o.mask.shape && o.mask.shape !== "none" ? o.mask : null;
+    const r = (o.radius || 0) * Math.min(ow, oh) / 2;
+    if (m && m.keys && m.keys.length) { const { keys, ...m0 } = m; m = { ...m0, ...keyedAt(keys, t - o.start, MASK_KEYS, { ...MASK_DEFAULT, ...m0 }) }; }   // маска по ключам
     if (m || r > 0.5) {
       // маска и скругление — на своём холсте размером с наложение
       const c = make(ow, oh), g = c.getContext("2d");
@@ -74,7 +77,19 @@ export function drawOverlays(ctx, W, H, t, overlays, src, make, fresh = make) {
     ctx.globalAlpha = clamp(F.a, 0, 1);
     ctx.translate(F.cx, F.cy); ctx.rotate(F.rot); ctx.scale(F.sx, F.sy);
     if (F.clip) { ctx.beginPath(); ctx.rect(-F.w / 2 + F.w * F.clip[0], -F.h / 2, F.w * (F.clip[1] - F.clip[0]), F.h); ctx.clip(); }
+    if (o.shadow > 0) { ctx.shadowColor = "rgba(0,0,0,0.65)"; ctx.shadowBlur = o.shadow * 0.12 * Math.min(F.w, F.h); ctx.shadowOffsetY = o.shadow * 0.03 * Math.min(F.w, F.h); }   // тень наложения
     ctx.drawImage(img, -F.w / 2, -F.h / 2, F.w, F.h);
+    ctx.shadowColor = "transparent";
+    if (o.ring > 0 && (!m || !m.invert)) {   // обводка (кольцо) по краю маски, скругления или рамки
+      const lw = o.ring * Math.min(F.w, F.h); ctx.lineWidth = lw; ctx.strokeStyle = o.ringColor || "#ffffff"; ctx.beginPath();
+      if (m && (m.shape === "ellipse" || m.shape === "rect")) {
+        const mm = { ...MASK_DEFAULT, ...m };
+        ctx.save(); ctx.translate((mm.x - 0.5) * F.w, (mm.y - 0.5) * F.h); ctx.rotate((mm.rot || 0) * Math.PI / 180);
+        if (mm.shape === "ellipse") ctx.ellipse(0, 0, mm.w * F.w / 2, mm.h * F.h / 2, 0, 0, Math.PI * 2);
+        else if (ctx.roundRect) ctx.roundRect(-mm.w * F.w / 2, -mm.h * F.h / 2, mm.w * F.w, mm.h * F.h, (mm.round || 0) * Math.min(mm.w * F.w, mm.h * F.h) / 2); else ctx.rect(-mm.w * F.w / 2, -mm.h * F.h / 2, mm.w * F.w, mm.h * F.h);
+        ctx.stroke(); ctx.restore();
+      } else { if (r > 0.5 && ctx.roundRect) ctx.roundRect(-F.w / 2, -F.h / 2, F.w, F.h, r); else ctx.rect(-F.w / 2, -F.h / 2, F.w, F.h); ctx.stroke(); }
+    }
     ctx.restore();
     any = true;
   }
@@ -92,4 +107,51 @@ export function ovAt(overlays, t, W, H, px, py, size) {
     if (Math.abs(lx) <= F.w / 2 && Math.abs(ly) <= F.h / 2) return o;
   }
   return null;
+}
+
+// ——— векторные фигуры (наложение kind "shape"): линия, стрелка, пунктир, кривая — со своим цветом, толщиной, свечением
+// и «прорисовкой» (draw-on: линия рисуется от начала к концу за o.draw с). Место, размер, поворот, ключи и появление — как у
+// любого наложения (ovPose); точки — в рамке наложения (−0,5…0,5). Тот же код рисует превью и готовое видео.
+export const SHAPES = [["arrow", "Стрелка"], ["line", "Линия"], ["dash", "Пунктир"], ["curve", "Кривая"], ["curvearrow", "Кривая стрелка"]];
+export const SHAPE_DEFAULT = { shape: "arrow", color: "#ffffff", width: 0.012, glow: 0, glowColor: "#ffd60a", draw: 0.6, bend: 0.35, aspect: 0.3, in: "none", out: "fade", outDur: 0.3, scale: 0.5 };
+export const shapeSize = (o) => ({ w: 1000, h: 1000 * (o.aspect ?? SHAPE_DEFAULT.aspect) });
+function shapePath(o) {   // точки пути в рамке наложения (-0.5…0.5), 64 шага
+  const sh = o.shape || SHAPE_DEFAULT.shape, curve = sh === "curve" || sh === "curvearrow", b = curve ? (o.bend ?? SHAPE_DEFAULT.bend) : 0, pts = [];
+  for (let i = 0; i <= 64; i++) { const u = i / 64; pts.push([u - 0.5, b / 2 - b * 4 * u * (1 - u)]); }   // изгиб b — доля высоты рамки
+  return pts;
+}
+export function drawShape(ctx, W, H, t, o0) {
+  const o = { ...SHAPE_DEFAULT, ...o0 }, sz = shapeSize(o);
+  const F = ovPose(o, t, W, H, sz.w, sz.h);
+  if (!F) return false;
+  const tau = t - o.start, p = o.draw > 0 ? 1 - Math.pow(1 - clamp(tau / o.draw, 0, 1), 3) : 1;
+  if (p <= 0.001) return false;
+  const pts = shapePath(o).map(([x, y]) => [x * F.w, y * F.h]);
+  // путь до места прорисовки
+  const L = [0]; for (let i = 1; i < pts.length; i++) L.push(L[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const stop = L[L.length - 1] * p, path = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    if (L[i] <= stop) { path.push(pts[i]); continue; }
+    const k = (stop - L[i - 1]) / Math.max(1e-6, L[i] - L[i - 1]); path.push([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * k, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k]); break;
+  }
+  const lw = Math.max(1, o.width * W), sh = o.shape;
+  ctx.save();
+  ctx.globalAlpha = clamp(F.a, 0, 1);
+  ctx.translate(F.cx, F.cy); ctx.rotate(F.rot); ctx.scale(F.sx, F.sy);
+  if (F.clip) { ctx.beginPath(); ctx.rect(-F.w / 2 + F.w * F.clip[0], -F.h / 2 - lw * 4, F.w * (F.clip[1] - F.clip[0]), F.h + lw * 8); ctx.clip(); }
+  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = o.color; ctx.fillStyle = o.color; ctx.lineWidth = lw;
+  if (o.glow > 0) { ctx.shadowColor = o.glowColor; ctx.shadowBlur = lw * 3 * o.glow; }
+  if (sh === "dash") ctx.setLineDash([lw * 2.5, lw * 2]);
+  const stroke = () => { ctx.beginPath(); ctx.moveTo(path[0][0], path[0][1]); for (const q of path.slice(1)) ctx.lineTo(q[0], q[1]); ctx.stroke(); };
+  stroke(); if (o.glow > 0) stroke();
+  if ((sh === "arrow" || sh === "curvearrow") && path.length > 1) {   // наконечник на кончике
+    const [x1, y1] = path[path.length - 1], [x0, y0] = path[Math.max(0, path.length - 3)], a = Math.atan2(y1 - y0, x1 - x0), hs = lw * 3.2;
+    ctx.setLineDash([]); ctx.beginPath();
+    ctx.moveTo(x1 + Math.cos(a) * hs * 0.4, y1 + Math.sin(a) * hs * 0.4);
+    ctx.lineTo(x1 + Math.cos(a + 2.5) * hs, y1 + Math.sin(a + 2.5) * hs);
+    ctx.lineTo(x1 + Math.cos(a - 2.5) * hs, y1 + Math.sin(a - 2.5) * hs);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  return true;
 }

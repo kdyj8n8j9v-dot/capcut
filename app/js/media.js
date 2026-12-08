@@ -199,7 +199,7 @@ const waiting = new Map();   // номер задания → ожидание
 const pendingAll = () => settings.get("bgJobs") || {};
 const savePending = (o) => settings.set("bgJobs", o);
 export const jobFor = (kind, key) => Object.entries(pendingAll()).find(([, j]) => j.kind === kind && j.key === key && Date.now() - j.at < 3 * 3600e3)?.[0] || null;
-const LABEL = { motion: "Считаю движение", track: "Слежу за точкой" };
+const LABEL = { motion: "Считаю движение", track: "Слежу за точкой", person: "Вырезаю человека" };
 async function runJob(kind, key, start, extra = {}) {
   let req = jobFor(kind, key);
   if (!req) {
@@ -211,7 +211,7 @@ async function runJob(kind, key, start, extra = {}) {
     try {
       setBusy(key, LABEL[kind]);
       const r = await waitRun(req, () => setBusy(key, LABEL[kind]));
-      if (r.phase !== "done") throw new Error(kind === "track" ? "Сборщик не смог проследить за точкой." : "Сборщик не смог посчитать движение камеры.");
+      if (r.phase !== "done") throw new Error(kind === "track" ? "Сборщик не смог проследить за точкой." : kind === "person" ? "Сборщик не смог вырезать человека." : "Сборщик не смог посчитать движение камеры.");
       await cloud.refresh();
       return req;
     } finally {
@@ -268,6 +268,7 @@ export async function resumeJobs(names) {
     const name = j.name || names?.(j.key);
     if (j.kind === "motion") motionOf(j.key, name).catch(() => {});
     else if (j.kind === "track") runJob("track", j.key, async () => {}).then(async (r) => { if (await trackOf(r)) jobDone("track", j.key, { req: r }); }).catch(() => {});
+    else if (j.kind === "person") runJob("person", j.key, async () => {}).then(async () => { if (await personOf(j.key, name, null, true)) jobDone("person", j.key, {}); }).catch(() => {});
   }
 }
 
@@ -377,4 +378,31 @@ export async function ensureAudio(key, rec) {
   const i = rec.path.lastIndexOf("/");
   await db.put("blobs", await cloud.download(rec.path.slice(0, i), rec.path.slice(i + 1)), "aud:" + key);
   return audioUrl(key);
+}
+
+// ——— «За человеком» (единственная функция с ИИ): маска человека файла — worker/person.py по нужным секундам исходника.
+// На устройстве хранится уменьшенная (blobs "person:<ключ>"); полная лежит в MEGA для сборщика.
+export const persons = new Map();   // ключ файла → разобранная маска (app/js/person.mjs)
+export async function personOf(key, name, onReady, redo) {
+  if (persons.has(key) && !redo) return persons.get(key);
+  let buf = redo ? null : await db.get("blobs", "person:" + key);
+  if (!buf && name && cloud.signedIn()) {
+    try { buf = await (await cloud.download(PATHS.studio, stem(name) + ".person.lo.pm")).arrayBuffer(); await db.put("blobs", buf, "person:" + key); } catch { buf = null; }
+  }
+  if (!buf) return null;
+  const { parsePM } = await import("./person.mjs");
+  const pm = parsePM(buf instanceof ArrayBuffer ? buf : await new Blob([buf]).arrayBuffer(), onReady);
+  persons.set(key, pm);
+  return pm;
+}
+// запросить маску человека: ranges — [[с, по], …] секунд исходника (места под наложениями «за человеком»)
+export async function requestPerson(key, name, ranges, onReady) {
+  const req = await runJob("person", key, async (r) => {
+    await cloud.putText(PATHS.jobs, r + ".json", JSON.stringify({ file: "#" + key, ranges }));
+    await github.dispatch("person", { req: r });
+  }, { name });
+  if (!req) return null;
+  const pm = await personOf(key, name, onReady, true);
+  if (pm) jobDone("person", key, { req });
+  return pm;
 }

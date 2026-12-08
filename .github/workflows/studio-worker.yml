@@ -3,7 +3,7 @@ name: studio-worker
 on:
   workflow_dispatch:
     inputs:
-      job:     { description: "prepare | motion | track | export", required: true, default: prepare }
+      job:     { description: "prepare | motion | track | person | export", required: true, default: prepare }
       file:    { description: "prepare: имя оригинала в MEGA IN", required: false, default: "" }
       req:     { description: "номер задания: приложение находит по нему свой запуск; export — проект в MEGA «10 бит/.studio/jobs/<номер>.json»; selftest — проверка сборки", required: false, default: "" }
 run-name: "${{ inputs.job }} ${{ inputs.req }}"
@@ -30,6 +30,8 @@ jobs:
             bash worker/run.sh megacheck "$REQ"
           elif [ "$JOB" = track ]; then
             bash worker/run.sh track "$REQ"
+          elif [ "$JOB" = person ]; then
+            bash worker/run.sh person "$REQ"
           elif [ "$JOB" = motion ]; then
             bash worker/run.sh motion "$FILE"
           else

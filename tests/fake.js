@@ -53,6 +53,15 @@
         const p = [...Array(600)].map((_, i) => [j.x + 0.03 * Math.sin((i - i0) * 0.3), j.y + 0.02 * Math.cos((i - i0) * 0.4) - 0.02, 0, 0]);
         files["10 бит/.studio/jobs/" + req + ".track.json"] = new Blob([JSON.stringify({ v: 1, fps: 30, w: 1080, h: 1920, i0, p, ok: p.map(() => 1) })]);
       }
+      if (r.n >= 3 && r.job === "person") {   // маска человека: эллипс в середине кадра, на все кадры (как worker/person.py, формат .pm)
+        const j = JSON.parse(await files["10 бит/.studio/jobs/" + req + ".json"].text()), w = 36, h = 64, n = 600, m = new Uint8Array(w * h);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) m[y * w + x] = ((x - w / 2) / (w * 0.07)) ** 2 + ((y - h * 0.4) / (h * 0.25)) ** 2 < 1 ? 255 : 0;
+        const z = new Uint8Array(await new Response(new Blob([m]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+        const head = new TextEncoder().encode(JSON.stringify({ fps: 30, w, h, n, ranges: j.ranges }));
+        const tab = new DataView(new ArrayBuffer(4 + 8 * n)); tab.setUint32(0, n, true); for (let i = 0; i < n; i++) { tab.setUint32(4 + 8 * i, 0, true); tab.setUint32(8 + 8 * i, z.length, true); }
+        const pm = new Blob([new TextEncoder().encode("PM1\n"), head, new TextEncoder().encode("\n"), tab.buffer, z]);
+        for (const f of Object.keys(files)) if (f.endsWith(".proxy.mp4")) files[f.replace(".proxy.mp4", ".person.lo.pm")] = pm;
+      }
       if (r.n >= 3 && r.job === "export") { const j = JSON.parse(await files["10 бит/.studio/jobs/" + req + ".json"].text()); files[j.deliver === "device" ? "10 бит/.studio/out/" + req + ".mov" : "10 бит/" + j.name + "-10bit.mov"] = new Blob([new Uint8Array(1000)]); }
       return { phase: ["queued", "setup", "work", "done"][Math.min(3, r.n)] };
     },

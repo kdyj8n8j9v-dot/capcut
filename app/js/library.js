@@ -133,13 +133,14 @@ export function openMegaPicker({ onPick }) {
 }
 
 // Окно «Наложение»: что положить поверх основного видео.
-export function openOverlayPicker({ onImage, onVideo }) {
+export function openOverlayPicker({ onImage, onVideo, onShape, shapes }) {
   const file = h("input", { type: "file", accept: "image/*,video/*", hidden: true, onchange: fromDevice });
   const list = h("div.list");
   let items = null, error = null, q = "";
   const body = h("div.lib", {},
     h("button.item.accent", { onclick: () => file.click() }, icon("photo"), h("span.item-main", {}, h("b", {}, "Фото или видео с этого устройства"), h("small", {}, "Копия сама загрузится в MEGA — её возьмёт сборщик.")), file),
     h("button.item.accent", { onclick: () => { s.close(); openLibrary({ onPick: (recs) => recs.forEach(onVideo) }); } }, icon("film"), h("span.item-main", {}, h("b", {}, "Видео из MEGA"), h("small", {}, "Из папки «Исходники»."))),
+    onShape ? [h("div.sec", {}, h("span", {}, "Линии и стрелки")), h("div.seg.shapes", {}, (shapes || []).map(([k, n]) => h("button", { "data-shape": k, onclick: () => { s.close(); onShape(k); } }, n)))] : null,
     h("div.sec", {}, h("span", {}, "Для монтажа ПАК · картинки и стикеры"), h("button.link", { onclick: () => load(true) }, "Обновить")),
     list);
   const s = sheet("Наложение", body, { wide: true, onclose: () => off() });

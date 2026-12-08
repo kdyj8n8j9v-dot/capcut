@@ -19,7 +19,15 @@ const cv = createCanvas(W, b.h), ctx = cv.getContext("2d");
 const ff = spawn("ffmpeg", ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${b.h}`, "-r", fpsS, "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", out], { stdio: ["pipe", "inherit", "inherit"] });
 const done = new Promise((res, rej) => ff.on("close", (c) => c ? rej(new Error("ffmpeg " + c)) : res()));
 const blank = Buffer.alloc(W * b.h * 4);
-const normal = overlays.filter((o) => !blendOf(o.blend));
+const normal = overlays.filter((o) => !blendOf(o.blend) && !o.behind);
+// «За человеком»: такие наложения — свой слой во весь кадр с прозрачностью; render.py кладёт его на видео, а поверх — человека
+// из кадра по маске (worker/person.py). Так рисунок уходит за голову и руки.
+const behindList = overlays.filter((o) => o.behind && !blendOf(o.blend));
+const BH = behindList.length ? (() => {
+  const c = createCanvas(W, H), x = c.getContext("2d"), f = out.replace(/\.mov$/, "") + ".behind.mov";
+  const p = spawn("ffmpeg", ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", fpsS, "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", f], { stdio: ["pipe", "inherit", "inherit"] });
+  return { c, x, f, p, done: new Promise((res, rej) => p.on("close", (k) => k ? rej(new Error("ffmpeg " + k)) : res())), empty: Buffer.alloc(W * H * 4) };
+})() : null;
 // смешивание: по слою на режим, весь кадр, без прозрачности (залит нейтральным цветом режима) — render.py смешивает его с видео (ffmpeg blend)
 const modes = blendModes(overlays, effects), bl = modes.map((m) => {
   const c = createCanvas(W, H), x = c.getContext("2d"), f = out.replace(/\.mov$/, "") + ".blend-" + m + ".mov";
@@ -76,6 +84,11 @@ for (let n0 = 0; n0 < N; n0++) {
     const g = groups.get(L.m), img = g ? (drawBlend(L.x, W, H, n / fps, L.m, g, (list) => drawOverlays(L.x, W, H, n / fps, list, src, make)), Buffer.from(L.x.getImageData(0, 0, W, H).data.buffer)) : L.empty;
     if (!L.p.stdin.write(img)) await new Promise((r) => L.p.stdin.once("drain", r));
   }
+  if (BH) {
+    BH.x.clearRect(0, 0, W, H);
+    const img = drawOverlays(BH.x, W, H, n / fps, behindList, src, make) ? Buffer.from(BH.x.getImageData(0, 0, W, H).data.buffer) : BH.empty;
+    if (!BH.p.stdin.write(img)) await new Promise((r) => BH.p.stdin.once("drain", r));
+  }
   const cO = drawOverlays(ctx, W, H, n / fps, normal, src, make);
   const cT = drawTransitions(ctx, W, H, n / fps, transitions);   // переход закрывает видео и наложения, но не текст
   const cE = drawEffects(ctx, W, H, n / fps, effects, make, true);   // виньетка, зерно, полосы — под текстом
@@ -87,8 +100,10 @@ for (let n0 = 0; n0 < N; n0++) {
 }
 ff.stdin.end();
 for (const L of bl) L.p.stdin.end();
+if (BH) BH.p.stdin.end();
 for (const f of srcs.values()) if (f && f.close) f.close();   // видео-наложения, которые шли до конца ролика
 await done;
 for (const L of bl) await L.done;
-console.log(JSON.stringify({ ...b, blend: bl.map((L) => ({ mode: blendOf(L.m)[3], file: L.f })) }));
+if (BH) await BH.done;
+console.log(JSON.stringify({ ...b, blend: bl.map((L) => ({ mode: blendOf(L.m)[3], file: L.f })), ...(BH ? { behind: BH.f } : {}) }));
 process.exit(0);   // ничего не должно держать сборку

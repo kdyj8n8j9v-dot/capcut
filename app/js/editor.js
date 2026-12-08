@@ -2,8 +2,8 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs } from "./media.js";
-import { drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP } from "./overlays.mjs";
+import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons } from "./media.js";
+import { drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES } from "./subs.mjs";
 import { useFont, packFonts } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
@@ -11,7 +11,7 @@ import { FONTS as SUB_FONTS } from "./subs.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
-import { EFFECTS, FX_GROUPS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT } from "./effects.mjs";
+import { EFFECTS, FX_GROUPS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT, FADE_FX } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
 import { openExport, buildJob } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
@@ -19,7 +19,7 @@ import { favStar, favSort, easePicker, mine } from "./fav.js";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
 import { openFast, Stream } from "./fastplay.mjs";
-import { frameAt, keyAt, addKey, splitKeys, keyedAt, objKeyAt, addObjKey, OV_KEYS, TXT_KEYS, KEY_CURVES, CLOUD_KEYS, SND_KEYS } from "./keys.mjs";
+import { frameAt, keyAt, addKey, splitKeys, keyedAt, objKeyAt, addObjKey, OV_KEYS, TXT_KEYS, KEY_CURVES, CLOUD_KEYS, SND_KEYS, MASK_KEYS, camAt, withCam, CAM0, KEY_PROPS } from "./keys.mjs";
 
 export const FORMATS = {
   "9:16": { w: 2160, h: 3840, label: "Вертикальное", hint: "Reels, Shorts, TikTok" },
@@ -344,6 +344,7 @@ export async function openEditor(P, onExit) {
   async function loadAll() {
     await Promise.all(Object.keys(P.media).map(video));
     P.overlays.forEach(loadOv); P.sounds.forEach(loadSnd);
+    for (const o of P.overlays) if (o.behind) for (const k of Object.keys(personRanges(o))) personOf(k, P.media[k]?.name, draw).then(() => alive && draw()).catch(() => {});
     layout(); seek(t);
     restoreMissing().then(checkProject);
   }
@@ -399,6 +400,48 @@ export async function openEditor(P, onExit) {
     r.url = url; r.ok = false; r.v.src = url; r.fast = null; loadFast(k, r);
   }
 
+  // «За человеком»: поверх наложений — человек из готового кадра (холст превью) по его маске (worker/person.py; та же
+  // геометрия кадра, что у видео: размер, сдвиг, поворот, ключи, стабилизация)
+  let cutCv = null;
+  function personCut(c2, loc, rec, fr) {
+    if (!loc || !rec || !rec.ok) return;
+    const pm = persons.get(loc.clip.media); if (!pm) return;
+    const ts = playing && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local), m = pm.peek(pm.index(ts));
+    if (!m) return;
+    const W = over.width, H = over.height, o = out();
+    if (!cutCv) cutCv = document.createElement("canvas");
+    if (cutCv.width !== W || cutCv.height !== H) { cutCv.width = W; cutCv.height = H; }
+    const g = cutCv.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "copy"; g.drawImage(canvas, 0, 0, W, H);
+    const [x0, y0] = srcToView(fr, rec.w, rec.h, o, 0, 0), [x1, y1] = srcToView(fr, rec.w, rec.h, o, 1, 0), [x2, y2] = srcToView(fr, rec.w, rec.h, o, 0, 1);
+    g.globalCompositeOperation = "destination-in";
+    g.setTransform((x1 - x0) * W, (y1 - y0) * H, (x2 - x0) * W, (y2 - y0) * H, x0 * W, y0 * H); g.drawImage(m, 0, 0, 1, 1);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over";
+    c2.drawImage(cutCv, 0, 0);
+  }
+  // места исходников под наложением (секунды каждого файла) — для задания «вырезать человека»
+  function personRanges(o) {
+    const r = {};
+    P.clips.forEach((c, i) => {
+      const s0 = startOf(i), e0 = s0 + len(c), a = Math.max(o.start, s0), b = Math.min(o.end, e0);
+      if (b <= a) return;
+      const sa = srcAt(c, a - s0), sb = srcAt(c, b - s0);
+      (r[c.media] ||= []).push([Math.round(Math.min(sa, sb) * 100) / 100, Math.round(Math.max(sa, sb) * 100) / 100]);
+    });
+    return r;
+  }
+  const covered = (pm, rs) => rs.every(([a, b]) => pm.ranges.some(([x, y]) => x <= a + 0.05 && y >= b - 0.05));
+  async function ensurePerson(o) {
+    for (const [k, rs] of Object.entries(personRanges(o))) {
+      const name = P.media[k]?.name;
+      let pm = await personOf(k, name, () => alive && draw()).catch(() => null);
+      if (pm && covered(pm, rs)) continue;
+      const all = [...(pm ? pm.ranges : []), ...P.overlays.filter((x) => x.behind).flatMap((x) => personRanges(x)[k] || [])];
+      try { pm = await requestPerson(k, name, all, () => alive && draw()); if (pm) { persons.set(k, pm); draw(); } } catch (e) { if (alive) toast(e.message, 5000); }
+    }
+    if (alive) { draw(); renderPanel(); }
+  }
+
   function draw() {
     if (!R || !alive) return;
     const loc = locate(t), rec = loc && vids.get(loc.clip.media);
@@ -408,8 +451,8 @@ export async function openEditor(P, onExit) {
     // наплыв: второй клип смешивается с первым (его видео играет одновременно)
     const mx = loc && mixAt(t), eb = mx && mx.i === loc.i ? mixEl(mx) : null;
     const mix = eb && eb.ok ? { video: eb.v, sw: eb.w, sh: eb.h, fr: frameAt(mx.b, mx.localB), frame: playing && eb.v.__mt != null ? eb.v.__f : null, w: mx.w } : null;
-    if (mix) mix.fr = withFx(mix.fr, P.effects, t);
-    let fr = loc && withFx(frameAt(loc.clip, loc.local), P.effects, t);   // «Тряска», «Наезд-рывок»
+    if (mix) mix.fr = withCam(withFx(mix.fr, P.effects, t), P.cam, t);
+    let fr = loc && withCam(withFx(frameAt(loc.clip, loc.local), P.effects, t), P.cam, t);   // «Тряска», «Наезд-рывок»; движение всего ролика
     const st = loc && !stabCompare && loc.clip.stab && loc.clip.stab !== "off" && stabCorr(stabSrc(loc.clip), loc.clip.stab, stabOpt(loc.clip));
     if (st) fr = { ...fr, stab: stabAt(st, playing && rec && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local)) };   // стабилизация — по показанному кадру
     const px = P.effects.length ? pfxAt(P.effects, t) : null;   // размытие, глитч, Ч/Б, зеркало… — по точкам кадра
@@ -428,7 +471,9 @@ export async function openEditor(P, onExit) {
       const b = blendCv(m), bx = b.getContext("2d"); b.hidden = false;
       drawBlend(bx, b.width, b.height, t, m, g, (list) => drawOverlays(bx, b.width, b.height, t, list, ovSource, makeCv, newCv));
     }
-    drawOverlays(c2, over.width, over.height, t, P.overlays.filter((o) => !blendOf(o.blend)), ovSource, makeCv, newCv);
+    const plain = P.overlays.filter((o) => !blendOf(o.blend)), behind = plain.filter((o) => o.behind && t >= o.start && t < o.end);
+    if (behind.length) { drawOverlays(c2, over.width, over.height, t, behind, ovSource, makeCv, newCv); personCut(c2, loc, rec, fr); }   // «за человеком»
+    drawOverlays(c2, over.width, over.height, t, behind.length ? plain.filter((o) => !o.behind) : plain, ovSource, makeCv, newCv);
     drawTransitions(c2, over.width, over.height, t, trList());
     if (P.effects.length) drawEffects(c2, over.width, over.height, t, P.effects, newCv, true);
     drawClouds(c2, over.width, over.height, t, P.clouds);
@@ -711,12 +756,13 @@ export async function openEditor(P, onExit) {
   const ovVids = new Map(), ovImgs = new Map(), pool = [];
   const newCv = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
   const makeCv = (w, h) => { const c = pool[poolN] ||= document.createElement("canvas"); poolN++; c.width = w; c.height = h; return c; };
-  const ovSize = (o) => { if (o.kind === "video") { const r = ovVids.get(o.id); return r && r.ok ? { w: r.w, h: r.h } : P.media[o.media] || null; } return P.images[o.image] || null; };
+  const ovSize = (o) => { if (o.kind === "shape") return shapeSize(o); if (o.kind === "video") { const r = ovVids.get(o.id); return r && r.ok ? { w: r.w, h: r.h } : P.media[o.media] || null; } return P.images[o.image] || null; };
   function ovSource(o) {
     if (o.kind === "video") { const r = ovVids.get(o.id); return r && r.ok ? { img: r.v, w: r.w, h: r.h } : null; }
     const r = ovImgs.get(o.image); return r && r.img ? r : null;
   }
   async function loadOv(o) {
+    if (o.kind === "shape") return;   // фигура рисуется сама
     if (o.kind === "video") {
       if (ovVids.has(o.id)) return;
       const r = { v: null, ok: false, w: 0, h: 0 }; ovVids.set(o.id, r);
@@ -771,14 +817,24 @@ export async function openEditor(P, onExit) {
     placeOverlay({ id: uid(), kind: "video", media: rec.key, from: 0, start: 0, end: rec.dur, ...OV_DEFAULT, scale: 0.5, radius: 0.15 });
   }
   function removeOverlay() { begin(); P.overlays = P.overlays.filter((o) => o.id !== ovSel); const r = ovVids.get(ovSel); if (r && r.v) { r.v.src = ""; r.v.remove(); } ovVids.delete(ovSel); ovSel = null; layoutOvs(); draw(); renderPanel(); syncBar(); save(); }
-  const ovName = (o) => (o.kind === "video" ? P.media[o.media]?.name : P.images[o.image]?.name) || "Наложение";
+  const ovName = (o) => (o.kind === "shape" ? (SHAPES.find(([k]) => k === (o.shape || SHAPE_DEFAULT.shape)) || [, "Фигура"])[1] : o.kind === "video" ? P.media[o.media]?.name : P.images[o.image]?.name) || "Наложение";
+  // векторная фигура (линия, стрелка, пунктир, кривая) — наложение со своим цветом и прорисовкой
+  function addShape(shape) {
+    begin(); pause();
+    const tot = total(), start = Math.max(0, Math.min(t, tot - 0.3)), o = { id: uid(), kind: "shape", ...SHAPE_DEFAULT, shape, start, end: Math.min(tot, start + 3), x: 0.5, y: 0.45, rot: shape.startsWith("curve") ? 0 : -20, layer: 0 };
+    o.layer = Math.max(0, ...P.overlays.filter((x) => x.start < o.end && x.end > o.start).map((x) => (x.layer | 0) + 1));
+    clearObjSel("overlay"); ovTab = 0; objView = "o-view"; P.overlays.push(o); ovSel = o.id;
+    if (panel !== "overlay") { panel = "overlay"; requestAnimationFrame(fit); }
+    layoutOvs(); draw(); renderPanel(); syncBar(); save();
+    if (!playing && o.draw > 0) { stopAt = Math.min(o.end, start + o.draw + 0.4); play(); }   // сразу показать прорисовку
+  }
   function layoutOvs() {
     ovRow.style.width = total() * pps + "px"; ovRow.hidden = !P.overlays.length;
     const n = Math.max(0, ...P.overlays.map((o) => (o.layer | 0) + 1));
     ovRow.replaceChildren(...Array.from({ length: n }, (_, k) => h("div.orow", {}, P.overlays.filter((o) => (o.layer | 0) === n - 1 - k).map((o) => {
       const r = o.kind === "image" ? ovImgs.get(o.image) : null;
       return h("div.ov" + (o.id === ovSel ? ".sel" : "") + (o.kind === "video" ? ".vid" : ""), { "data-id": o.id, style: { left: o.start * pps + "px", width: Math.max(8, (o.end - o.start) * pps - 2) + "px", ...(r && r.img ? { backgroundImage: `url(${r.img.src})` } : {}) } },
-        h("span", {}, icon(o.kind === "video" ? "film" : "photo", 12), ovName(o)), h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }),
+        h("span", {}, icon(o.kind === "video" ? "film" : o.kind === "shape" ? "arrow" : "photo", 12), ovName(o)), h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }),
         ...(o.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })));
     }))));
     autoTl(); reveal(ovRow.querySelector(".ov.sel"));
@@ -1516,7 +1572,7 @@ export async function openEditor(P, onExit) {
     requestAnimationFrame(frame);
     return box;
   }
-  function pickOverlay() { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo }); }
+  function pickOverlay() { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES }); }
   // «Копия» выбранного текста, наложения, звука, облака, эффекта: встаёт сразу после него (или на свободный ряд)
   function copyObj() {
     const kinds = { text: [P.texts, txtSel], overlay: [P.overlays, ovSel], sound: [P.sounds, sndSel], cloud: [P.clouds, cloudSel], fx: [P.effects, fxSel] };
@@ -1710,6 +1766,23 @@ export async function openEditor(P, onExit) {
   }
   // окно открывается сверху, когда сменилось, что настраиваем (иначе прокрутка от списка эффектов прятала ползунки)
   let panelKey = "";
+  // движение всего ролика (P.cam): ключи по времени ролика — наезд и сдвиг идут через склейки, поверх кадра клипов
+  function camBox() {
+    const cam = P.cam || [], here = cam.find((k) => Math.abs(k.t - t) < 0.04) || null, now = camAt(cam, t);
+    const edit = () => { let k = cam.find((x) => Math.abs(x.t - t) < 0.04); if (!k) { k = { t: Math.round(t * 1000) / 1000, ...now }; P.cam = [...cam, k].sort((a, b) => a.t - b.t); } return k; };
+    const csl = (label, key, opt) => slider(label, () => camAt(P.cam, t)[key], (v) => { edit()[key] = v; }, { def: CAM0[key], ...opt });
+    const K = cam.map((k) => k.t), prev = [...K].reverse().find((x) => x < t - 0.03), next = K.find((x) => x > t + 0.03);
+    return [h("div.sl-top.strong", {}, "Движение всего ролика"),
+      h("p.hint", {}, cam.length ? "Ключи по времени ролика: наезд идёт через склейки, поверх кадра каждого клипа. Переставьте линию и поменяйте — там появится ключ."
+        : "Наезд или сдвиг через несколько клипов сразу: «◆ Ключ ролика», переставьте линию дальше и поменяйте размер — между ключами плавно."),
+      h("div.keys", {},
+        h("button.btn.sm" + (here ? ".primary" : ""), { "data-cam": "add", onclick: () => { if (here) return; begin(); edit(); renderPanel(); draw(); save(); } }, "◆ ", here ? "Ключ ролика здесь" : "Ключ ролика"),
+        h("button.btn.sm", { disabled: !here, onclick: () => { begin(); P.cam = cam.filter((k) => k !== here); if (!P.cam.length) delete P.cam; renderPanel(); draw(); save(); } }, "Убрать"),
+        h("button.round.sm", { disabled: prev == null, "aria-label": "Предыдущий ключ ролика", onclick: () => { pause(); seek(prev + 0.001); renderPanel(); } }, "◀"),
+        h("button.round.sm", { disabled: next == null, "aria-label": "Следующий ключ ролика", onclick: () => { pause(); seek(next + 0.001); renderPanel(); } }, "▶")),
+      ...(cam.length ? [csl("Наезд ролика", "scale", { min: 0.5, max: 3 }), csl("Ролик: влево — вправо", "x", { min: -1, max: 1 }), csl("Ролик: вверх — вниз", "y", { min: -1, max: 1 }),
+        csl("Ролик: поворот", "rot", { min: -45, max: 45, step: 0.5, show: (v) => Math.round(v) + "°" }), curveRow(here, cam)] : [])];
+  }
   // кривая от ключа k до следующего (последнему ключу не нужна): «Плавно» — одна кривая через все ключи, «Ровно», «Скачком»
   const curveRow = (k, keys) => k && keys && keys.indexOf(k) < keys.length - 1 ? h("div", {}, h("div.sl-top", {}, "Движение до следующего ключа"),
     h("div.seg.curve", {}, KEY_CURVES.map(([id, n]) => h("button" + ((k.curve || "smooth") === id ? ".on" : ""), { "data-curve": id, onclick: () => { begin(); if (id === "smooth") delete k.curve; else k.curve = id; draw(); renderPanel(); save(); } }, n)))) : null;
@@ -1766,6 +1839,7 @@ export async function openEditor(P, onExit) {
         slider("Вверх — вниз", () => now().y, (v) => fr().y = v),
         slider("Поворот", () => now().rot, (v) => fr().rot = v, { min: -180, max: 180, step: 0.5, show: (v) => Math.round(v) + "°" }),
         h("div.sl-top.strong", {}, "Ключевые кадры"), keyRow, curveRow(here, c.keys),
+        ...camBox(),
         h("p.hint", {}, keyed ? "Между ключами кадр движется одной плавной кривой (не замирает на каждом ключе). Поставьте линию в другое место и поменяйте кадр — там появится новый ключ (◆ на клипе)."
           : "Чтобы кадр двигался (наезд, отъезд, панорама): нажмите «◆ Ключ», переставьте линию и поменяйте размер или положение."));
     } else if (panel === "color") {
@@ -1838,6 +1912,8 @@ export async function openEditor(P, onExit) {
           ...(f.kind === "shot" ? [slider("Место: влево — вправо", () => f.x ?? 0.5, (v) => { f.x = v; }, { min: 0, max: 1, step: 0.01, def: 0.5, show: (v) => Math.round(v * 100) + " %" }),
             slider("Место: вверх — вниз", () => f.y ?? 0.55, (v) => { f.y = v; }, { min: 0, max: 1, step: 0.01, def: 0.55, show: (v) => Math.round(v * 100) + " %" })] : [])),
         ...(f.kind === "shot" ? [h("p.hint", {}, "Поставьте вспышку на дуло ползунками «Место». «Частота (повторов)» больше 1 — очередь выстрелов.")] : []),
+        ...(FADE_FX.has(f.kind) ? [h("div.sliders", {}, slider("Плавный вход и выход", () => f.fade ?? (f.kind === "blur" ? 0.2 : 0.5), (v) => { f.fade = v; }, { min: 0, max: 2, step: 0.05, def: f.kind === "blur" ? 0.2 : 0.5, show: (v) => v.toFixed(2).replace(".", ",") + " с" })),
+          f.kind === "backdrop" ? h("p.hint", {}, "Видео под наложениями темнеет и размывается — наложения (например, спикер в круге) и текст остаются чёткими.") : null] : []),
         h("button.btn.wide", { onclick: () => { const s0 = f.start; pause(); seek(Math.max(0, s0 - 0.3)); stopAt = f.end + 0.2; play(); } }, icon("play", 16), "Посмотреть"),
         // замена — по кнопке, чтобы ползунки «Сила» и «Частота» всегда были на виду
         fxReplace ? h("div.sl-top", {}, "Заменить на") : h("button.btn.wide", { "data-fx-replace": "1", onclick: () => { fxReplace = true; renderPanel(); } }, "Заменить эффект…"),
@@ -2021,10 +2097,11 @@ export async function openEditor(P, onExit) {
       side.replaceChildren(...subsPanel(txtApi).flat(9).filter(Boolean));
     } else if (panel === "overlay") {
       const o = P.overlays.find((x) => x.id === ovSel);
-      const add = h("button.btn.primary.wide", { onclick: () => { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo }); } }, icon("plus", 18), "Добавить наложение здесь");
+      const add = h("button.btn.primary.wide", { onclick: () => { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES }); } }, icon("plus", 18), "Добавить наложение здесь");
       if (!o) return side.replaceChildren(head("Наложение"),
         h("p.hint", {}, "Фото, стикер или видео поверх основного видео — например, картинка-в-картинке, логотип, скриншот. Каждое наложение живёт на своей дорожке: его можно двигать по времени, тянуть за края, поднимать выше других."),
-        add, P.overlays.length ? h("p.hint", {}, "Чтобы изменить наложение, нажмите на него на дорожке внизу или прямо на видео.") : null);
+        add, h("div.sl-top", {}, "Линии и стрелки"), h("div.seg.shapes", {}, SHAPES.map(([k, n]) => h("button", { "data-shape": k, onclick: () => addShape(k) }, n))),
+        P.overlays.length ? h("p.hint", {}, "Чтобы изменить наложение, нажмите на него на дорожке внизу или прямо на видео.") : null);
       const ch = (fn) => { begin(); fn(); layoutOvs(); syncOv(); draw(); renderPanel(); save(); };
       const osl = (label, key, min, max, show, step) => OV_KEYS.includes(key)
         ? slider(label, () => ovNow(o)[key], (v) => { const had = !!objKeyAt(o, t - o.start); ovEdit(o)[key] = v; if (o.keys?.length && !had) layoutOvs(); }, { min, max, step, def: OV_DEFAULT[key], show })   // с ключами — правка в этом месте
@@ -2034,8 +2111,27 @@ export async function openEditor(P, onExit) {
       const sz = ovSize(o) || { w: 1, h: 1 }, fr = out(), cover = Math.max(1, (fr.h / fr.w) * (sz.w / sz.h));
       const maxL = Math.max(0, ...P.overlays.map((x) => x.layer | 0));
       const m = o.mask && o.mask.shape !== "none" ? o.mask : null;
+      // маска с ключами: ползунок правит ключ в этом месте (как у наложения)
+      const maskNow = (ob) => ({ ...MASK_DEFAULT, ...ob.mask, ...(ob.mask.keys?.length ? keyedAt(ob.mask.keys, t - ob.start, MASK_KEYS, { ...MASK_DEFAULT, ...ob.mask }) : {}) });
+      const mslider = (label, key, min, max, def) => slider(label, () => maskNow(o)[key], (v) => { (o.mask.keys?.length && t >= o.start && t < o.end ? addObjKey(o.mask, t - o.start, MASK_KEYS, maskNow(o)) : o.mask)[key] = v; }, { min, max, def });
       let body;
+      const shapeBox = o.kind === "shape" ? [
+        h("div.seg.shapes", {}, SHAPES.map(([k, n]) => h("button" + ((o.shape || SHAPE_DEFAULT.shape) === k ? ".on" : ""), { onclick: () => ch(() => { o.shape = k; }) }, n))),
+        slider("Толщина", () => o.width ?? SHAPE_DEFAULT.width, (v) => { o.width = v; }, { min: 0.002, max: 0.05, step: 0.001, def: SHAPE_DEFAULT.width, show: (v) => Math.round(v * 1000) }),
+        (o.shape || "").startsWith("curve") && slider("Изгиб", () => o.bend ?? SHAPE_DEFAULT.bend, (v) => { o.bend = v; }, { min: -1, max: 1, step: 0.01, def: SHAPE_DEFAULT.bend, show: (v) => Math.round(v * 100) }),
+        slider("Высота рамки", () => o.aspect ?? SHAPE_DEFAULT.aspect, (v) => { o.aspect = v; }, { min: 0.05, max: 1.5, step: 0.01, def: SHAPE_DEFAULT.aspect, show: (v) => Math.round(v * 100) + " %" }),
+        slider("Прорисовка", () => o.draw ?? SHAPE_DEFAULT.draw, (v) => { o.draw = v; }, { min: 0, max: 3, step: 0.05, def: SHAPE_DEFAULT.draw, show: (v) => (v ? v.toFixed(2).replace(".", ",") + " с" : "сразу") }),
+        slider("Свечение", () => o.glow ?? 0, (v) => { o.glow = v; }, { min: 0, max: 1, step: 0.01, def: 0, show: pct }),
+        h("div.sl-top", {}, "Цвет"), colorPicker(() => o.color || SHAPE_DEFAULT.color, (v) => { o.color = v; draw(); save(); }, begin),
+        (o.glow || 0) > 0 && [h("div.sl-top", {}, "Цвет свечения"), colorPicker(() => o.glowColor || SHAPE_DEFAULT.glowColor, (v) => { o.glowColor = v; draw(); save(); }, begin)]] : [];
+      const pmBusy = o.behind && Object.keys(personRanges(o)).some((k) => busyOf(k)?.text === "Вырезаю человека");
+      const pmMiss = o.behind && !pmBusy && Object.entries(personRanges(o)).some(([k, rs]) => !persons.get(k) || !covered(persons.get(k), rs));
+      const behindBox = [h("button.check" + (o.behind ? ".on" : ""), { "data-behind": "1", onclick: () => { ch(() => { if (o.behind) delete o.behind; else o.behind = true; }); if (o.behind) ensurePerson(o); } },
+          h("i", {}, o.behind ? icon("check", 14) : null), "За человеком (рисунок уходит за голову и руки)"),
+        o.behind && h("p.hint", {}, pmBusy ? "Сборщик вырезает человека нейросетью — пару минут на минуту видео. Можно работать дальше."
+          : pmMiss ? h("span", {}, "Маски человека для этого места ещё нет. ", h("button.link", { onclick: () => ensurePerson(o) }, "Вырезать человека")) : "Человек из кадра — поверх рисунка; в превью маска уменьшенная, в готовом видео — точная.")];
       if (ovTab === 0) body = [
+        ...shapeBox, ...behindBox,
         h("p.hint", {}, "Двигайте пальцем прямо на видео, двумя пальцами — размер и поворот."),
         h("div.seg", {}, h("button", { onclick: () => ch(() => Object.assign(o, { x: 0.5, y: 0.5, scale: Math.round(cover * 100) / 100, rot: 0 })) }, "На весь кадр"),
           h("button", { onclick: () => ch(() => Object.assign(o, { x: 0.5, y: 0.5 })) }, "По центру")),
@@ -2057,12 +2153,20 @@ export async function openEditor(P, onExit) {
       else body = [
         h("p.hint", {}, "Оставляет видимой только часть наложения, края можно растушевать."),
         tiles(MASK_SHAPES, m ? m.shape : "none", (k) => ch(() => { if (k === "none") delete o.mask; else o.mask = { ...MASK_DEFAULT, w: 0.9, h: 0.9, ...(o.mask || {}), shape: k }; })),
-        ...(m ? [slider("Ширина", () => o.mask.w, (v) => { o.mask.w = v; }, { min: 0.05, max: 1.5, def: 0.9 }), slider("Высота", () => o.mask.h, (v) => { o.mask.h = v; }, { min: 0.03, max: 1.5, def: 0.9 }),
+        ...(m ? [mslider("Ширина", "w", 0.05, 1.5, 0.9), mslider("Высота", "h", 0.03, 1.5, 0.9), mslider("Место: влево — вправо", "x", 0, 1, 0.5), mslider("Место: вверх — вниз", "y", 0, 1, 0.5),
           slider("Растушёвка края", () => o.mask.feather, (v) => { o.mask.feather = v; }, { min: 0, max: 0.5, def: MASK_DEFAULT.feather }),
           slider("Поворот маски", () => o.mask.rot, (v) => { o.mask.rot = v; }, { min: -180, max: 180, step: 1, def: 0, show: (v) => Math.round(v) + "°" }),
-          h("button.check" + (m.invert ? ".on" : ""), { onclick: () => ch(() => { o.mask.invert = !m.invert; }) }, h("i", {}, m.invert ? icon("check", 14) : null), "Наоборот: убрать то, что внутри")] : [])];
+          h("button.check" + (m.invert ? ".on" : ""), { onclick: () => ch(() => { o.mask.invert = !m.invert; }) }, h("i", {}, m.invert ? icon("check", 14) : null), "Наоборот: убрать то, что внутри"),
+          h("div.keys", {}, h("button.btn.sm" + (objKeyAt(o.mask, t - o.start) ? ".primary" : ""), { "data-maskkey": "add", onclick: () => { if (t < o.start || t >= o.end) return toast("Поставьте линию на это наложение"); begin(); addObjKey(o.mask, t - o.start, MASK_KEYS, maskNow(o)); layoutOvs(); draw(); renderPanel(); save(); } }, "◆ ", objKeyAt(o.mask, t - o.start) ? "Ключ маски здесь" : "Ключ маски"),
+            h("button.btn.sm", { disabled: !objKeyAt(o.mask, t - o.start), onclick: () => { begin(); o.mask.keys = o.mask.keys.filter((k) => k !== objKeyAt(o.mask, t - o.start)); if (!o.mask.keys.length) delete o.mask.keys; draw(); renderPanel(); save(); } }, "Убрать")),
+          h("p.hint", {}, o.mask.keys?.length ? "Маска движется по ключам: переставьте линию и поменяйте размер или место — там появится ключ." : "Чтобы маска росла или ехала: «◆ Ключ маски», потом переставьте линию и поменяйте её размер или место."),
+          curveRow(objKeyAt(o.mask, t - o.start), o.mask.keys)] : []),
+        h("div.sl-top.strong", {}, "Обводка и тень"),
+        slider("Обводка", () => o.ring ?? 0, (v) => { o.ring = v; }, { min: 0, max: 0.08, step: 0.001, def: 0, show: (v) => Math.round(v * 1000) }),
+        (o.ring || 0) > 0 && colorPicker(() => o.ringColor || "#ffffff", (v) => { o.ringColor = v; draw(); save(); }, begin),
+        slider("Тень", () => o.shadow ?? 0, (v) => { o.shadow = v; }, { min: 0, max: 1, step: 0.01, def: 0, show: (v) => Math.round(v * 100) + " %" })];
       side.replaceChildren(head("Наложение · " + ["Вид", "Анимация", "Маска"][ovTab]),
-        h("div.ov-name", {}, icon(o.kind === "video" ? "film" : "photo", 16), h("span", {}, ovName(o))),
+        h("div.ov-name", {}, icon(o.kind === "video" ? "film" : o.kind === "shape" ? "arrow" : "photo", 16), h("span", {}, ovName(o))),
         h("div.sliders", {}, body.filter(Boolean)));
     } else if (panel === "cloud") {
       const c = P.clouds.find((x) => x.id === cloudSel);
@@ -2486,7 +2590,7 @@ export async function openEditor(P, onExit) {
     if (!alive) return window.removeEventListener("studio-job", onJob);
     const { kind, key } = e.detail;
     if (!P.clips.some((c) => c.media === key)) return;
-    toast(kind === "track" ? "Слежение за точкой готово" : "Движение камеры посчитано — стабилизацию можно включить", 4000);
+    toast(kind === "track" ? "Слежение за точкой готово" : kind === "person" ? "Человек вырезан — наложение уходит за него" : "Движение камеры посчитано — стабилизацию можно включить", 4000);
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);

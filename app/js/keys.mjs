@@ -69,6 +69,7 @@ export const keysForJob = (c) => (c.keys || []).map((k) => [Math.round(outAt(c, 
 export const OV_KEYS = ["x", "y", "scale", "rot", "opacity"], TXT_KEYS = ["x", "y", "size"];
 // облако — место, размер, плотность; звук — громкость (подъём музыки на отрезке, плавные спады)
 export const CLOUD_KEYS = ["x", "y", "w", "h", "a"], SND_KEYS = ["volume"];
+export const MASK_KEYS = ["x", "y", "w", "h"];   // маска наложения: место и размер во времени (t — от начала наложения)
 export function keyedAt(keys, tau, props, base) {
   const r = {};
   if (!keys || !keys.length) return r;
@@ -90,3 +91,14 @@ export function addObjKey(obj, tau, props, base) {
   return k;
 }
 const pickProps = (o, props) => { const r = {}; for (const p of props) r[p] = o[p]; return r; };
+
+// Движение всего ролика (P.cam): ключи по времени ролика [{ t, scale, x, y, rot, curve? }] — наезд идёт через склейки
+// (ключи клипа — у каждого клипа свои). Складывается с кадром клипа: размер умножается, сдвиг и поворот прибавляются.
+// Тот же расчёт — render.py process (cam_frame).
+export const CAM0 = { scale: 1, x: 0, y: 0, rot: 0 };
+export const camAt = (cam, t) => (cam && cam.length ? { ...CAM0, ...keyedAt(cam, t, KEY_PROPS, CAM0) } : CAM0);
+export function withCam(fr, cam, t) {
+  if (!fr || !cam || !cam.length) return fr;
+  const c = camAt(cam, t);
+  return { ...fr, scale: (fr.scale ?? 1) * c.scale, x: (fr.x ?? 0) + c.x, y: (fr.y ?? 0) + c.y, rot: (fr.rot ?? 0) + c.rot };
+}

@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . ./cloud.conf
 job=$1; arg=$2
-STUDIO="$OUT/.studio"
+STUDIO="$OUT/.studio"; export STUDIO
 mega_up() { mega-mkdir -p "$2" 2>/dev/null || true; mega-put -c "$1" "$2/" >/dev/null; echo "  ✓ $(basename "$1") → $2"; }
 
 case "$job" in
@@ -87,6 +87,35 @@ PY
     mega-get "$STUDIO/$stem.proxy.mp4" "work/$req.proxy.mp4" >/dev/null || { echo "копии для монтажа ещё нет" >&2; exit 1; }
     python3 worker/track.py "work/$req.proxy.mp4" "work/$req.job.json" "work/$req.track.json"
     mega_up "work/$req.track.json" "$STUDIO/jobs" ;;
+  person)
+    # «За человеком» (единственная функция с ИИ): маска человека по кадрам оригинала (worker/person.py, нейросеть RVM на
+    # процессоре) — только в нужных местах (задание в MEGA «jobs/<номер>.json»: файл и секунды) → «.studio/<имя>.person[.lo].pm»
+    req="$arg"; case "$req" in *[!A-Za-z0-9]*|"") echo "плохой номер задания" >&2; exit 2 ;; esac
+    bash scripts/cloud.sh status >/dev/null
+    if [ "$req" = selftest ]; then   # проверка: 2 с первого файла из IN, ничего не загружается
+      first=$(bash scripts/cloud.sh list | python3 worker/find.py "*"); echo "::add-mask::$first"; echo "::add-mask::${first%.*}"
+      python3 -c "import onnxruntime" 2>/dev/null || pip install -q onnxruntime >/dev/null
+      mkdir -p originals work; mega-get "$IN/$first" originals/ >/dev/null
+      echo '{"ranges": [[1, 3]]}' > work/st.job.json; t0=$SECONDS
+      python3 worker/person.py "originals/$first" work/st.job.json work/st
+      python3 -c "
+import sys; sys.path.insert(0, '.'); import render as R, numpy as np
+pm = R.PersonMatte('work/st.person.pm'); ms = [pm.at(1.2 + k * 0.4) for k in range(4)]
+print('маска: кадр', pm.w, 'x', pm.h, '; доля человека в кадрах:', [round(float((m > 128).mean()), 3) if m is not None else None for m in ms])"
+      echo "  ✓ вырезание человека работает: $((SECONDS - t0)) с на 2 с видео"; exit 0
+    fi
+    mkdir -p work; mega-get "$STUDIO/jobs/$req.json" "work/$req.job.json" >/dev/null || { echo "задание не найдено в MEGA" >&2; exit 1; }
+    f=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["file"])' "work/$req.job.json")
+    name=$(bash scripts/cloud.sh list | python3 worker/find.py "$f"); [ -n "$name" ] || { echo "в MEGA «$IN» нет такого файла" >&2; exit 1; }
+    echo "::add-mask::$name"; echo "::add-mask::${name%.*}"; stem="${name%.*}"
+    python3 -c "import onnxruntime" 2>/dev/null || pip install -q onnxruntime >/dev/null
+    mkdir -p originals; [ -f "originals/$name" ] || mega-get "$IN/$name" originals/ >/dev/null
+    python3 worker/person.py "originals/$name" "work/$req.job.json" "work/$req"
+    mega_up "work/$req.person.pm" "$STUDIO/jobs"; mega_up "work/$req.person.lo.pm" "$STUDIO/jobs"
+    mega-rm -f "$STUDIO/$stem.person.pm" "$STUDIO/$stem.person.lo.pm" >/dev/null 2>&1 || true
+    mega-cp "$STUDIO/jobs/$req.person.pm" "$STUDIO/$stem.person.pm" >/dev/null && mega-cp "$STUDIO/jobs/$req.person.lo.pm" "$STUDIO/$stem.person.lo.pm" >/dev/null
+    mega-rm -f "$STUDIO/jobs/$req.person.pm" "$STUDIO/jobs/$req.person.lo.pm" >/dev/null 2>&1 || true
+    echo "  ✓ маска человека готова" ;;
   motion)
     # стабилизация для клипа, подготовленного раньше: движение камеры по готовой копии (оригинал не нужен, ~1 мин)
     arg=$(bash scripts/cloud.sh list | python3 worker/find.py "$arg")
@@ -165,6 +194,16 @@ for i, x in enumerate(p.get("sounds") or []):
         x["file"] = local
     else:
         print("звук не скачался — его не будет в видео", file=sys.stderr)
+# «за человеком»: маски человека для клипов (worker/person.py) — из MEGA «.studio/<имя>.person.pm»
+if any(o.get("behind") for o in p.get("overlays") or []):
+    os.makedirs("originals", exist_ok=True)
+    for k, c in p["clips"].items():
+        st = os.path.splitext(c["file"])[0]
+        local = os.path.abspath(f"originals/{st}.person.pm")
+        if os.path.exists(local) or subprocess.run(["mega-get", f"/{os.environ['STUDIO']}/{st}.person.pm", local], capture_output=True).returncode == 0 and os.path.exists(local):
+            c["person"] = f"{st}.person.pm"
+        else:
+            print("маска человека для одного клипа не найдена — «за человеком» там будет обычным наложением", file=sys.stderr)
 p["id"] = sys.argv[3]
 print(json.dumps(p, ensure_ascii=False))
 PY

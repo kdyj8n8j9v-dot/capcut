@@ -50,7 +50,7 @@ def ranges(p, A, Bend):
     total, fps = R.plan(p)
     infos = {k: R.probe(R.clip_path(clips[k])) for k in dict.fromkeys(s["clip"] for s in segs)}
     xk = [round(float(s.get("xfade") or 0) * fps) if i < len(segs) - 1 else 0 for i, s in enumerate(segs)]
-    fxp = [f for f in p.get("effects") or [] if f.get("kind") in R.PFX]
+    fxp = [f for f in p.get("effects") or [] if f.get("kind") in R.PFX or f.get("kind") == "backdrop"]
     trail = any(f.get("kind") == "trail" for f in fxp)
     PRE = 0 if A == 0 else (150 if trail else 12)
     lo = A - PRE
@@ -146,6 +146,8 @@ def rebase(p, offs, names, probes, fps):
     for k, c in q["clips"].items():
         if k in names:
             c["file"] = names[k]
+            if c.get("person"):
+                c["person"], c["off"] = names[k].replace(".mov", ".person.pm"), offs.get(k, 0.0)
     for seg in q["timeline"]:
         off = offs.get(seg["clip"], 0.0)
         if not off:
@@ -190,6 +192,8 @@ def main(project, K, outdir):
                 offs[k] = cut(R.clip_path(clips[k]), a, b, d / "originals" / name, durs[k])
             names[k] = name
             total += (d / "originals" / name).stat().st_size
+            if clips[k].get("person") and (R.ORIG / clips[k]["person"]).exists():   # маска человека — целиком (она маленькая), время — через «off»
+                shutil.copyfile(R.ORIG / clips[k]["person"], d / "originals" / f"c_{k}.person.pm")
         (d / "work" / "project.json").write_text(json.dumps(rebase(p, offs, names, probes, fps), ensure_ascii=False))
         sizes.append(total)
     full = sum(R.clip_path(clips[k]).stat().st_size for k in used)

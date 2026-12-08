@@ -25,6 +25,6 @@
   `trackMotion`/`trackCorr` (объект ставится в цель с учётом поворота и увеличения; не хватает краёв — мягче, а не слабее); точка/рамка пальцем; «Как штатив» (`lock`). Фоновые задачи `runJob`/`resumeJobs` (media.js, `settings.bgJobs`) — переживают переход и перезапуск. Эффекты: `rate` (`fxTime`).
   смешивание наложений `o.blend` и «Блик» — холст на режим с нейтральной заливкой: превью CSS mix-blend-mode, сборщик ffmpeg `blend` в RGB.
   Громкость клипа `clip.volume`/`mute` (`cvol`). Свой цвет клипа `clip.grade` (◐, сборщик `own`). Наплыв: `vid2`+`mix`/`xfade`. Тесты: `ONLY=iphone`.
-- Ключевые кадры кадра клипа (11-19): `clip.keys` [{src, scale, x, y, rot, curve}] (12-08: одна кривая через все ключи — pchip `curveAt`/render.py `curve_at`; «Плавно/Ровно/Скачком») — `app/js/keys.mjs` (smoothstep), панель «Кадр»,
+- Ключевые кадры кадра клипа (11-19): `clip.keys` [{src, scale, x, y, rot, curve}] (12-08: одна кривая через все ключи — pchip `curveAt`/render.py `curve_at`; «Плавно/Ровно/Скачком») — `app/js/keys.mjs` (smoothstep), панель «Кадр», 12-08: `P.cam` — движение всего ролика (withCam / render.py), ключи облака, громкости, маски; фигуры `kind:"shape"` (overlays.mjs drawShape), «Подложка»/«Затемнение»; «За человеком» `o.behind` — worker/person.py (RVM, единственный ИИ), job `person`, `.pm` (app/js/person.mjs, render.py PersonMatte).
   ◆ на клипе, кнопки ◆+ ◆− у ▶ (`keyHere`); сборщик — render.py `key_frame`. Ключи наложений (x, y, scale, rot,
   opacity) и текста (x, y, size): `obj.keys` [{t,…}] → `keyedAt` в overlays.mjs/subs.mjs (и у сборщика).

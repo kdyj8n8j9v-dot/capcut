@@ -662,10 +662,14 @@ def pfx_at(fx, t):
     out, t0 = [], t
     for f0 in fx or []:
         f, t = fx_time(f0, t0)
-        k = f["kind"]
+        k = "blur" if f["kind"] == "backdrop" else f["kind"]   # «Подложка» = размытие + затемнение (смешиванием у worker/subs.mjs)
         if k not in PFX or not (f["start"] <= t < f["end"]):
             continue
         d = 0.05 if k in ("glitch", "rgb") else 0.2
+        if f.get("fade") is not None and f["kind"] in ("backdrop", "dim", "blur"):
+            d = max(0.01, float(f["fade"]))
+        elif f["kind"] == "backdrop":
+            d = 0.5
         a = float(f.get("amount", 1)) * min(1.0, max(0.0, min((t - f["start"]) / d, (f["end"] - t) / d)))
         e = {"kind": k, "a": a}
         if k == "glitch":
@@ -863,6 +867,49 @@ def apply_pfx(img, effects):
     return img
 
 
+class PersonMatte:
+    """маска человека (worker/person.py, формат .pm): кадр по номеру — uint8 h×w или None (там человека нет / не считали)"""
+    def __init__(self, path, off=0.0):
+        import struct
+        b = Path(path).read_bytes()
+        e = b.index(b"\n", 4)
+        h = json.loads(b[4:e])
+        n = struct.unpack("<I", b[e + 1:e + 5])[0]
+        self.tab = struct.unpack(f"<{2 * n}I", b[e + 5:e + 5 + 8 * n])
+        self.base, self.b, self.n = e + 5 + 8 * n, b, n
+        self.fps, self.w, self.h, self.off = float(h["fps"]), int(h["w"]), int(h["h"]), float(off)
+
+    def at(self, ts):
+        """маска в секунду исходника ts (время части + сдвиг куска)"""
+        import zlib
+        i = int(round((ts + self.off) * self.fps))
+        if not 0 <= i < self.n or not self.tab[2 * i + 1]:
+            return None
+        o, ln = self.tab[2 * i], self.tab[2 * i + 1]
+        return np.frombuffer(zlib.decompress(self.b[self.base + o:self.base + o + ln]), np.uint8).reshape(self.h, self.w)
+
+
+PERSON = {"mattes": {}, "spans": [], "out": {}, "fps": 30.0}   # «за человеком»: маски клипов, время наложений, маски кадров ролика
+
+
+def person_out(frame, seg, M, ts, tg, out_w, out_h):
+    """маска человека этого кадра ролика — в точках готового кадра (тем же преобразованием, что и само видео)"""
+    pm = PERSON["mattes"].get(seg.get("clip"))
+    if pm is None or not any(a - 0.05 <= tg < b + 0.05 for a, b in PERSON["spans"]):
+        return
+    m = pm.at(ts)
+    n = int(round(tg * PERSON["fps"]))
+    if m is None:
+        PERSON["out"][n] = None
+        return
+    sh, sw = frame.shape[:2]
+    Mm = np.array(M, np.float64).copy()
+    Mm[0] *= pm.w / sw
+    Mm[1] *= pm.h / sh
+    PERSON["out"][n] = cv2.warpAffine(m.astype(np.float32) / 255.0, Mm, (out_w, out_h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                      borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+
 def stab_matrix(m, st, ts, w, h):
     """frame matrix (output px → source px) followed by the stabilization correction at source time ts:
     s = c + R(−a)·(p − c − (dx·w, dy·h)) / k   (same as gl.js FS_FRAME uStab)"""
@@ -908,15 +955,23 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
         if fs != 1 or fx or fy or frr:
             fr = {**fr, "scale": float(fr.get("scale", 1) or 1) * fs, "x": float(fr.get("x", 0) or 0) + fx,
                   "y": float(fr.get("y", 0) or 0) + fy, "rot": float(fr.get("rot", 0) or 0) + frr}
+    if project.get("cam"):   # движение всего ролика (app/js/keys.mjs withCam): ключи по времени ролика, через склейки
+        cm = key_frame(project["cam"], tg)
+        fr = {**fr, "scale": float(fr.get("scale", 1) or 1) * cm["scale"], "x": float(fr.get("x", 0) or 0) + cm["x"],
+              "y": float(fr.get("y", 0) or 0) + cm["y"], "rot": float(fr.get("rot", 0) or 0) + cm["rot"]}
+    ts = (map_src(seg["map"], t) if seg.get("map") else t * spd(seg))   # секунда исходника этого кадра
+    ts = float(seg["freeze"]) if seg.get("freeze") is not None else (seg["out"] - ts if seg.get("reverse") else seg["in"] + ts)
     if seg.get("stab"):   # стабилизация: поправка из приложения (app/js/stab.mjs), после кадра — в точках исходника
-        ts = (map_src(seg["map"], t) if seg.get("map") else t * spd(seg))
-        ts = float(seg["freeze"]) if seg.get("freeze") is not None else (seg["out"] - ts if seg.get("reverse") else seg["in"] + ts)
         Ms = stab_matrix(G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h), seg["stab"], ts, frame.shape[1], frame.shape[0])
+        if PERSON["mattes"]:
+            person_out(frame, seg, Ms, ts, tg, out_w, out_h)
         framed = cv2.warpAffine(frame, Ms, (out_w, out_h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
         if seg["stab"].get("fill"):
             framed = stab_fill(frame, Ms, framed, out_w, out_h)
     else:
         m = G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h)
+        if PERSON["mattes"]:
+            person_out(frame, seg, m, ts, tg, out_w, out_h)
         if frame.shape[:2] == (out_h, out_w) and np.allclose(m, [[1, 0, 0], [0, 1, 0]], atol=1e-9):
             framed = frame   # кадр как есть (тот же размер, без сдвига): перенос без изменений — не тратим 35 мс на кадр
         else:
@@ -971,8 +1026,17 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
     xk = [round(float(s.get("xfade") or 0) * fps) if i < len(segs) - 1 else 0 for i, s in enumerate(segs)]
     total = sum(seg_n(s, fps) for s in segs) - sum(xk)
     own = any(s.get("grade") for s in segs)   # a take with its own colour: colour per frame in process(), no LUT in the encoder
-    fxp = [f for f in project.get("effects") or [] if f.get("kind") in PFX]
+    fxp = [f for f in project.get("effects") or [] if f.get("kind") in PFX or f.get("kind") == "backdrop"]
     own = own or bool(fxp)   # pixel effects come after the colour: colour per frame here too
+    # «за человеком»: наложение под человеком — смешивается здесь же (поверх цвета), поэтому цвет тоже считается здесь
+    PERSON["mattes"].clear(); PERSON["out"].clear(); PERSON["fps"] = float(fps)
+    PERSON["spans"] = [(float(o["start"]), float(o["end"])) for o in project.get("overlays") or [] if o.get("behind")]
+    if PERSON["spans"]:
+        own = True
+        for k, c in clips.items():
+            if c.get("person") and (ORIG / c["person"]).exists():
+                PERSON["mattes"][k] = PersonMatte(ORIG / c["person"], c.get("off", 0.0))
+    BEH = {"r": None, "size": 0}
     trail = {"n": 0, "acc": None}   # «Шлейф»: memory of the previous frames, in film order
     A, Bend = (part if part else (0, total))
     has_trail = any(f.get("kind") == "trail" for f in fxp)
@@ -992,8 +1056,22 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
             else:
                 trail["acc"] = img.astype(np.float32)
         trail["n"] += 1
-        if trail["n"] - 1 < A or trail["n"] - 1 >= Bend:   # разгон или после части — не пишем
-            return 1 if trail["n"] - 1 >= Bend else 0
+        nf = trail["n"] - 1
+        pm = PERSON["out"].pop(nf, None) if PERSON["out"] else None
+        if nf < A or nf >= Bend:   # разгон или после части — не пишем
+            return 1 if nf >= Bend else 0
+        if BEH["r"] is not None:   # «за человеком»: слой наложений под человеком, поверх — человек из кадра по маске
+            buf = BEH["r"].stdout.read(BEH["size"])
+            if len(buf) == BEH["size"]:
+                lay = np.frombuffer(buf, np.uint8).reshape(out_h, out_w, 4)
+                if lay[..., 3].any():
+                    a = lay[..., 3:4].astype(np.float32) / 255.0
+                    base = img.astype(np.float32)
+                    comp = base * (1 - a) + (lay[..., :3].astype(np.float32) / 255.0) * a
+                    if pm is not None:
+                        q = pm[..., None]
+                        comp = comp * (1 - q) + base * q
+                    img = comp
         return write(p, img)
     vf = ("" if own else f"lut3d=file='{cube}':interp=tetrahedral,") + "scale=in_range=pc:out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv422p10le"
     sub_in, vmap = [], ["-map", "0:v", "-vf", vf]
@@ -1021,6 +1099,9 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
         r = subprocess.run(["node", str(ROOT / "worker" / "subs.mjs"), str(pj), str(sub), f"{fps.numerator}/{fps.denominator}",
                             str(out_w), str(out_h), str(nout), str(A)], capture_output=True, text=True, check=True)
         band = json.loads(r.stdout.strip().splitlines()[-1])
+        if band.get("behind"):
+            BEH["size"] = out_w * out_h * 4
+            BEH["r"] = subprocess.Popen(["ffmpeg", "-v", "error", "-i", band["behind"], "-f", "rawvideo", "-pix_fmt", "rgba", "-"], stdout=subprocess.PIPE)
         sub_in = ["-i", str(sub)]
         # blend modes (app/js/effects.mjs): one opaque layer per mode, filled with the mode's neutral colour; mixed with the
         # graded picture in RGB before it becomes 10-bit YUV (same formulas as the preview's CSS mix-blend-mode), under the text layer

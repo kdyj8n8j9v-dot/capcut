@@ -11,8 +11,8 @@ export const EFFECTS = [
   ["kin", "Наезд", "cam"], ["pulse", "Пульс", "cam"], ["zoom", "Наезд-рывок", "cam"], ["shake", "Тряска", "cam"], ["zshake", "Зум-тряска", "cam"], ["kout", "Отъезд", "cam"], ["sway", "Покачивание", "cam"], ["spin", "Вращение", "cam"],
   ["flash", "Вспышка", "light"], ["shot", "Выстрел", "light"], ["flare", "Блик линзы", "light"], ["leak", "Световой блик", "light"], ["strobe", "Стробоскоп", "light"], ["bflash", "Чёрная вспышка", "light"], ["glow", "Сияние", "light"], ["photo", "Фотовспышка", "light"], ["flash2", "Двойная вспышка", "light"], ["cflash", "Цветная вспышка", "light"], ["sweep", "Световая полоса", "light"],
   ["lpulse", "Пульс света", "light"], ["flicker", "Мерцание", "light"], ["bokeh", "Боке", "light"], ["sparkle", "Блёстки", "light"], ["lightning", "Молния", "light"], ["rays", "Лучи света", "light"], ["spot", "Прожектор", "light"],
-  ["out", "В темноту", "fade"], ["in", "Из темноты", "fade"], ["iris", "Диафрагма", "fade"], ["open", "Раскрытие", "fade"], ["tvoff", "Выкл. ТВ", "fade"],
-  ["blur", "Размытие", "blur"], ["zblur", "Зум-размытие", "blur"], ["trail", "Шлейф", "blur"], ["mblur", "Смаз", "blur"], ["dreamy", "Дымка", "blur"],
+  ["dim", "Затемнение", "fade"], ["out", "В темноту", "fade"], ["in", "Из темноты", "fade"], ["iris", "Диафрагма", "fade"], ["open", "Раскрытие", "fade"], ["tvoff", "Выкл. ТВ", "fade"],
+  ["backdrop", "Подложка", "blur"], ["blur", "Размытие", "blur"], ["zblur", "Зум-размытие", "blur"], ["trail", "Шлейф", "blur"], ["mblur", "Смаз", "blur"], ["dreamy", "Дымка", "blur"],
   ["rgb", "RGB-сдвиг", "glitch"], ["glitch", "Глитч", "glitch"], ["vhs", "Помехи VHS", "glitch"], ["pixel", "Пиксели", "glitch"], ["chroma", "Хроматика", "glitch"], ["wave", "Волна", "glitch"],
   ["bw", "Чёрно-белое", "color"], ["warm", "Тёплый свет", "color"], ["cold", "Холодный свет", "color"], ["neg", "Негатив", "color"], ["neon", "Неон-контур", "color"], ["splash", "Цветной акцент", "color"], ["hue", "Радуга", "color"],
   ["duo", "Дуотон", "style"], ["poster", "Постер", "style"], ["halftone", "Полутон", "style"],
@@ -20,11 +20,11 @@ export const EFFECTS = [
   ["bars", "Кино-полосы", "frame"], ["vignette", "Виньетка", "frame"], ["vf", "Видоискатель", "frame"],
   ["mirror", "Зеркало", "mirror"], ["tri", "Три экрана", "mirror"], ["fish", "Рыбий глаз", "mirror"], ["kaleido", "Калейдоскоп", "mirror"], ["quad", "Четыре экрана", "mirror"],
   ["confetti", "Конфетти", "part"], ["hearts", "Сердечки", "part"], ["snow", "Снег", "part"], ["rain", "Дождь", "part"], ["fireworks", "Салют", "part"]];
-export const FX_LEN = { flash: 0.5, shot: 0.35, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1, spin: 0.6, lightning: 1.5, iris: 1, open: 1.2, tvoff: 0.6, mblur: 0.6, chroma: 1,
+export const FX_LEN = { backdrop: 3, dim: 3, flash: 0.5, shot: 0.35, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1, spin: 0.6, lightning: 1.5, iris: 1, open: 1.2, tvoff: 0.6, mblur: 0.6, chroma: 1,
   photo: 0.8, flash2: 0.6, cflash: 1.5, sweep: 1, lpulse: 2, flicker: 1.5 };   // длина по умолчанию, с; остальные — 3 с
 export const fxName = (k) => (EFFECTS.find((x) => x[0] === k) || [, "Эффект"])[1];
 const UNDER = new Set(["vignette", "grain", "bars", "vhs", "old", "snow", "confetti", "sparkle", "hearts", "vf", "spot", "rain", "fireworks"]);   // под текстом; остальные рисующие — поверх всего
-export const FX_BLEND = { leak: "screen", bokeh: "screen", flare: "screen", rays: "screen", sweep: "screen", lpulse: "screen", old: "multiply", warm: "overlay", cold: "overlay" };   // свет и тон — смешиванием
+export const FX_BLEND = { backdrop: "multiply", dim: "multiply", leak: "screen", bokeh: "screen", flare: "screen", rays: "screen", sweep: "screen", lpulse: "screen", old: "multiply", warm: "overlay", cold: "overlay" };   // свет и тон — смешиванием
 
 // режим → [ключ, название, CSS mix-blend-mode, ffmpeg blend, нейтральный цвет, операция холста]
 export const BLENDS = [["normal", "Обычный"], ["screen", "Осветление", "screen", "screen", "#000000", "screen"], ["add", "Добавление", "plus-lighter", "addition", "#000000", "lighter"],
@@ -51,6 +51,9 @@ export function fxTime(f, t) {
 }
 const amt = (f) => f.amount ?? 1;
 const edge = (f, t, d) => clamp(Math.min((t - f.start) / d, (f.end - t) / d), 0, 1);   // плавные края эффекта
+// «Подложка» и «Затемнение» (и «Размытие», если задано f.fade): свой плавный вход и выход, с
+export const FADE_FX = new Set(["backdrop", "dim", "blur"]);
+const fadeOf = (f, d) => (f.fade != null && FADE_FX.has(f.kind) ? Math.max(0.01, +f.fade) : f.kind === "backdrop" || f.kind === "dim" ? 0.5 : d);
 const hs = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };   // «случайное» число 0…1, всегда одно и то же
 const W2 = 2 * Math.PI;
 
@@ -292,8 +295,11 @@ export function drawEffects(ctx, W, H, t0, fx, make, under) {
 // эффекты-свет и тон на холсте своего режима смешивания
 function drawFxBlend(ctx, W, H, t, f) {
   [f, t] = fxTime(f, t);
-  const a = amt(f) * edge(f, t, 0.4), u = t - f.start, R = Math.max(W, H), k = f.kind;
+  const a = amt(f) * edge(f, t, fadeOf(f, 0.4)), u = t - f.start, R = Math.max(W, H), k = f.kind;
   if (a <= 0) return;
+  if (k === "backdrop" || k === "dim") {   // затемнение только видео (под наложениями и текстом): умножение на серый
+    const v = Math.round(255 * clamp(1 - 0.7 * a, 0, 1)); ctx.fillStyle = `rgb(${v},${v},${v})`; ctx.fillRect(0, 0, W, H); return;
+  }
   const spot = (cx, cy, r, col, al) => {
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
     g.addColorStop(0, `rgba(${col},${clamp(al, 0, 1)})`); g.addColorStop(1, `rgba(${col},0)`);
@@ -358,9 +364,10 @@ export function pfxAt(fx, t0) {
   const r = [];
   for (const f0 of fx || []) {
     const [f, t] = fxTime(f0, t0);
-    const id = PFX.indexOf(f.kind);
+    const kind = f.kind === "backdrop" ? "blur" : f.kind;   // «Подложка» = размытие (здесь) + затемнение (смешиванием, drawFxBlend)
+    const id = PFX.indexOf(kind);
     if (id < 0 || !on(f, t)) continue;
-    const a = amt(f) * edge(f, t, f.kind === "glitch" || f.kind === "rgb" ? 0.05 : 0.2), e = { k: id, a, kind: f.kind };
+    const a = amt(f) * edge(f, t, fadeOf(f, kind === "glitch" || kind === "rgb" ? 0.05 : 0.2)), e = { k: id, a, kind };
     if (f.kind === "glitch") {   // полосы сдвигаются, меняются 15 раз в секунду
       const fr = Math.floor(t * 15);
       e.bands = []; for (let i = 0; i < 6; i++) { const b = fr * 7 + i; e.bands.push(hs(b + 0.25) > 0.5 ? [hs(b), 0.02 + 0.08 * hs(b + 0.5), (hs(b + 0.75) - 0.5) * 0.12 * a] : [0, 0, 0]); }

@@ -132,6 +132,37 @@ await page.waitForSelector("[data-miss]", { timeout: 15000 }).catch(() => {});
 const missF = await page.locator('[data-miss=font]').innerText().catch(() => ""), missI = await page.locator('[data-miss=image]').innerText().catch(() => "");
 ok(/Нет Такого Шрифта/.test(missF) && /нет-картинки/.test(missI), "при открытии — список ненайденного: шрифт и картинка");
 await page.waitForTimeout(700); await page.screenshot({ path: "tests/shots/mouse-missing.png" });
+// фигуры: стрелка с прорисовкой — наложение, видна на видео, уходит сборщику
+await page.keyboard.press("Escape").catch(() => {});
+await page.click(".sheet [aria-label=Закрыть]").catch(() => {});
+await page.click("nav.tools:not([hidden]) [data-tool=overlay]").catch(() => {});
+await page.waitForSelector("[data-shape=arrow]", { timeout: 5000 }).catch(() => {});
+await page.click("[data-shape=arrow]").catch(() => {});
+await page.waitForTimeout(1200);
+const sh = await ed(() => { const o = window.__ed.P.overlays.find((x) => x.kind === "shape"); const j = window.__ed.job().overlays || []; return { o: !!o, job: j.some((x) => x.kind === "shape" && x.shape === "arrow") }; });
+ok(sh.o && sh.job && await page.locator(".ov .ic").count() > 0, "стрелка добавляется наложением и уходит сборщику");
+await page.screenshot({ path: "tests/shots/mouse-shape.png" });
+// «За человеком»: галочка → задание сборщику → маска; в превью наложение уходит за человека
+{
+  const before = await ed(() => { const c = document.querySelector("canvas.over"); return c.toDataURL().length; });
+  await ed(() => { const o = window.__ed.P.overlays.find((x) => x.kind === "shape"); o.scale = 1.2; o.width = 0.05; o.y = 0.45; o.draw = 0; });
+  await page.click("[data-behind]");
+  await page.waitForFunction(() => window.__ed.P.overlays.find((x) => x.kind === "shape").behind && document.querySelector(".panel")?.innerText.includes("точная"), null, { timeout: 30000 }).catch(() => {});
+  const st = await ed(() => ({ b: !!window.__ed.P.overlays.find((x) => x.kind === "shape").behind, j: (window.__ed.job().overlays || []).some((x) => x.behind), hint: document.querySelector(".panel")?.innerText.includes("точная") }));
+  ok(st.b && st.j && st.hint, "«За человеком»: галочка, задание сборщику, маска получена, уходит сборщику");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: "tests/shots/mouse-behind.png" });
+}
+// движение всего ролика: ключи по времени ролика (через склейки)
+await ed(() => window.__ed.seek(1)); await page.locator(".clip").first().click(); await page.waitForTimeout(200);
+await page.click("nav.clipbar:not([hidden]) [data-tool=frame]").catch(() => {});
+await page.waitForSelector("[data-cam=add]", { timeout: 5000 }).catch(() => {});
+await page.click("[data-cam=add]").catch(() => {});
+await ed(() => window.__ed.seek(5)); await page.waitForTimeout(200);
+await page.locator('.panel input[aria-label="Наезд ролика"]').fill("1.6").catch(() => {});
+const cam = await ed(() => ({ n: (window.__ed.P.cam || []).length, j: (window.__ed.job().cam || []).length, s: window.__ed.P.cam?.[1]?.scale }));
+ok(cam.n === 2 && cam.j === 2 && Math.abs(cam.s - 1.6) < 0.01, "движение всего ролика: два ключа по времени ролика, уходят сборщику");
+await page.click(".panel-head >> text=Готово").catch(() => {});
 // курсор «⟷» на краю
 const cur = await ed(() => getComputedStyle(document.querySelector(".clip .grip.r")).cursor);
 ok(cur === "ew-resize", "на краю курсор «⟷»");
