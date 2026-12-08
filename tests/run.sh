@@ -6,5 +6,6 @@ curl -s -o /dev/null http://127.0.0.1:8765/app/ || { python3 tests/serve.py 8765
 NODE_PATH=$(npm root -g) node tests/e2e.mjs
 r=$?
 bash tests/parity.sh || r=1   # превью = готовое видео
+NODE_PATH=$(npm root -g) node tests/mousetrim.mjs || r=1   # мышь: края объектов тянутся сразу
 python3 tests/slicetest.py 9 || r=1   # сборка по частям из кусков = из целых файлов
 exit $r

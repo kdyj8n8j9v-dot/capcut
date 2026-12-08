@@ -223,7 +223,7 @@ input.cp-hue::-moz-range-track { height: 14px; border-radius: 7px; background: l
 .layers { display: flex; align-items: center; gap: 6px; margin: 2px 0 8px; font-size: 13px; }
 .layers button { width: 32px; height: 30px; border-radius: 8px; background: var(--s3); font-weight: 600; } .layers button.on { background: var(--accent); color: #fff; }
 .tl-subs .srow { position: relative; height: 26px; margin-bottom: 2px; }
-.sub .g { display: none; position: absolute; top: 0; bottom: 0; width: 16px; background: var(--sel); cursor: ew-resize; touch-action: none; z-index: 1; }
+.sub .g { display: none; position: absolute; top: 0; bottom: 0; width: 16px; background: var(--sel); cursor: ew-resize; touch-action: none; z-index: 1; pointer-events: auto; }
 .sub.one { overflow: visible; touch-action: none; cursor: grab; z-index: 2; } .sub.one .g { display: block; } .sub .g.l { left: -9px; border-radius: 6px 0 0 6px; } .sub .g.r { right: -9px; border-radius: 0 6px 6px 0; }
 .tl-ovs { position: relative; margin-top: 3px; }
 .orow { position: relative; height: 30px; margin-bottom: 2px; }
@@ -381,3 +381,20 @@ textarea.txt { font-size: 17px; }
 /* ползунок, которым управляют стрелками клавиатуры: кружок синий */
 input[type=range].kb-on::-webkit-slider-thumb { background: #0a84ff; }
 input[type=range].kb-on::-moz-range-thumb { background: #0a84ff; }
+
+/* мышь (компьютер, iPad с мышью/трекпадом): край любого объекта на дорожке можно сразу тянуть — без выбора и без окна.
+   Невидимая полоса 8 px внутри края; при наведении — подсветка и курсор «⟷». Пальцем — как прежде (сначала выбрать). */
+@media (any-hover: hover) and (any-pointer: fine) {
+  .ov:not(.sel) .g, .sn:not(.sel) .g, .tx:not(.sel) .g, .cl:not(.sel) .g, .fx:not(.sel) .g, .sub:not(.one) .g,
+  .ed .ov.sel .g, .ed .tx.sel .g, .ed .sn.sel .g, .ed .cl.sel .g, .ed .fx.sel .g {
+    display: block; width: 8px; background: transparent; z-index: 3; cursor: ew-resize; }
+  .ov:not(.sel) .g.l, .sn:not(.sel) .g.l, .tx:not(.sel) .g.l, .cl:not(.sel) .g.l, .fx:not(.sel) .g.l, .sub:not(.one) .g.l { left: 0; }
+  .ov:not(.sel) .g.r, .sn:not(.sel) .g.r, .tx:not(.sel) .g.r, .cl:not(.sel) .g.r, .fx:not(.sel) .g.r, .sub:not(.one) .g.r { right: 0; }
+  .ov .g:hover, .sn .g:hover, .tx .g:hover, .cl .g:hover, .fx .g:hover, .sub .g:hover { background: rgba(255,255,255,.45); }
+  .ed .ov.sel .g, .ed .tx.sel .g, .ed .sn.sel .g, .ed .cl.sel .g, .ed .fx.sel .g { width: 18px; background: var(--sel); }
+  .ov, .sn, .tx, .cl, .fx { cursor: grab; }
+  .clip:not(.sel) .grip { display: block; width: 8px; background: transparent; z-index: 3; }
+  .clip:not(.sel) .grip::after { display: none; }
+  .clip:not(.sel) .grip.l { left: 0; } .clip:not(.sel) .grip.r { right: 0; }
+  .clip .grip:hover { background: rgba(255,255,255,.45); }
+}

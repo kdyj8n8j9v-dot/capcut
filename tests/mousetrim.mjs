@@ -1,0 +1,75 @@
+// Мышь (компьютер, iPad с мышью/трекпадом): края объектов на дорожке тянутся сразу, без выбора и без окна.
+// Запуск: node tests/mousetrim.mjs (сервер tests/serve.py 8765). Контекст без касаний — указатель «мышь».
+import { createRequire } from "module";
+const { chromium } = createRequire(import.meta.url)("playwright");
+import fs from "fs";
+const fake = fs.readFileSync(new URL("./fake.js", import.meta.url), "utf8");
+let failed = 0;
+const ok = (c, name) => { console.log((c ? "  ✓ " : "  ✗ ") + name); if (!c) failed++; };
+const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 1, locale: "ru-RU" });
+const page = await ctx.newPage();
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+await page.addInitScript(fake);
+await page.goto("http://127.0.0.1:8765/app/");
+await page.waitForSelector(".home");
+await page.click(".setup");
+await page.fill("input[type=email]", "me@example.com"); await page.fill('input[placeholder="Пароль MEGA"]', "верный"); await page.click("text=Войти");
+await page.waitForSelector("text=Вход выполнен");
+await page.click("summary"); await page.fill('input[placeholder^="Токен"]', "github_pat_ok"); await page.click("text=Сохранить и проверить");
+await page.waitForSelector("text=Токен сохранён"); await page.click('.sheet [aria-label="Закрыть"]'); await page.waitForTimeout(300);
+await page.click(".card.new"); await page.click(".empty .btn");
+await page.click(".lib [data-from-mega]"); await page.click(".lib .item >> text=Съёмка 1.mov"); await page.click(".lib [data-mega-take]");
+await page.waitForSelector(".lib .badge.on"); await page.click(".lib-foot .btn");
+await page.waitForFunction(() => window.__ed && Math.abs(window.__ed.total() - 8) < 0.2);
+const ed = (f, a) => page.evaluate(f, a);
+const pps = async (sel) => { const b = await page.locator(sel).first().boundingBox(); return b; };
+async function pull(sel, side, dx) {   // взяться мышью за край и потянуть
+  const b = await pps(sel);
+  const x = side === "r" ? b.x + b.width - 3 : b.x + 3, y = b.y + b.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y, { steps: 4 }); await page.mouse.move(x + dx, y, { steps: 4 }); await page.mouse.up();
+  await page.waitForTimeout(150);
+}
+// титр, звук-подобный отрезок (эффект), облако — добавить и снять выбор
+await ed(() => { window.__ed.seek(1); window.__ed.addText(); });
+await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click();
+await page.waitForTimeout(200);
+ok(!(await page.locator(".tx.sel").count()), "титр не выбран");
+const pxs = await ed(() => { const el = document.querySelector(".tx"); const x = window.__ed.P.texts[0]; return el.getBoundingClientRect().width / (x.end - x.start); });
+let e0 = await ed(() => window.__ed.P.texts[0].end);
+await pull(".tx", "r", 80);
+let e1 = await ed(() => window.__ed.P.texts[0].end);
+ok(Math.abs(e1 - e0 - 80 / pxs) < 0.15 && !(await page.locator(".tx.sel").count()), `титр: правый край мышью без выбора (+${(e1 - e0).toFixed(2)} с)`);
+const s0 = await ed(() => window.__ed.P.texts[0].start);
+await pull(".tx", "l", 40);
+ok(Math.abs(await ed(() => window.__ed.P.texts[0].start) - s0 - 40 / pxs) < 0.15, "титр: левый край мышью");
+const m0 = await ed(() => window.__ed.P.texts[0].start), len0 = await ed(() => window.__ed.P.texts[0].end - window.__ed.P.texts[0].start);
+{ const b = await pps(".tx"); await page.mouse.move(b.x + b.width / 2, b.y + 10); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2 - 50, b.y + 10, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(150); }
+ok(await ed(() => window.__ed.P.texts[0].start) < m0 - 0.2 && Math.abs(await ed(() => window.__ed.P.texts[0].end - window.__ed.P.texts[0].start) - len0) < 0.01, "титр: переносится мышью целиком, длина та же");
+await page.locator(".tx").first().click(); await page.waitForTimeout(200);
+ok(await page.locator(".tx.sel").count() === 1, "щелчок мышью по титру по-прежнему выбирает его");
+await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click(); await page.waitForTimeout(200);
+// клип: край без выбора
+const c0 = await ed(() => window.__ed.P.clips[0].out);
+await page.locator(".clip .grip.r").first().scrollIntoViewIfNeeded();   // край длинного клипа — за краем экрана
+{ const b = await page.locator(".clip .grip.r").first().boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 60, y, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200); }
+ok(await ed(() => window.__ed.P.clips[0].out) < c0 - 0.3, "клип: правый край мышью без выбора — стал короче");
+// субтитры: правый край строки мышью, строка не выбрана
+await page.click("nav.tools:not([hidden]) [data-tool=subs]").catch(async () => { await page.click("nav.clipbar [data-tool=back]"); await page.click("nav.tools:not([hidden]) [data-tool=subs]"); });
+await page.click("text=Создать субтитры");
+await page.waitForFunction(() => window.__ed.lines.length > 0);
+await page.click(".panel-head >> text=Готово").catch(() => {});
+await page.waitForTimeout(300);
+const le0 = await ed(() => window.__ed.lines[0].end);
+await page.locator(".sub").first().scrollIntoViewIfNeeded();
+await pull(".sub", "r", 50);
+ok(await ed(() => window.__ed.lines[0].end) > le0 + 0.1 && !(await page.locator(".sub.one").count()), `субтитры: край строки мышью без выбора (${le0.toFixed(2)} → ${(await ed(() => window.__ed.lines[0].end)).toFixed(2)} с)`);
+// курсор «⟷» на краю
+const cur = await ed(() => getComputedStyle(document.querySelector(".clip .grip.r")).cursor);
+ok(cur === "ew-resize", "на краю курсор «⟷»");
+await page.screenshot({ path: "tests/shots/mouse-trim.png" });
+ok(!errors.length, "без ошибок " + errors.join("; "));
+await browser.close();
+process.exit(failed ? 1 : 0);

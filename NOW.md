@@ -11,7 +11,7 @@
   подправкой по rVFC `mediaTime`; скорость видео меняется ≤3 раз/с при расхождении >12 %; дорожка едет через `transform` (`tlMove`);
   видео настоящего размера под холстом (`sizeVids`); лёгкая копия 30 к/с заменяет 4K (`swapLight`). WebCodecs (`fastplay.mjs`) выключен
   (на iPad 1 к/с). «Настройки» → «Замер плавности» (`.hud`). Полный экран — `setFull`. Замер iPad 11-19: время стояло 1 раз/с. Замер кадра: `tests/perf.mjs`.
-- Интерфейс (12-06): как в CapCut — у каждого выбранного объекта своя нижняя строка (`clipBar`, `ctxBars` text/overlay/sound/fx/cloud, `objKind()`),
+- Интерфейс (12-06): как в CapCut — у каждого выбранного объекта своя нижняя строка (`clipBar`, `ctxBars` text/overlay/sound/fx/cloud, `objKind()`), Мышь (12-08, `any-pointer: fine`): край и тело любого объекта/клипа тянутся сразу, без выбора (`tests/mousetrim.mjs`).
   «‹» снимает выбор, «Копия» последней; вкладок внутри текста и наложения нет (кнопки строки); удалить/разрезать — круглые у ▶. Субтитры: ряд
   «Все / Выбранные / Одно слово». Цвет: подпись «Красим …» и ссылка. Скорость (Resolve): `interp` («Авто» по умолчанию — `retime.mjs autoInterp` / render.py `auto_interp`), `shutter`, `pitch`, `reverse`, `freeze`, `P.fps` → `retime_frames`.
   Пресеты цвета `app/js/looks.js` (`P.look`), избранное и «Мои» (свои настройки любой вкладки, `settings.my`, `mine`/`myFor`) — `app/js/fav.js`.

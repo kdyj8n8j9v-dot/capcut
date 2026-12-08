@@ -755,16 +755,16 @@ export async function openEditor(P, onExit) {
   }
   ovRow.addEventListener("click", (e) => { const el = e.target.closest(".ov"); if (!el || ovRow.dataset.drag) return; e.stopPropagation(); selectOverlay(el.dataset.id); });
   ovRow.addEventListener("pointerdown", (e) => {
-    const el = e.target.closest(".ov.sel"); if (!el || e.button > 0) return;
+    const el = e.target.closest(e.pointerType === "mouse" ? ".ov" : ".ov.sel"); if (!el || e.button > 0) return;   // мышью — любой, пальцем — выбранный
     const o = P.overlays.find((x) => x.id === el.dataset.id);
     e.preventDefault(); pause();
     odrag = { o, el, side: e.target.dataset.side || "m", x: e.clientX, s0: o.start, e0: o.end, f0: o.from || 0, id: e.pointerId, moved: false };
-    ovRow.setPointerCapture(e.pointerId);
+    if (odrag.side !== "m" || el.classList.contains("sel")) ovRow.setPointerCapture(e.pointerId);   // щелчок по невыбранному — выбор (захват — когда потянули)
   });
   ovRow.addEventListener("pointermove", (e) => {
     if (!odrag || e.pointerId !== odrag.id) return;
     const d = (e.clientX - odrag.x) / pps, o = odrag.o, tot = total(), len = odrag.e0 - odrag.s0;
-    if (!odrag.moved) { if (Math.abs(e.clientX - odrag.x) < 4) return; odrag.moved = true; begin(); }
+    if (!odrag.moved) { if (Math.abs(e.clientX - odrag.x) < 4) return; odrag.moved = true; begin(); try { ovRow.setPointerCapture(e.pointerId); } catch {} }
     const vid = o.kind === "video", dur = vid ? (P.media[o.media]?.dur || 1e9) : 1e9;
     if (odrag.side === "l") {   // левый край: у видео сдвигается и точка начала в исходнике
       const lo = vid ? Math.max(0, odrag.s0 - odrag.f0) : 0;
@@ -842,16 +842,16 @@ export async function openEditor(P, onExit) {
   }
   sndRow.addEventListener("click", (e) => { const el = e.target.closest(".sn"); if (!el || sndRow.dataset.drag) return; e.stopPropagation(); selectSound(el.dataset.id); });
   sndRow.addEventListener("pointerdown", (e) => {
-    const el = e.target.closest(".sn.sel"); if (!el || e.button > 0) return;
+    const el = e.target.closest(e.pointerType === "mouse" ? ".sn" : ".sn.sel"); if (!el || e.button > 0) return;   // мышью — любой, пальцем — выбранный
     const x = P.sounds.find((y) => y.id === el.dataset.id);
     e.preventDefault(); pause();
     sdragS = { x, el, side: e.target.dataset.side || "m", px: e.clientX, s0: x.start, e0: x.end, f0: x.from || 0, id: e.pointerId, moved: false };
-    sndRow.setPointerCapture(e.pointerId);
+    if (sdragS.side !== "m" || el.classList.contains("sel")) sndRow.setPointerCapture(e.pointerId);
   });
   sndRow.addEventListener("pointermove", (e) => {
     const g = sdragS; if (!g || e.pointerId !== g.id) return;
     const d = (e.clientX - g.px) / pps, x = g.x, tot = total(), len = g.e0 - g.s0, dur = P.audios[x.audio]?.dur || 1e9;
-    if (!g.moved) { if (Math.abs(e.clientX - g.px) < 4) return; g.moved = true; begin(); }
+    if (!g.moved) { if (Math.abs(e.clientX - g.px) < 4) return; g.moved = true; begin(); try { sndRow.setPointerCapture(e.pointerId); } catch {} }
     if (g.side === "l") { x.start = clamp(g.s0 + d, Math.max(0, g.s0 - g.f0), x.end - 0.1); x.from = g.f0 + (x.start - g.s0); }
     else if (g.side === "r") x.end = clamp(g.e0 + d, x.start + 0.1, Math.min(tot, x.start + dur - (x.from || 0)));
     else { x.start = clamp(g.s0 + d, 0, Math.max(0, tot - len)); x.end = x.start + len; }
@@ -894,16 +894,16 @@ export async function openEditor(P, onExit) {
   }
   txtRow.addEventListener("click", (e) => { const el = e.target.closest(".tx"); if (!el || txtRow.dataset.drag) return; e.stopPropagation(); selectText(el.dataset.id); });
   txtRow.addEventListener("pointerdown", (e) => {
-    const el = e.target.closest(".tx.sel"); if (!el || e.button > 0) return;
+    const el = e.target.closest(e.pointerType === "mouse" ? ".tx" : ".tx.sel"); if (!el || e.button > 0) return;   // мышью — любой, пальцем — выбранный
     const x = P.texts.find((y) => y.id === el.dataset.id);
     e.preventDefault(); pause();
     tdrag = { x, el, side: e.target.dataset.side || "m", px: e.clientX, s0: x.start, e0: x.end, id: e.pointerId, moved: false };
-    txtRow.setPointerCapture(e.pointerId);
+    if (tdrag.side !== "m" || el.classList.contains("sel")) txtRow.setPointerCapture(e.pointerId);
   });
   txtRow.addEventListener("pointermove", (e) => {
     const g = tdrag; if (!g || e.pointerId !== g.id) return;
     const d = (e.clientX - g.px) / pps, x = g.x, tot = total(), len = g.e0 - g.s0;
-    if (!g.moved) { if (Math.abs(e.clientX - g.px) < 4) return; g.moved = true; begin(); }
+    if (!g.moved) { if (Math.abs(e.clientX - g.px) < 4) return; g.moved = true; begin(); try { txtRow.setPointerCapture(e.pointerId); } catch {} }
     if (g.side === "l") x.start = clamp(g.s0 + d, 0, x.end - 0.2);
     else if (g.side === "r") x.end = clamp(g.e0 + d, x.start + 0.2, tot);
     else { x.start = clamp(g.s0 + d, 0, Math.max(0, tot - len)); x.end = x.start + len; }
@@ -944,16 +944,16 @@ export async function openEditor(P, onExit) {
       layoutRow(); renderPanel(); syncBar();
     });
     row.addEventListener("pointerdown", (e) => {
-      const el = e.target.closest("." + cls + ".sel"); if (!el || e.button > 0) return;
+      const el = e.target.closest(e.pointerType === "mouse" ? "." + cls : "." + cls + ".sel"); if (!el || e.button > 0) return;
       const c = list().find((x) => x.id === el.dataset.id);
       e.preventDefault(); pause();
       drag = { c, el, side: e.target.dataset.side || "m", x: e.clientX, s0: c.start, e0: c.end, id: e.pointerId, moved: false };
-      row.setPointerCapture(e.pointerId);
+      if (drag.side !== "m" || el.classList.contains("sel")) row.setPointerCapture(e.pointerId);
     });
     row.addEventListener("pointermove", (e) => {
       if (!drag || e.pointerId !== drag.id) return;
       const d = (e.clientX - drag.x) / pps, c = drag.c, tot = total(), ln = drag.e0 - drag.s0;
-      if (!drag.moved) { if (Math.abs(e.clientX - drag.x) < 4) return; drag.moved = true; begin(); }
+      if (!drag.moved) { if (Math.abs(e.clientX - drag.x) < 4) return; drag.moved = true; begin(); try { row.setPointerCapture(e.pointerId); } catch {} }
       if (drag.side === "l") c.start = clamp(drag.s0 + d, 0, c.end - 0.2);
       else if (drag.side === "r") c.end = clamp(drag.e0 + d, c.start + 0.2, tot);
       else { c.start = clamp(drag.s0 + d, 0, Math.max(0, tot - ln)); c.end = c.start + ln; }
@@ -1003,7 +1003,8 @@ export async function openEditor(P, onExit) {
   let lasso = null;
   let sdrag = null;
   subRow.addEventListener("pointerdown", (e) => {
-    const el = e.target.closest(".sub.one"); if (!el || e.button > 0) return;
+    // одна выбранная строка — тянуть целиком или за край; мышью — за край любой строки (тело — рамка выбора)
+    const el = e.target.closest(e.pointerType === "mouse" && e.target.dataset.side ? ".sub" : ".sub.one"); if (!el || e.button > 0) return;
     const l = lines[+el.dataset.i], o = P.words[l.key][l.i0].ls || {};
     e.stopPropagation(); pause();
     sdrag = { key: l.key, i0: l.i0, i1: l.i1, side: e.target.dataset.side || "m", x: e.clientX, mv: o.mv || 0, ds: o.ds || 0, de: o.de || 0, id: e.pointerId, moved: false };
@@ -1245,7 +1246,7 @@ export async function openEditor(P, onExit) {
     const el = e.target.closest(".clip");
     if (!el || e.button > 0) return;
     const clip = P.clips.find((c) => c.id === el.dataset.id), side = e.target.dataset.side;
-    if (side && clip.id === sel) {
+    if (side && (clip.id === sel || e.pointerType === "mouse")) {   // мышью — край любого клипа
       e.preventDefault(); pause(); begin();
       drag = { kind: "trim", side, clip, el, x: e.clientX, in0: clip.in, out0: clip.out, id: e.pointerId, t0: startOf(P.clips.indexOf(clip)) };
       track.setPointerCapture(e.pointerId);
@@ -1296,6 +1297,7 @@ export async function openEditor(P, onExit) {
     if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
     const d = drag; drag = null;
     track.classList.remove("moving");
+    if (d.kind === "trim") { track.dataset.justDragged = "1"; setTimeout(() => delete track.dataset.justDragged, 50); }   // не снимать выбор щелчком
     if (d.kind === "move") {
       if (d.to !== d.from) { P.clips.splice(d.to, 0, P.clips.splice(d.from, 1)[0]); sel = d.clip.id; } else undo.pop();
       track.dataset.justDragged = "1"; setTimeout(() => delete track.dataset.justDragged, 50);
