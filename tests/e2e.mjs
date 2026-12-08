@@ -622,7 +622,7 @@ async function run(label, viewport, scale) {
   await page.click("nav.ctxbar:not([hidden]) [data-tool=t-style]"); await page.click('.presets [aria-label="Неон"]'); await page.waitForTimeout(200);
   ok(await ed(() => window.__ed.P.texts[0].style.glow) > 0 && await ed(() => JSON.stringify(window.__ed.P.subs.style)) === subs0, "стиль титра меняется, субтитры не задеты");
   await page.waitForFunction(() => !window.__ed.playing, null, { timeout: 8000 });
-  await page.waitForTimeout(400);
+  await ed(() => window.__ed.seek(window.__ed.P.texts[0].start + 1)); await page.waitForTimeout(400);   // показ стиля мог доиграть до конца титра
   const vb3 = await page.locator(".view canvas").first().boundingBox();
   await page.mouse.move(vb3.x + vb3.width * 0.5, vb3.y + vb3.height * 0.3); await page.mouse.down(); await page.mouse.move(vb3.x + vb3.width * 0.5 + 1, vb3.y + vb3.height * 0.15, { steps: 4 }); await page.mouse.up();
   ok(await ed(() => window.__ed.P.texts[0].style.y) < 0.2, "титр двигается пальцем по видео " + JSON.stringify(await ed(() => ({ y: window.__ed.P.texts[0].style.y, panel: window.__ed.panel, txt: window.__ed.txtSel, ov: window.__ed.ovSel }))));
