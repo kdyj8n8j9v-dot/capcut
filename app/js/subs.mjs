@@ -1,5 +1,5 @@
 import { clipLen, outAt, overlapAfter } from "./speed.mjs";
-import { keyedAt, TXT_KEYS } from "./keys.mjs";
+import { keyedAt, TXT_KEYS, CLOUD_KEYS } from "./keys.mjs";
 // Субтитры: разбивка слов на строки и отрисовка. Один и тот же код рисует превью в приложении
 // и готовое видео на сборщике (worker/subs.mjs) — поэтому превью совпадает с итогом. Здесь нет ничего от браузера.
 // шрифты в приложении (app/fonts; новые делает scripts/fonts.py из Google Fonts): печатные и рукописные, все с кириллицей
@@ -154,7 +154,7 @@ export function textLines(texts) {
 
 // Полоса кадра, в которую попадают субтитры (сборщик рисует и накладывает только её). Чётные числа.
 export function band(W, H, style, lines, clouds) {
-  if ((lines || []).some((l) => l.keys || l.words.some((w) => w.rb))) return { y: 0, h: H };   // текст по ключам или в несколько рядов — весь кадр
+  if ((lines || []).some((l) => l.keys || l.words.some((w) => w.rb)) || (clouds || []).some((c) => c.keys && c.keys.length)) return { y: 0, h: H };   // текст по ключам или в несколько рядов — весь кадр
   let y0 = H, y1 = 0;
   for (const c0 of clouds || []) { const c = { ...CLOUD_DEFAULT, ...c0 }; y0 = Math.min(y0, (c.y - c.h / 2) * H - 2); y1 = Math.max(y1, (c.y + c.h / 2) * H + 2); }
   const seen = new Set();
@@ -176,7 +176,8 @@ export function drawClouds(ctx, W, H, t, clouds) {
   let any = false;
   for (const c0 of clouds || []) {
     if (t < c0.start || t >= c0.end) continue;
-    const c = { ...CLOUD_DEFAULT, ...c0 };
+    let c = { ...CLOUD_DEFAULT, ...c0 };
+    if (c0.keys && c0.keys.length) c = { ...c, ...keyedAt(c0.keys, t - c0.start, CLOUD_KEYS, c) };   // ключи: плавно переезжает и меняет размер
     const k = c.fade > 0 ? clamp(Math.min(t - c.start, c.end - t) / c.fade, 0, 1) : 1, a = c.a * k;
     if (a <= 0.001) continue;
     ctx.save(); ctx.translate(c.x * W, c.y * H); ctx.scale(c.w * W / 2, c.h * H / 2);

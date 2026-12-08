@@ -67,6 +67,8 @@ export const keysForJob = (c) => (c.keys || []).map((k) => [Math.round(outAt(c, 
 // Ключи у наложений и текста: obj.keys = [{ t — секунды от начала объекта, …свойства, curve }]. Та же кривая.
 // Свойства: наложение — x, y, scale, rot, opacity; текст — x, y, size (в его style).
 export const OV_KEYS = ["x", "y", "scale", "rot", "opacity"], TXT_KEYS = ["x", "y", "size"];
+// облако — место, размер, плотность; звук — громкость (подъём музыки на отрезке, плавные спады)
+export const CLOUD_KEYS = ["x", "y", "w", "h", "a"], SND_KEYS = ["volume"];
 export function keyedAt(keys, tau, props, base) {
   const r = {};
   if (!keys || !keys.length) return r;

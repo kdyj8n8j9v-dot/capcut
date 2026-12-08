@@ -19,7 +19,7 @@ import { favStar, favSort, easePicker, mine } from "./fav.js";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
 import { openFast, Stream } from "./fastplay.mjs";
-import { frameAt, keyAt, addKey, splitKeys, keyedAt, objKeyAt, addObjKey, OV_KEYS, TXT_KEYS, KEY_CURVES } from "./keys.mjs";
+import { frameAt, keyAt, addKey, splitKeys, keyedAt, objKeyAt, addObjKey, OV_KEYS, TXT_KEYS, KEY_CURVES, CLOUD_KEYS, SND_KEYS } from "./keys.mjs";
 
 export const FORMATS = {
   "9:16": { w: 2160, h: 3840, label: "Вертикальное", hint: "Reels, Shorts, TikTok" },
@@ -828,8 +828,12 @@ export async function openEditor(P, onExit) {
     } catch { sndEls.delete(x.id); }
   }
   // громкость звука в момент t: своя громкость, плавные начало и конец, приглушение под голос (если есть субтитры)
+  const sndVol = (x) => (x.keys && x.keys.length ? keyedAt(x.keys, t - x.start, SND_KEYS, { volume: x.volume ?? 1 }).volume : x.volume ?? 1);
+  const clNow = (c) => ({ ...CLOUD_DEFAULT, ...c, ...(c.keys && c.keys.length ? keyedAt(c.keys, t - c.start, CLOUD_KEYS, { ...CLOUD_DEFAULT, ...c }) : {}) });
+  // что правится: с ключами — ключ в этом месте (новый — с тем, что видно сейчас), без ключей — сам объект
+  const objEdit = (o, props, base) => (o.keys && o.keys.length ? addObjKey(o, clamp(t - o.start, 0, o.end - o.start), props, base) : o);
   function sndGain(x) {
-    let g = x.mute ? 0 : x.volume ?? 1;
+    let g = x.mute ? 0 : sndVol(x);
     const fi = x.fadeIn || 0, fo = x.fadeOut || 0;
     if (fi > 0) g *= clamp((t - x.start) / fi, 0, 1);
     if (fo > 0) g *= clamp((x.end - t) / fo, 0, 1);
@@ -866,7 +870,7 @@ export async function openEditor(P, onExit) {
       return h("div.sn" + (x.id === sndSel ? ".sel" : "") + (x.duck ? ".duck" : ""), { "data-id": x.id, style: { left: x.start * pps + "px", width: Math.max(8, len * pps - 2) + "px" } },
         fi > 0 ? h("i.fin", { style: { width: fi * pps + "px" } }) : null, fo > 0 ? h("i.fout", { style: { width: fo * pps + "px" } }) : null,
         h("span", {}, icon("sound", 12), sndName(x) + (x.volume != null && x.volume !== 1 ? ` · ${Math.round(x.volume * 100)} %` : "")),
-        h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }));
+        h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }), ...(x.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })));
     }))));
     autoTl(); reveal(sndRow.querySelector(".sn.sel"));
   }
@@ -970,7 +974,7 @@ export async function openEditor(P, onExit) {
     const layoutRow = () => {
       row.style.width = total() * pps + "px"; row.hidden = !list().length;
       row.replaceChildren(...list().map((c) => h("div." + cls + (c.id === getSel() ? ".sel" : ""), { "data-id": c.id, style: { left: c.start * pps + "px", width: Math.max(8, (c.end - c.start) * pps - 2) + "px" } },
-        h("span", {}, label(c)), h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }))));
+        h("span", {}, label(c)), h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }), ...(c.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })))));
       autoTl(); reveal(row.querySelector("." + cls + ".sel"));
     };
     row.addEventListener("click", (e) => {
@@ -1548,6 +1552,8 @@ export async function openEditor(P, onExit) {
   function keySpot() {
     // открыто наложение или текст — ключи у него; иначе — у кадра клипа
     if (panel === "overlay" && ovSel) { const o = P.overlays.find((x) => x.id === ovSel); return o && t >= o.start && t < o.end ? { kind: "ov", obj: o, tau: t - o.start } : null; }
+    if (panel === "cloud" && cloudSel) { const c = P.clouds.find((x) => x.id === cloudSel); return c && t >= c.start && t < c.end ? { kind: "cl", obj: c, tau: t - c.start } : null; }
+    if (panel === "sound" && sndSel) { const x = P.sounds.find((y) => y.id === sndSel); return x && t >= x.start && t < x.end ? { kind: "sn", obj: x, tau: t - x.start } : null; }
     if (panel === "text" && txtSel) { const x = P.texts.find((y) => y.id === txtSel); return x && t >= x.start && t < x.end ? { kind: "txt", obj: x, tau: t - x.start } : null; }
     const c = target(); if (!c) return null;
     const i = P.clips.indexOf(c), local = t - startOf(i);
@@ -1566,9 +1572,15 @@ export async function openEditor(P, onExit) {
       if (on && have) return toast("Здесь уже есть ключ");
       if (!on && !have) return toast("Здесь нет ключа — поставьте линию на ◆");
       begin(); pause();
-      if (on) { if (k.kind === "ov") addObjKey(k.obj, k.tau, OV_KEYS, ovBase(k.obj)); else addObjKey(k.obj, k.tau, TXT_KEYS, txBase(k.obj)); toast("Ключ поставлен. Переставьте линию и подвиньте — появится второй"); }
+      if (on) {
+        if (k.kind === "ov") addObjKey(k.obj, k.tau, OV_KEYS, ovBase(k.obj));
+        else if (k.kind === "cl") addObjKey(k.obj, k.tau, CLOUD_KEYS, clNow(k.obj));
+        else if (k.kind === "sn") addObjKey(k.obj, k.tau, SND_KEYS, { volume: sndVol(k.obj) });
+        else addObjKey(k.obj, k.tau, TXT_KEYS, txBase(k.obj));
+        toast(k.kind === "sn" ? "Ключ громкости поставлен. Переставьте линию и поменяйте громкость — появится второй" : "Ключ поставлен. Переставьте линию и подвиньте — появится второй");
+      }
       else { k.obj.keys = k.obj.keys.filter((x) => x !== have); if (!k.obj.keys.length) delete k.obj.keys; }
-      if (k.kind === "ov") layoutOvs(); else { layoutTexts(); relines(); }
+      if (k.kind === "ov") layoutOvs(); else if (k.kind === "cl") layoutClouds(); else if (k.kind === "sn") { layoutSnds(); syncSnd(); } else { layoutTexts(); relines(); }
       renderPanel(); draw(); save(); syncKeys();
       return;
     }
@@ -2054,13 +2066,18 @@ export async function openEditor(P, onExit) {
         h("div.sliders", {}, body.filter(Boolean)));
     } else if (panel === "cloud") {
       const c = P.clouds.find((x) => x.id === cloudSel);
-      const csl = (label, key, min, max, show) => slider(label, () => c[key] ?? CLOUD_DEFAULT[key], (v) => { c[key] = v; }, { min, max, def: CLOUD_DEFAULT[key], show });
+      const csl = (label, key, min, max, show) => CLOUD_KEYS.includes(key)
+        ? slider(label, () => clNow(c)[key], (v) => { const had = c.keys?.length && objKeyAt(c, t - c.start); objEdit(c, CLOUD_KEYS, clNow(c))[key] = v; if (c.keys?.length && !had) layoutClouds(); }, { min, max, def: CLOUD_DEFAULT[key], show })
+        : slider(label, () => c[key] ?? CLOUD_DEFAULT[key], (v) => { c[key] = v; }, { min, max, def: CLOUD_DEFAULT[key], show });
       side.replaceChildren(head("Облако"),
         h("p.hint", {}, "Мягкое затемнение, чтобы текст читался на любом фоне. Живёт на своей дорожке: его можно двигать по времени, растягивать за края и удалять."),
         ...(c ? [h("p.hint", {}, "Двигайте облако пальцем прямо на видео, двумя пальцами — размер."),
           csl("Плотность", "a", 0.05, 1), csl("Ширина", "w", 0.1, 1.6), csl("Высота", "h", 0.03, 1.2), csl("Мягкость края", "soft", 0.05, 1),
           csl("Плавное появление", "fade", 0, 1.5, (v) => v.toFixed(2).replace(".", ",") + " с"),
-          h("div.sl-top", {}, "Цвет"), colorPicker(() => c.color || "#000000", (v) => { c.color = v; draw(); save(); }, begin)]
+          h("div.sl-top", {}, "Цвет"), colorPicker(() => c.color || "#000000", (v) => { c.color = v; draw(); save(); }, begin),
+          h("p.hint", {}, c.keys?.length ? "С ключами облако плавно переезжает и меняет размер: поставьте линию в другое место и подвиньте его — там появится ключ."
+            : "Чтобы облако переезжало от текста к тексту: «◆+» у ▶ — ключ здесь, потом переставьте линию и подвиньте облако."),
+          curveRow(objKeyAt(c, t - c.start), c.keys)]
           : [h("button.btn.primary.wide", { onclick: addCloud }, icon("plus", 18), "Добавить облако здесь"), P.clouds.length ? h("p.hint", {}, "Чтобы изменить облако, нажмите на него на дорожке внизу.") : null].filter(Boolean)));
     } else if (panel === "sound") {
       const x = P.sounds.find((y) => y.id === sndSel);
@@ -2075,7 +2092,10 @@ export async function openEditor(P, onExit) {
         h("div.sl-top.strong", {}, "Музыка и звуки"),
         add,
         ...(x ? [h("div.ov-name", {}, icon("sound", 16), h("span", {}, sndName(x))),
-          xsl("Громкость", "volume", 0, 2, 1, pct),
+          slider("Громкость", () => sndVol(x), (v) => { const had = x.keys?.length && objKeyAt(x, t - x.start); objEdit(x, SND_KEYS, { volume: sndVol(x) }).volume = v; if (x.keys?.length && !had) layoutSnds(); else layoutSnds(); syncSnd(); }, { min: 0, max: 2, def: 1, show: pct }),
+          h("p.hint", {}, x.keys?.length ? "Громкость по ключам ◆: поставьте линию в другое место и поменяйте громкость — там появится ключ, между ключами — плавно."
+            : "Чтобы музыка в каком-то месте становилась громче или тише: «◆+» у ▶ — ключ громкости здесь, потом переставьте линию и поменяйте громкость."),
+          curveRow(objKeyAt(x, t - x.start), x.keys),
           xsl("Плавное начало", "fadeIn", 0, Math.min(8, x.end - x.start), 0, sec), xsl("Плавный конец", "fadeOut", 0, Math.min(8, x.end - x.start), 0, sec),
           h("button.check" + (x.duck ? ".on" : ""), { onclick: () => ch(() => { x.duck = !x.duck; }) }, h("i", {}, x.duck ? icon("check", 14) : null), "Приглушать, когда говорят"),
           h("p.hint", {}, "Тяните звук на дорожке внизу, за жёлтые края — обрезайте. Громче 100 % слышно только в готовом видео. Приглушение под голос в превью слышно, если созданы субтитры; в готовом видео — всегда.")]
@@ -2246,7 +2266,7 @@ export async function openEditor(P, onExit) {
     else if (mode === "txt") { const st = txNow(tx); g0 = { mode, x: tx, s0: { x: st.x, y: st.y, size: st.size }, px: ps[0].clientX, py: ps[0].clientY, x0: ps[0].clientX, y0: ps[0].clientY, d, moved: g0?.moved || false }; g0.x = ps[0].clientX; g0.y = ps[0].clientY; g0.tx = tx; }
     else if (mode === "ov") { const a = ps[1] ? Math.atan2(ps[1].clientY - ps[0].clientY, ps[1].clientX - ps[0].clientX) : 0, on = ovNow(ov); g0 = { mode, o: ov, s0: { x: on.x, y: on.y, scale: on.scale, rot: on.rot || 0 }, a, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; }
     else if (mode === "mask") g0 = { mode: "cloud", cl: mk, s0: { x: mk.x ?? 0.5, y: mk.y ?? 0.5, w: mk.w ?? MASK_DEFAULT.w, h: mk.h ?? MASK_DEFAULT.h }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false };
-    else if (mode === "cloud") g0 = { mode, cl, s0: { x: cl.x, y: cl.y, w: cl.w, h: cl.h }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false };
+    else if (mode === "cloud") { const now = clNow(cl); g0 = { mode, cl: objEdit(cl, CLOUD_KEYS, now), s0: { x: now.x, y: now.y, w: now.w, h: now.h }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; if (cl.keys?.length) layoutClouds(); }
     else { const st = subApi.cur(); g0 = { mode, s0: { x: st.x, y: st.y, size: st.size }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; }
   });
   canvas.addEventListener("pointermove", (e) => {

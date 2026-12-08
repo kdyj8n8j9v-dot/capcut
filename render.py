@@ -458,7 +458,12 @@ def mix_sounds(voice, sounds, T, out_wav):
         inputs += ["-ss", f"{float(x.get('from') or 0):.6f}", "-t", f"{d:.6f}", "-i", str(x["file"])]
         vol = 0.0 if x.get("mute") else float(x.get("volume", 1))
         fi, fo = min(float(x.get("fadeIn") or 0), d), min(float(x.get("fadeOut") or 0), d)
-        chain = f"[{i}:a]{fmt},volume={vol:.4f}"
+        ks = x.get("keys") or []
+        if ks and not x.get("mute"):   # громкость по ключам (app/js/keys.mjs SND_KEYS): та же кривая, что в превью
+            e = curve_expr([float(k["t"]) for k in ks], [float(k.get("volume", vol)) for k in ks], [k.get("curve") or "smooth" for k in ks])
+            chain = f"[{i}:a]{fmt},volume=eval=frame:volume='{e}'"
+        else:
+            chain = f"[{i}:a]{fmt},volume={vol:.4f}"
         if fi > 0:
             chain += f",afade=t=in:st=0:d={fi:.3f}"
         if fo > 0:
@@ -523,6 +528,41 @@ def curve_at(xs, ys, x, modes=None):
     m0, m1, u2 = slope(i) * h, slope(i + 1) * h, u * u
     u3 = u2 * u
     return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * b + (u3 - u2) * m1
+
+
+def curve_expr(xs, ys, modes=None, var="t"):
+    """та же кривая (curve_at), записанная выражением ffmpeg (для volume=eval=frame): по отрезку — многочлен Эрмита"""
+    n = len(xs)
+    if n == 1:
+        return f"{ys[0]:.6f}"
+    # наклоны в ключах — как в curve_at
+    def slope(k):
+        if k <= 0 or k >= n - 1:
+            return 0.0
+        if modes and (modes[k] == "hold" or modes[k - 1] == "hold"):
+            return 0.0
+        d0 = (ys[k] - ys[k - 1]) / max(1e-6, xs[k] - xs[k - 1])
+        d1 = (ys[k + 1] - ys[k]) / max(1e-6, xs[k + 1] - xs[k])
+        if d0 * d1 <= 0:
+            return 0.0
+        h0, h1 = xs[k] - xs[k - 1], xs[k + 1] - xs[k]
+        w1, w2 = 2 * h1 + h0, h1 + 2 * h0
+        return (w1 + w2) / (w1 / d0 + w2 / d1)
+    expr = f"{ys[-1]:.6f}"
+    for i in range(n - 2, -1, -1):
+        h = max(1e-6, xs[i + 1] - xs[i])
+        a, b, m = ys[i], ys[i + 1], modes[i] if modes else None
+        u = f"(({var}-{xs[i]:.6f})/{h:.6f})"
+        if m == "hold":
+            seg = f"{a:.6f}"
+        elif m == "linear":
+            seg = f"({a:.6f}+({b - a:.6f})*{u})"
+        else:
+            m0, m1 = slope(i) * h, slope(i + 1) * h
+            seg = (f"((2*pow({u},3)-3*pow({u},2)+1)*{a:.6f}+(pow({u},3)-2*pow({u},2)+{u})*{m0:.6f}"
+                   f"+(-2*pow({u},3)+3*pow({u},2))*{b:.6f}+(pow({u},3)-pow({u},2))*{m1:.6f})")
+        expr = f"if(lt({var},{xs[i + 1]:.6f}),{seg},{expr})"
+    return f"if(lt({var},{xs[0]:.6f}),{ys[0]:.6f},{expr})"
 
 
 def key_frame(keys, t):

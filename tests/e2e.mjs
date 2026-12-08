@@ -547,6 +547,13 @@ async function run(label, viewport, scale) {
   const vb = await page.locator(".view canvas").first().boundingBox();
   await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height * 0.7); await page.mouse.down(); await page.mouse.move(vb.x + vb.width / 2 + 1, vb.y + vb.height * 0.3, { steps: 4 }); await page.mouse.up();
   ok(await ed(() => window.__ed.P.clouds[0].y) < c1.y - 0.2, "облако двигается пальцем по видео");
+  // ключи облака: ◆ здесь, линия дальше, облако в другое место — между ними плавно переезжает
+  const cA = await ed(() => window.__ed.P.clouds[0]); await ed(() => window.__ed.seek(window.__ed.P.clouds[0].start + 0.1));
+  await page.click('[data-tool="key-add"]');
+  await ed(() => window.__ed.seek(Math.min(window.__ed.P.clouds[0].end - 0.05, window.__ed.P.clouds[0].start + 1.2)));
+  await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height * 0.3); await page.mouse.down(); await page.mouse.move(vb.x + vb.width * 0.8, vb.y + vb.height * 0.6, { steps: 4 }); await page.mouse.up();
+  const ck = await ed(() => window.__ed.P.clouds[0].keys);
+  ok(ck?.length === 2 && ck[1].x > ck[0].x + 0.1 && await page.locator(".cl .kf").count() === 2 && await ed(() => window.__ed.job().subs?.clouds?.[0]?.keys?.length === 2), "облако с ключами: два ◆, переезжает, ключи уходят сборщику");
   await ed(() => window.__ed.seek(window.__ed.P.clouds[0].start + 0.5)); await page.waitForTimeout(300);
   await shot("7h-cloud");
   await page.click(".guide-btn"); await page.waitForTimeout(200);
@@ -702,6 +709,12 @@ async function run(label, viewport, scale) {
   const grs = await page.locator(".sn.sel .g.r").boundingBox();
   await page.mouse.move(grs.x + 5, grs.y + 10); await page.mouse.down(); await page.mouse.move(grs.x - 30, grs.y + 10, { steps: 4 }); await page.mouse.up();
   ok(await ed(() => window.__ed.P.sounds[0].end) < sx.end - 0.1, "звук обрезается за край");
+  // ключи громкости: ◆ в начале, дальше громче — между ключами плавно
+  await ed(() => window.__ed.seek(window.__ed.P.sounds[0].start + 0.2)); await page.click('[data-tool="key-add"]');
+  await ed(() => window.__ed.seek(window.__ed.P.sounds[0].start + 1.2)); await page.waitForTimeout(100);
+  await page.locator('.panel input[aria-label="Громкость"]').last().fill("1.5");
+  const vk = await ed(() => window.__ed.P.sounds[0].keys);
+  ok(vk?.length === 2 && Math.abs(vk[0].volume - 0.4) < 0.01 && Math.abs(vk[1].volume - 1.5) < 0.01 && await ed(() => window.__ed.job().sounds?.[0]?.keys?.length === 2), "громкость по ключам: 40 % → 150 %, уходит сборщику");
   await ed(() => window.__ed.seek(window.__ed.P.sounds[0].start)); await page.click(".play"); await page.waitForTimeout(700);
   ok(await ed(() => { const r = [...window.__ed.sndEls.values()][0]; return r && r.ok && !r.el.paused && r.el.currentTime > 0.15; }), "музыка играет вместе с видео в превью");
   await page.click(".play"); await page.waitForTimeout(150);
