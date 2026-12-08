@@ -3,7 +3,7 @@ import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
 import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice } from "./media.js";
-import { drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
+import { CHROMA_DEFAULT, drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt } from "./subs.mjs";
 import { useFont, packFonts } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
@@ -2478,6 +2478,12 @@ export async function openEditor(P, onExit) {
         h("div.seg", {}, h("button", { onclick: () => ch(() => Object.assign(o, { x: 0.5, y: 0.5, scale: Math.round(cover * 100) / 100, rot: 0 })) }, "На весь кадр"),
           h("button", { onclick: () => ch(() => Object.assign(o, { x: 0.5, y: 0.5 })) }, "По центру")),
         osl("Размер", "scale", 0.05, 2.5, pct), osl("Прозрачность", "opacity", 0, 1, pct),
+        ...(o.kind === "shape" ? [] : [h("div.sl-top", {}, "Хромакей (убрать зелёный или синий фон)"),
+          h("div.seg", {}, [["", "Нет"], ["#00d000", "Зелёный"], ["#0050ff", "Синий"]].map(([c, n]) => h("button" + ((o.chroma ? o.chroma.color : "") === c ? ".on" : ""), { "data-chroma": c || "off", onclick: () => ch(() => { if (!c) delete o.chroma; else o.chroma = { ...CHROMA_DEFAULT, ...(o.chroma || {}), color: c }; }) }, n)),
+            h("input", { type: "color", value: o.chroma?.color || "#00d000", "aria-label": "Свой цвет фона", oninput: (e) => { begin(); o.chroma = { ...CHROMA_DEFAULT, ...(o.chroma || {}), color: e.target.value }; draw(); save(); } })),
+          ...(o.chroma ? [slider("Сила (сколько цвета убрать)", () => o.chroma.sim, (v) => { o.chroma.sim = v; }, { min: 0, max: 0.8, def: CHROMA_DEFAULT.sim, step: 0.01, show: pct }),
+            slider("Мягкость края", () => o.chroma.soft, (v) => { o.chroma.soft = v; }, { min: 0, max: 0.5, def: CHROMA_DEFAULT.soft, step: 0.01, show: pct }),
+            slider("Убрать ореол", () => o.chroma.spill, (v) => { o.chroma.spill = v; }, { min: 0, max: 1, def: CHROMA_DEFAULT.spill, step: 0.05, show: pct })] : [])]),
         h("div.sl-top", {}, "Смешивание"), tiles(BLENDS.map(([k, n]) => [k, n]), o.blend || "normal", (k) => ch(() => { if (k === "normal") delete o.blend; else o.blend = k; })),
         blendOf(o.blend) ? h("p.hint", {}, "Со смешиванием наложение лежит прямо на видео — под обычными наложениями и текстом. «Осветление» убирает чёрный фон (блики, огонь, пыль), «Умножение» — белый.") : null,
         osl("Поворот", "rot", -180, 180, (v) => Math.round(v) + "°", 1),

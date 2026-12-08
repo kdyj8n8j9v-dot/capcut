@@ -48,6 +48,31 @@ export function ovPose(o0, t, W, H, srcW, srcH) {
 // Нарисовать все наложения момента t. src(o) → { img, w, h } — что рисовать (картинка, видео, холст) и его размер.
 // make(w, h) → новый холст (в браузере — document.createElement, на сборщике — createCanvas): нужен для масок и скруглений.
 // fresh(w, h) — холст, который можно хранить (для готовых масок); по умолчанию make.
+// Хромакей (зелёный/синий фон → прозрачный): расстояние до цвета фона по цветности (Cb, Cr), мягкий край и
+// подавление «зелёного ореола» (spill). o.chroma = { color: "#00ff00", sim: 0.25 (0…1), soft: 0.1, spill: 0.5 }.
+// Одна функция и в превью, и у сборщика (worker/subs.mjs рисует наложения этим же кодом).
+export const CHROMA_DEFAULT = { color: "#00d000", sim: 0.25, soft: 0.1, spill: 0.5 };
+export function chromaKey(g, img, w, h, k0) {
+  const k = { ...CHROMA_DEFAULT, ...k0 };
+  g.clearRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h), p = d.data;
+  const hx = parseInt((k.color || "#00ff00").slice(1), 16), kr = (hx >> 16) & 255, kg = (hx >> 8) & 255, kb = hx & 255;
+  const cb0 = -0.168736 * kr - 0.331264 * kg + 0.5 * kb, cr0 = 0.5 * kr - 0.418688 * kg - 0.081312 * kb;
+  const lo = k.sim * 180, hi = lo + Math.max(1, k.soft * 180), gk = kg >= kr && kg >= kb, sp = k.spill;
+  for (let i = 0; i < p.length; i += 4) {
+    const r = p[i], gg = p[i + 1], b = p[i + 2];
+    const cb = -0.168736 * r - 0.331264 * gg + 0.5 * b, cr = 0.5 * r - 0.418688 * gg - 0.081312 * b;
+    const dist = Math.hypot(cb - cb0, cr - cr0);
+    let a = dist <= lo ? 0 : dist >= hi ? 1 : (dist - lo) / (hi - lo);
+    a = a * a * (3 - 2 * a);
+    p[i + 3] = Math.round(p[i + 3] * a);
+    if (sp > 0) {   // ореол: убрать лишний цвет фона с краёв
+      if (gk) { const m = (r + b) / 2; if (gg > m) p[i + 1] = Math.round(gg - (gg - m) * sp); }
+      else { const m = (r + gg) / 2; if (b > m) p[i + 2] = Math.round(b - (b - m) * sp); }
+    }
+  }
+  g.putImageData(d, 0, 0);
+}
 export function drawOverlays(ctx, W, H, t, overlays, src, make, fresh = make) {
   const list = (overlays || []).filter((o) => t >= o.start && t < o.end).sort((a, b) => (a.layer | 0) - (b.layer | 0));
   let any = false;
@@ -62,6 +87,7 @@ export function drawOverlays(ctx, W, H, t, overlays, src, make, fresh = make) {
     let m = o.mask && o.mask.shape && o.mask.shape !== "none" ? o.mask : null;
     const r = (o.radius || 0) * Math.min(ow, oh) / 2;
     if (m && m.keys && m.keys.length) { const { keys, ...m0 } = m; m = { ...m0, ...keyedAt(keys, t - o.start, MASK_KEYS, { ...MASK_DEFAULT, ...m0 }) }; }   // маска по ключам
+    if (o.chroma && o.chroma.on !== false) { const c = make(ow, oh); chromaKey(c.getContext("2d", { willReadFrequently: true }), img, ow, oh, o.chroma); img = c; }   // хромакей
     if (m || r > 0.5) {
       // маска и скругление — на своём холсте размером с наложение
       const c = make(ow, oh), g = c.getContext("2d");
