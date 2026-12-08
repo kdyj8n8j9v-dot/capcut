@@ -67,8 +67,8 @@ await page.locator(".sub").first().scrollIntoViewIfNeeded();
 await pull(".sub", "r", 50);
 ok(await ed(() => window.__ed.lines[0].end) > le0 + 0.1 && !(await page.locator(".sub.one").count()), `субтитры: край строки мышью без выбора (${le0.toFixed(2)} → ${(await ed(() => window.__ed.lines[0].end)).toFixed(2)} с)`);
 // нажатие на субтитр — выбран только он; нажатие на другой — только другой
-await page.locator(".sub").nth(0).click(); await page.waitForTimeout(150);
-await page.locator(".sub").nth(1).click(); await page.waitForTimeout(150);
+await page.locator(".sub").nth(3).click(); await page.waitForTimeout(150);
+await page.locator(".sub").nth(4).click(); await page.waitForTimeout(150);
 ok(await ed(() => window.__ed.subApi.selLines().length) === 1 && await page.locator(".sub.sel").count() === 1, "щелчок по другому субтитру — выбран только он");
 // галочка «ЗАГЛАВНЫЕ БУКВЫ» (вкладка «Шрифт»)
 await ed(() => window.__ed.subApi.setAll(true)); await page.waitForTimeout(150);
