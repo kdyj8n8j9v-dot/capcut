@@ -208,6 +208,41 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   ok(sk.n === 2 && sk.y[1] < sk.y[0] - 0.1 && sk.job && sk.kf === 2, "строка субтитров по ключам: два ◆, едет вверх, уходит сборщику " + JSON.stringify(sk));
   await page.screenshot({ path: "tests/shots/mouse-subkeys.png" });
 }
+// ключ ставится на выбранный на дорожке объект (маска, эффект, облако, наложение, текст, звук), а не на клип
+{
+  await page.keyboard.press("Escape").catch(() => {});
+  await ed(() => { const E = window.__ed, P = E.P, id = () => Math.random().toString(36).slice(2);
+    P.masks.push({ id: "km" + id(), start: 0.5, end: 4, shape: "ellipse", x: 0.5, y: 0.5, w: 0.5, h: 0.4 });
+    P.effects.push({ id: "kf" + id(), kind: "shake", start: 0.5, end: 4, amount: 1 });
+    P.clouds.push({ id: "kc" + id(), start: 0.5, end: 4, x: 0.5, y: 0.7, w: 0.8, h: 0.2, a: 0.6 });
+    E.layout(); });
+  const kinds = [["mk", "masks"], ["fx", "effects"], ["cl", "clouds"], ["ov", "overlays"], ["tx", "texts"], ["sn", "sounds"]];
+  const res = {};
+  for (const [cls, list] of kinds) {
+    const o = await ed((list) => { const x = window.__ed.P[list].find((y) => y.end - y.start > 0.6 && !(y.keys || []).length); return x && { id: x.id, s: x.start, e: x.end }; }, list);
+    if (!o) { res[cls] = "нет"; continue; }
+    await page.keyboard.press("Escape").catch(() => {});
+    await ed((o) => window.__ed.seek((o.s + o.e) / 2), o); await page.waitForTimeout(150);
+    const clip0 = await ed(() => window.__ed.P.clips.map((c) => (c.keys || []).length).join(","));
+    await page.locator(`.${cls}[data-id="${o.id}"]`).first().dispatchEvent("click"); await page.waitForTimeout(250);
+    await page.locator('[data-tool="key-add"]').first().click({ force: true }); await page.waitForTimeout(250);
+    const r = await ed(([list, id]) => ({ n: (window.__ed.P[list].find((y) => y.id === id)?.keys || []).length, clip: window.__ed.P.clips.map((c) => (c.keys || []).length).join(",") }), [list, o.id]);
+    res[cls] = r.n === 1 && r.clip === clip0 ? "ok" : JSON.stringify({ ...r, clip0 });
+  }
+  ok(Object.values(res).every((v) => v === "ok" || v === "нет") && res.mk === "ok" && res.fx === "ok" && res.ov === "ok", "◆+ ставит ключ на выбранный объект дорожки, клип не трогает " + JSON.stringify(res));
+  // эффект по ключам: сила меняется во времени и уходит сборщику
+  const fe = await ed(() => { const f = window.__ed.P.effects.find((x) => x.keys?.length); return f && { id: f.id, s: f.start, e: f.end }; });
+  if (fe) {
+    await ed((f) => window.__ed.seek(f.e - 0.2), fe); await page.waitForTimeout(150);
+    await page.locator(`.fx[data-id="${fe.id}"]`).first().dispatchEvent("click"); await page.waitForTimeout(300);
+    if (!(await page.locator('.panel input[aria-label="Сила"]').count())) await page.locator("nav.ctxbar:not([hidden]) [data-tool]").nth(1).click().catch(() => {});
+    await page.waitForTimeout(200);
+    await page.locator('.panel input[aria-label="Сила"]').fill("0.2").catch(() => {});
+    const fk = await ed((id) => { const f = window.__ed.P.effects.find((x) => x.id === id), j = (window.__ed.job().effects || []).find((x) => x.keys); return { n: f.keys.length, a: f.keys.map((k) => k.amount), j: !!j }; }, fe.id);
+    ok(fk.n === 2 && Math.abs(fk.a[1] - 0.2) < 0.01 && fk.j, "эффект по ключам: сила в двух местах разная, уходит сборщику " + JSON.stringify(fk));
+    await page.screenshot({ path: "tests/shots/mouse-fxkeys.png" });
+  }
+}
 // «Помощник»: ключ только на устройстве; просьба → действия в проекте одним шагом отмены, инструкция, кнопка «Открыть»
 {
   let sent = null;

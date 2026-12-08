@@ -1,3 +1,4 @@
+import { keyedAt } from "./keys.mjs";
 // Эффекты и режимы смешивания — один код для превью (app/js/editor.js) и сборщика (worker/subs.mjs).
 // Эффект: { kind, start, end, amount } на дорожке «Эффекты» (P.effects). Рисующие эффекты — на прозрачном слое
 // поверх видео; движущие кадр (тряска, наезды, пульс…) — fxFrame; у сборщика тот же расчёт в render.py fx_frame.
@@ -48,7 +49,11 @@ const on = (f, t) => t >= f.start && t < f.end;
 // «Частота» (f.rate): у эффектов с ритмом время идёт быстрее/медленнее; разовые (вспышка, рывок, затемнение) повторяются rate раз
 // за свою длину. Возвращает [эффект, время] для расчёта — так считают все функции ниже (и render.py fx_time).
 export const ONE_SHOT = ONE_SHOT_K;
-export function fxTime(f, t) {
+// ключи эффекта: сила (и место у «Выстрела») меняются во времени — f.keys [{ t — от начала эффекта, amount, x, y, curve?, ein?, eout? }]
+export const FX_KEYS = ["amount", "x", "y"];
+const fxKeyed = (f, t) => (f.keys && f.keys.length ? { ...f, ...keyedAt(f.keys, t - f.start, FX_KEYS, { amount: f.amount ?? 1, x: f.x ?? 0.5, y: f.y ?? 0.55 }) } : f);
+export function fxTime(f0, t) {
+  const f = fxKeyed(f0, t);
   const R = f.rate || 1;
   if (R === 1 || !(t >= f.start && t < f.end)) return [f, t];
   const d = f.end - f.start;

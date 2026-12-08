@@ -607,8 +607,27 @@ def key_frame(keys, t):
 ONE_SHOT = {"flash", "shot", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"}
 
 
+FX_KEYS = ("amount", "x", "y")
+
+
+def fx_keyed(f, t):
+    """ключи эффекта (app/js/effects.mjs fxKeyed): сила и место по той же кривой, что ключи наложений (keyedAt)"""
+    ks = f.get("keys") or []
+    if not ks:
+        return f
+    base = {"amount": float(f.get("amount", 1)), "x": float(f.get("x", 0.5)), "y": float(f.get("y", 0.55))}
+    xs = [float(k["t"]) for k in ks]
+    modes = [k.get("curve") or "smooth" for k in ks]
+    eases = key_eases(ks, lambda k, n: k.get(n))
+    out = dict(f)
+    for p in FX_KEYS:
+        out[p] = curve_at(xs, [float(k.get(p, base[p])) for k in ks], t - f["start"], modes, eases)
+    return out
+
+
 def fx_time(f, t):
     """«Частота» эффекта (app/js/effects.mjs fxTime): ритм быстрее/медленнее, разовые — повторяются rate раз"""
+    f = fx_keyed(f, t)
     R = float(f.get("rate") or 1)
     if R == 1 or not (f["start"] <= t < f["end"]):
         return f, t

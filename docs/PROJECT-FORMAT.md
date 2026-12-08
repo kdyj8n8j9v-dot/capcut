@@ -153,3 +153,5 @@ emColor, in, inDur, inEase, inDist, out, outDur, outEase, loop, wordIn, wordInDu
 - Ключи **строки субтитров**: `words[<ключ>][<первое слово строки>].ls.keys` [{ t — от начала строки, x, y, size, … }].
 - `effects[].v` — выбранный **вариант** эффекта («shake.hi» — «Тряска сильно»): рисуется как `kind` с записанными `amount`/`rate`.
 - `settings` на устройстве (не в проекте): `aiKey` — ключ Anthropic API «Помощника», `fav`/`recent` — избранное и недавние.
+- `effects[].keys`: [{ t — от начала эффекта, amount, x?, y?, curve?, ein?, eout? }] — сила (и место «Выстрела») во времени
+  (app/js/effects.mjs `fxKeyed` = render.py `fx_keyed`). Кнопка ◆+ ставит ключ на выбранный на дорожке объект; клип — только если ничего не выбрано.

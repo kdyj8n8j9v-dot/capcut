@@ -11,7 +11,7 @@ import { FONTS as SUB_FONTS } from "./subs.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
-import { EFFECTS, FX_GROUPS, FX_LEN, fxName, FX_VARIANTS, fxSplit, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT, FADE_FX } from "./effects.mjs";
+import { EFFECTS, FX_GROUPS, FX_LEN, fxName, FX_VARIANTS, fxSplit, FX_KEYS, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT, FADE_FX } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
 import { openExport, buildJob } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
@@ -912,6 +912,9 @@ export async function openEditor(P, onExit) {
   const sndVol = (x) => (x.keys && x.keys.length ? keyedAt(x.keys, t - x.start, SND_KEYS, { volume: x.volume ?? 1 }).volume : x.volume ?? 1);
   const clNow = (c) => ({ ...CLOUD_DEFAULT, ...c, ...(c.keys && c.keys.length ? keyedAt(c.keys, t - c.start, CLOUD_KEYS, { ...CLOUD_DEFAULT, ...c }) : {}) });
   // что правится: с ключами — ключ в этом месте (новый — с тем, что видно сейчас), без ключей — сам объект
+  const fxBase = (f) => ({ amount: f.amount ?? 1, x: f.x ?? 0.5, y: f.y ?? 0.55 });
+  const fxNow = (f) => ({ ...fxBase(f), ...(f.keys?.length ? keyedAt(f.keys, clamp(t - f.start, 0, f.end - f.start), FX_KEYS, fxBase(f)) : {}) });
+  function fxSet(f, k, v) { const had = f.keys?.length && objKeyAt(f, t - f.start); objEdit(f, FX_KEYS, fxNow(f))[k] = v; if (f.keys?.length && !had) layoutFx(); }
   const objEdit = (o, props, base) => (o.keys && o.keys.length ? addObjKey(o, clamp(t - o.start, 0, o.end - o.start), props, base) : o);
   function sndGain(x) {
     let g = x.mute ? 0 : sndVol(x);
@@ -1728,17 +1731,21 @@ export async function openEditor(P, onExit) {
   const txNow = (x) => (x.keys?.length ? { ...txBase(x), ...keyedAt(x.keys, t - x.start, TXT_KEYS, txBase(x)) } : txBase(x));
   const txEdit = (x) => (x.keys?.length ? addObjKey(x, t - x.start, TXT_KEYS, txBase(x)) : (x.style ||= {}));
   // ——— ключи кнопками над таймлайном (у клипа под линией или выбранного)
+  // куда ставится ключ: на выбранный объект дорожки (маска, звук, наложение, эффект, текст, облако), на выбранную строку
+  // субтитров, и только если ничего такого не выбрано — на кадр клипа. Линия не на объекте — { miss } (ключ не ставится).
+  const KEY_OBJ = { overlay: ["ov", () => P.overlays, () => ovSel], mask: ["mk", () => P.masks, () => maskSel], cloud: ["cl", () => P.clouds, () => cloudSel],
+    sound: ["sn", () => P.sounds, () => sndSel], fx: ["fx", () => P.effects, () => fxSel], text: ["txt", () => P.texts, () => txtSel] };
+  const KEY_NAME = { ov: "наложение", mk: "маску", cl: "облако", sn: "звук", fx: "эффект", txt: "текст", sub: "строку субтитров" };
   function keySpot() {
-    // открыто наложение или текст — ключи у него; иначе — у кадра клипа
-    if (panel === "overlay" && ovSel) { const o = P.overlays.find((x) => x.id === ovSel); return o && t >= o.start && t < o.end ? { kind: "ov", obj: o, tau: t - o.start } : null; }
-    if (panel === "mask" && maskSel) { const m = P.masks.find((x) => x.id === maskSel); return m && t >= m.start && t < m.end ? { kind: "mk", obj: m, tau: t - m.start } : null; }
-    if (panel === "cloud" && cloudSel) { const c = P.clouds.find((x) => x.id === cloudSel); return c && t >= c.start && t < c.end ? { kind: "cl", obj: c, tau: t - c.start } : null; }
-    if (panel === "sound" && sndSel) { const x = P.sounds.find((y) => y.id === sndSel); return x && t >= x.start && t < x.end ? { kind: "sn", obj: x, tau: t - x.start } : null; }
+    const k0 = (panel && KEY_OBJ[panel] && KEY_OBJ[panel][2]() && panel) || objKind() || Object.keys(KEY_OBJ).find((k) => KEY_OBJ[k][2]());
+    if (k0) {
+      const [kind, list, id] = KEY_OBJ[k0], o = list().find((x) => x.id === id());
+      if (o) return t >= o.start && t < o.end ? { kind, obj: o, tau: t - o.start } : { miss: kind };
+    }
     if (panel === "subs" && P.subs && !subAll && !subWord && !subRowSel && selLines().length === 1) {   // одна строка субтитров: ключи места и размера
-      const l = selLines()[0]; if (!(t >= l.start && t < l.end)) return null;
+      const l = selLines()[0]; if (!(t >= l.start && t < l.end)) return { miss: "sub" };
       return { kind: "sub", obj: (P.words[l.key][l.i0].ls ||= {}), tau: t - l.start };
     }
-    if (panel === "text" && txtSel) { const x = P.texts.find((y) => y.id === txtSel); return x && t >= x.start && t < x.end ? { kind: "txt", obj: x, tau: t - x.start } : null; }
     const c = target(); if (!c) return null;
     const i = P.clips.indexOf(c), local = t - startOf(i);
     if (local < -0.01 || local > len(c) + 0.01) return null;   // выбранный клип не под линией — не трогаем
@@ -1747,13 +1754,14 @@ export async function openEditor(P, onExit) {
   let hereKey = null;
   function syncKeys() {
     const k = keySpot(), add = acts.querySelector('[data-tool="key-add"]'), del = acts.querySelector('[data-tool="key-del"]');
-    const here = k ? (k.obj ? objKeyAt(k.obj, k.tau) : keyAt(k.c, k.local)) : null;
+    const here = k && !k.miss ? (k.obj ? objKeyAt(k.obj, k.tau) : keyAt(k.c, k.local)) : null;
     if (here !== hereKey) { const was = hereKey; hereKey = here; if (!playing && panel && (was || here)) renderPanel(); }   // линия встала на ◆ или ушла с него — панель показывает настройку ключа
     if (!add) return;
-    add.disabled = !k; del.disabled = !here;
+    add.disabled = !k || !!k.miss; del.disabled = !here;
   }
   function keyHere(on) {
-    const k = keySpot(); if (!k) return toast(panel === "overlay" || panel === "text" ? "Поставьте линию на это наложение или текст" : "Поставьте линию на клип");
+    const k = keySpot(); if (!k) return toast("Поставьте линию на клип или выберите объект на дорожке");
+    if (k.miss) return toast("Поставьте линию на выбранн" + (k.miss === "mk" ? "ую" : "ый") + " " + KEY_NAME[k.miss]);
     if (k.obj) {   // наложение или текст
       const have = objKeyAt(k.obj, k.tau);
       if (on && have) return toast("Здесь уже есть ключ");
@@ -1764,12 +1772,13 @@ export async function openEditor(P, onExit) {
         else if (k.kind === "cl") addObjKey(k.obj, k.tau, CLOUD_KEYS, clNow(k.obj));
         else if (k.kind === "mk") addObjKey(k.obj, k.tau, MASKT_KEYS, mkNow(k.obj));
         else if (k.kind === "sn") addObjKey(k.obj, k.tau, SND_KEYS, { volume: sndVol(k.obj) });
+        else if (k.kind === "fx") addObjKey(k.obj, k.tau, FX_KEYS, { amount: k.obj.amount ?? 1, x: k.obj.x ?? 0.5, y: k.obj.y ?? 0.55 });
         else if (k.kind === "sub") addObjKey(k.obj, k.tau, TXT_KEYS, normStyle({ ...(P.subs.style || {}), ...k.obj }));
         else addObjKey(k.obj, k.tau, TXT_KEYS, txBase(k.obj));
-        toast(k.kind === "sn" ? "Ключ громкости поставлен. Переставьте линию и поменяйте громкость — появится второй" : "Ключ поставлен. Переставьте линию и подвиньте — появится второй");
+        toast(k.kind === "sn" ? "Ключ громкости поставлен. Переставьте линию и поменяйте громкость — появится второй" : k.kind === "fx" ? "Ключ эффекта поставлен. Переставьте линию и поменяйте «Силу» — появится второй" : "Ключ поставлен на " + (KEY_NAME[k.kind] || "объект") + ". Переставьте линию и поменяйте — появится второй");
       }
       else { k.obj.keys = k.obj.keys.filter((x) => x !== have); if (!k.obj.keys.length) delete k.obj.keys; }
-      if (k.kind === "ov") layoutOvs(); else if (k.kind === "cl") layoutClouds(); else if (k.kind === "mk") layoutMasks(); else if (k.kind === "sn") { layoutSnds(); syncSnd(); } else if (k.kind === "sub") relines(); else { layoutTexts(); relines(); }
+      if (k.kind === "ov") layoutOvs(); else if (k.kind === "cl") layoutClouds(); else if (k.kind === "mk") layoutMasks(); else if (k.kind === "sn") { layoutSnds(); syncSnd(); } else if (k.kind === "fx") layoutFx(); else if (k.kind === "sub") relines(); else { layoutTexts(); relines(); }
       renderPanel(); draw(); save(); syncKeys();
       return;
     }
@@ -2077,16 +2086,17 @@ export async function openEditor(P, onExit) {
         h("p.hint", {}, "Облако — мягкое затемнение под текстом, чтобы он читался на любом фоне."));
       const ch = (fn) => { begin(); fn(); layoutFx(); draw(); renderPanel(); save(); };
       side.replaceChildren(head(fxName(f.kind, f.v)),
-        h("div.sliders", {}, slider("Сила", () => f.amount ?? 1, (v) => { f.amount = v; delete f.v; }, { min: 0.1, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }),
+        h("div.sliders", {}, slider("Сила", () => fxNow(f).amount, (v) => { fxSet(f, "amount", v); delete f.v; }, { min: 0, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }),
           // «Частота»: разовый эффект повторяется N раз за свою длину, у эффекта с ритмом ритм быстрее или медленнее
           ONE_SHOT.has(f.kind) ? slider("Частота (повторов)", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 1, max: 8, step: 1, def: 1, show: (v) => "×" + v })
             : slider("Частота", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") }),
           // «Выстрел»: где вспышка (доли кадра); несколько повторов — очередь
-          ...(f.kind === "shot" ? [slider("Место: влево — вправо", () => f.x ?? 0.5, (v) => { f.x = v; }, { min: 0, max: 1, step: 0.01, def: 0.5, show: (v) => Math.round(v * 100) + " %" }),
-            slider("Место: вверх — вниз", () => f.y ?? 0.55, (v) => { f.y = v; }, { min: 0, max: 1, step: 0.01, def: 0.55, show: (v) => Math.round(v * 100) + " %" })] : [])),
+          ...(f.kind === "shot" ? [slider("Место: влево — вправо", () => fxNow(f).x, (v) => { fxSet(f, "x", v); }, { min: 0, max: 1, step: 0.01, def: 0.5, show: (v) => Math.round(v * 100) + " %" }),
+            slider("Место: вверх — вниз", () => fxNow(f).y, (v) => { fxSet(f, "y", v); }, { min: 0, max: 1, step: 0.01, def: 0.55, show: (v) => Math.round(v * 100) + " %" })] : [])),
         ...(f.kind === "shot" ? [h("p.hint", {}, "Поставьте вспышку на дуло ползунками «Место». «Частота (повторов)» больше 1 — очередь выстрелов.")] : []),
         ...(FADE_FX.has(f.kind) ? [h("div.sliders", {}, slider("Плавный вход и выход", () => f.fade ?? (f.kind === "blur" ? 0.2 : 0.5), (v) => { f.fade = v; }, { min: 0, max: 2, step: 0.05, def: f.kind === "blur" ? 0.2 : 0.5, show: (v) => v.toFixed(2).replace(".", ",") + " с" })),
           f.kind === "backdrop" ? h("p.hint", {}, "Видео под наложениями темнеет и размывается — наложения (например, спикер в круге) и текст остаются чёткими.") : null] : []),
+        curveRow(objKeyAt(f, t - f.start), f.keys) || h("p.hint", {}, "◆ Ключи: нажмите ◆+ у ▶ — сила эффекта запомнится в этом месте; переставьте линию, поменяйте «Силу» — эффект будет плавно нарастать или стихать."),
         h("button.btn.wide", { onclick: () => { const s0 = f.start; pause(); seek(Math.max(0, s0 - 0.3)); stopAt = f.end + 0.2; play(); } }, icon("play", 16), "Посмотреть"),
         // замена — по кнопке, чтобы ползунки «Сила» и «Частота» всегда были на виду
         fxReplace ? h("div.sl-top", {}, "Заменить на") : h("button.btn.wide", { "data-fx-replace": "1", onclick: () => { fxReplace = true; renderPanel(); } }, "Заменить эффект…"),
