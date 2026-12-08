@@ -461,3 +461,8 @@ ul.miss { margin: 4px 0 10px; padding-left: 20px; color: var(--muted); font-size
 .pilot-key { width: 100%; box-sizing: border-box; margin: 6px 0 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: inherit; font-size: 15px; }
 .tools .tsep { flex: none; width: 1px; align-self: stretch; margin: 10px 2px; background: var(--line); }
 @media (max-width: 820px) { .fx-hint { display: none; } .fx-tabs .chip { padding: 5px 10px; font-size: 13px; } .fx-search { padding: 7px 10px; margin-bottom: 6px; } }
+.ov.lmove { opacity: .85; box-shadow: 0 0 0 2px var(--accent); z-index: 5; }
+.ov.top::after { content: "▲"; position: absolute; right: 4px; top: 2px; font-size: 9px; color: #ffd60a; }
+.snapline { position: absolute; top: 0; width: 1px; height: 2000px; margin-left: -0.5px; background: #ffd60a; box-shadow: 0 0 3px #ffd60a; pointer-events: none; z-index: 6; }
+.mkr { position: absolute; top: 0; width: 12px; height: 14px; margin-left: -6px; padding: 0; border: 0; background: #ff9f0a; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); cursor: pointer; z-index: 4; }
+.magnet-btn.on { color: #ffd60a; }

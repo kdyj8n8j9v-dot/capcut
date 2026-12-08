@@ -76,7 +76,7 @@ export async function openEditor(P, onExit) {
   let shown = null;
 
   // ——— история и сохранение
-  const snap = () => JSON.stringify({ clips: P.clips, grade: P.grade, format: P.format, volume: P.volume, subs: P.subs || null, words: P.words, clouds: P.clouds, overlays: P.overlays, images: P.images, sounds: P.sounds, audios: P.audios, texts: P.texts, voice: P.voice, effects: P.effects, masks: P.masks, look: P.look ?? null, cam: P.cam ?? null, fps: P.fps ?? null });
+  const snap = () => JSON.stringify({ clips: P.clips, grade: P.grade, format: P.format, volume: P.volume, subs: P.subs || null, words: P.words, clouds: P.clouds, overlays: P.overlays, images: P.images, sounds: P.sounds, audios: P.audios, texts: P.texts, voice: P.voice, effects: P.effects, masks: P.masks, markers: P.markers ?? null, look: P.look ?? null, cam: P.cam ?? null, fps: P.fps ?? null });
   let saveT;
   function save() {
     clearTimeout(saveT);
@@ -180,9 +180,9 @@ export async function openEditor(P, onExit) {
   // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
   const ctxBars = {
     text: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("t-style", "magic", "Стиль", () => openText(0)),
-      tool("t-font", "type", "Шрифт", () => openText(2)), tool("t-color", "color", "Цвет", () => openText(3)), tool("t-anim", "speed", "Анимация", () => openText(4)), tool("dup", "copy", "Копия", copyObj)),
+      tool("t-font", "type", "Шрифт", () => openText(2)), tool("t-color", "color", "Цвет", () => openText(3)), tool("t-anim", "speed", "Анимация", () => openText(4)), tool("o-up", "lup", "Выше", () => layerStep(1)), tool("o-down", "ldown", "Ниже", () => layerStep(-1)), tool("dup", "copy", "Копия", copyObj)),
     overlay: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("o-view", "crop", "Вид", () => openOv(0)),
-      tool("o-anim", "speed", "Анимация", () => openOv(1)), tool("o-mask", "mask", "Маска", () => openOv(2)), tool("dup", "copy", "Копия", copyObj)),
+      tool("o-anim", "speed", "Анимация", () => openOv(1)), tool("o-mask", "mask", "Маска", () => openOv(2)), tool("o-up", "lup", "Выше", () => layerStep(1)), tool("o-down", "ldown", "Ниже", () => layerStep(-1)), tool("dup", "copy", "Копия", copyObj)),
     sound: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("s-vol", "sound", "Громкость", () => openObj("sound")),
       tool("s-duck", "sound", "Под голос", toggleDuck), tool("dup", "copy", "Копия", copyObj)),
     fx: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("f-edit", "fx", "Эффект", () => openObj("fx")), tool("dup", "copy", "Копия", copyObj)),
@@ -202,7 +202,10 @@ export async function openEditor(P, onExit) {
       h("div.bar-right", {}, layoutBtn, undoBtn, redoBtn, fmtBtn, h("button.btn.primary", { onclick: doExport }, icon("share", 18), "Экспорт"))),
     h("div.stage", {}, view, side),
     h("div.transport", {}, h("div.times", {}, tNow, h("span.muted", {}, " / "), tAll), playBtn,
-      h("div.zoom", {}, acts, h("button.round", { onclick: () => zoom(1 / 1.5), "aria-label": "Мельче" }, icon("zoomout", 18)),
+      h("div.zoom", {}, acts,
+        h("button.round.magnet-btn" + (settings.get("magnet") !== false ? ".on" : ""), { "data-tool": "magnet", "aria-label": "Прилипание", title: "Прилипание к линии, склейкам и краям (Alt — без него)", onclick: (e) => { magnet = !magnet; settings.set("magnet", magnet); e.currentTarget.classList.toggle("on", magnet); toast(magnet ? "Прилипание включено" : "Прилипание выключено"); } }, icon("magnet", 18)),
+        h("button.round", { "data-tool": "marker", "aria-label": "Метка", title: "Метка здесь (M); ещё раз — убрать", onclick: () => toggleMarker() }, icon("flag", 18)),
+        h("button.round", { onclick: () => zoom(1 / 1.5), "aria-label": "Мельче" }, icon("zoomout", 18)),
         h("button.round", { onclick: () => zoom(1.5), "aria-label": "Крупнее" }, icon("zoomin", 18)))),
     h("div.tl", {}, h("div.tl-grab", { title: "Потяните, чтобы изменить высоту дорожек" }), scroll, h("div.tl-head")),
     tools, clipBar, ...Object.values(ctxBars));
@@ -496,7 +499,7 @@ export async function openEditor(P, onExit) {
     }
     const plain = P.overlays.filter((o) => !blendOf(o.blend)), behind = plain.filter((o) => o.behind && t >= o.start && t < o.end);
     if (behind.length) { drawOverlays(c2, over.width, over.height, t, behind, ovSource, makeCv, newCv); personCut(c2, loc, rec, fr); }   // «за человеком»
-    drawOverlays(c2, over.width, over.height, t, behind.length ? plain.filter((o) => !o.behind) : plain, ovSource, makeCv, newCv);
+    drawOverlays(c2, over.width, over.height, t, plain.filter((o) => !o.top && !(behind.length && o.behind)), ovSource, makeCv, newCv);
     drawTransitions(c2, over.width, over.height, t, trList());
     if (P.effects.length) drawEffects(c2, over.width, over.height, t, P.effects, newCv, true);
     drawClouds(c2, over.width, over.height, t, P.clouds);
@@ -504,6 +507,8 @@ export async function openEditor(P, onExit) {
     if (P.subs?.on && lines.length) drawSubs(c2, over.width, over.height, t, lines, subStyle());
     const a3 = q();
     if (P.texts.length) drawSubs(c2, over.width, over.height, t, tlines(), {});
+    const tops = plain.filter((o) => o.top && !o.behind);   // «Поверх текста»: наложение выше субтитров и титров
+    if (tops.length) drawOverlays(c2, over.width, over.height, t, tops, ovSource, makeCv, newCv);
     if (P.effects.length) drawEffects(c2, over.width, over.height, t, P.effects, newCv, false);
     syncStabBadge(loc);
     if (stabGraph && stabGraph.isConnected && loc) drawStabGraph(stabGraph, loc.clip, srcAt(loc.clip, loc.local));
@@ -609,13 +614,24 @@ export async function openEditor(P, onExit) {
   // таймлайн при воспроизведении едет как картинка на видеочипе (transform), а не прокруткой: на iPad прокрутку ведёт
   // отдельный системный процесс, и команда «прокрутить» каждый кадр давала рывки и отставание дорожки
   let flow = null;
+  // Начало ролика — у левого края, а не посреди экрана: пока линия ближе к началу, чем середина экрана, дорожка стоит
+  // (сдвинута влево на edgeShift), а линия едет к ней. Прокрутка при этом прежняя (время = прокрутка / pps), поэтому
+  // перемотка пальцем, колесо и воспроизведение работают как раньше; дальше середины — линия снова посередине.
+  const EDGE = 14, tlHead = ed.querySelector(".tl-head");
+  const edgeShift = () => Math.min(0, EDGE + t * pps - scroll.clientWidth / 2);
+  function edgeApply(base) {
+    const d = edgeShift(), x = base + d;
+    inner.style.transform = x ? `translate3d(${x.toFixed(1)}px,0,0)` : "";
+    if (tlHead) tlHead.style.transform = d ? `translateX(${d.toFixed(1)}px)` : "";
+  }
   function tlMove() {
     if (!flow) { flow = { base: scroll.scrollLeft }; inner.style.willChange = "transform"; }
-    inner.style.transform = `translate3d(${(flow.base - t * pps).toFixed(1)}px,0,0)`;
+    edgeApply(flow.base - t * pps);
   }
   function tlSettle() {
-    if (flow) { flow = null; inner.style.transform = ""; inner.style.willChange = ""; }
+    if (flow) { flow = null; inner.style.willChange = ""; }
     scroll.scrollLeft = t * pps;
+    edgeApply(0);
   }
   // замер плавности поверх видео (переключатель в «Настройках»): кадров экрана/с, новых кадров видео/с, отставание
   // картинки от таймлайна, сколько раз время стояло, способ и размер источника — владелец присылает эти цифры
@@ -853,12 +869,32 @@ export async function openEditor(P, onExit) {
     layoutOvs(); draw(); renderPanel(); syncBar(); save();
     if (!playing && o.draw > 0) { stopAt = Math.min(o.end, start + o.draw + 0.4); play(); }   // сразу показать прорисовку
   }
+  // порядок слоёв выбранного наложения или титра (как «На передний / задний план»): «Выше» с верхнего слоя наложений —
+  // «Поверх текста» (o.top: наложение рисуется выше субтитров и титров), «Ниже» — обратно
+  function layerStep(dir) {
+    const kind = objKind();
+    if (kind === "overlay") {
+      const o = P.overlays.find((x) => x.id === ovSel); if (!o) return;
+      const others = P.overlays.filter((x) => x !== o && x.start < o.end && x.end > o.start), top = Math.max(-1, ...others.map((x) => x.layer | 0));
+      begin();
+      if (dir > 0) { if (o.top) return toast("Уже поверх всего"); if ((o.layer | 0) > top) { o.top = true; toast("Наложение поверх текста и субтитров"); } else { o.layer = (o.layer | 0) + 1; toast(`Слой ${(o.layer | 0) + 1}`); } }
+      else { if (o.top) { delete o.top; toast("Наложение под текстом"); } else if (!(o.layer | 0)) return toast("Уже в самом низу"); else { o.layer = (o.layer | 0) - 1; toast(`Слой ${(o.layer | 0) + 1}`); } }
+      layoutOvs(); draw(); renderPanel(); save(); return;
+    }
+    if (kind === "text") {
+      const x = P.texts.find((y) => y.id === txtSel); if (!x) return;
+      if (dir < 0 && !(x.layer | 0)) return toast("Уже в самом низу");
+      begin(); x.layer = Math.max(0, (x.layer | 0) + dir); toast(`Слой текста ${(x.layer | 0) + 1}`);
+      layoutTexts(); draw(); renderPanel(); save(); return;
+    }
+    toast("Выберите наложение или текст на дорожке");
+  }
   function layoutOvs() {
     ovRow.style.width = total() * pps + "px"; ovRow.hidden = !P.overlays.length;
     const n = Math.max(0, ...P.overlays.map((o) => (o.layer | 0) + 1));
     ovRow.replaceChildren(...Array.from({ length: n }, (_, k) => h("div.orow", {}, P.overlays.filter((o) => (o.layer | 0) === n - 1 - k).map((o) => {
       const r = o.kind === "image" ? ovImgs.get(o.image) : null;
-      return h("div.ov" + (o.id === ovSel ? ".sel" : "") + (o.kind === "video" ? ".vid" : ""), { "data-id": o.id, style: { left: o.start * pps + "px", width: Math.max(8, (o.end - o.start) * pps - 2) + "px", ...(r && r.img ? { backgroundImage: `url(${r.img.src})` } : {}) } },
+      return h("div.ov" + (o.id === ovSel ? ".sel" : "") + (o.kind === "video" ? ".vid" : "") + (o.top ? ".top" : ""), { "data-id": o.id, style: { left: o.start * pps + "px", width: Math.max(8, (o.end - o.start) * pps - 2) + "px", ...(r && r.img ? { backgroundImage: `url(${r.img.src})` } : {}) } },
         h("span", {}, icon(o.kind === "video" ? "film" : o.kind === "shape" ? "arrow" : "photo", 12), ovName(o)), h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }),
         ...(o.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })));
     }))));
@@ -876,13 +912,19 @@ export async function openEditor(P, onExit) {
     const el = e.target.closest(e.pointerType === "mouse" ? ".ov" : ".ov.sel"); if (!el || e.button > 0) return;   // мышью — любой, пальцем — выбранный
     const o = P.overlays.find((x) => x.id === el.dataset.id);
     e.preventDefault(); pause();
-    odrag = { o, el, side: e.target.dataset.side || "m", x: e.clientX, s0: o.start, e0: o.end, f0: o.from || 0, id: e.pointerId, moved: false };
+    odrag = { o, el, side: e.target.dataset.side || "m", x: e.clientX, y: e.clientY, L0: o.layer | 0, L: o.layer | 0, s0: o.start, e0: o.end, f0: o.from || 0, id: e.pointerId, moved: false };
     if (odrag.side !== "m" || el.classList.contains("sel")) ovRow.setPointerCapture(e.pointerId);   // щелчок по невыбранному — выбор (захват — когда потянули)
   });
   ovRow.addEventListener("pointermove", (e) => {
     if (!odrag || e.pointerId !== odrag.id) return;
-    const d = (e.clientX - odrag.x) / pps, o = odrag.o, tot = total(), len = odrag.e0 - odrag.s0;
-    if (!odrag.moved) { if (Math.abs(e.clientX - odrag.x) < 4) return; odrag.moved = true; begin(); try { ovRow.setPointerCapture(e.pointerId); } catch {} }
+    const o = odrag.o, d = snapD(o, odrag.side, odrag.s0, odrag.e0, (e.clientX - odrag.x) / pps, e), tot = total(), len = odrag.e0 - odrag.s0;
+    if (!odrag.moved) { if (Math.abs(e.clientX - odrag.x) < 4 && Math.abs(e.clientY - odrag.y) < 8) return; odrag.moved = true; begin(); try { ovRow.setPointerCapture(e.pointerId); } catch {} }
+    if (odrag.side === "m") {   // вверх-вниз — на другой слой (ряд выше — слой выше, как в CapCut)
+      const maxL = Math.max(0, ...P.overlays.map((x) => x.layer | 0)), rowH = 32;
+      odrag.L = clamp(odrag.L0 - Math.round((e.clientY - odrag.y) / rowH), 0, maxL + 1);
+      odrag.el.style.transform = odrag.L !== odrag.L0 ? `translateY(${(odrag.L0 - odrag.L) * rowH}px)` : "";
+      odrag.el.classList.toggle("lmove", odrag.L !== odrag.L0);
+    }
     const vid = o.kind === "video", dur = vid ? (P.media[o.media]?.dur || 1e9) : 1e9;
     if (odrag.side === "l") {   // левый край: у видео сдвигается и точка начала в исходнике
       const lo = vid ? Math.max(0, odrag.s0 - odrag.f0) : 0;
@@ -892,9 +934,53 @@ export async function openEditor(P, onExit) {
     odrag.el.style.left = o.start * pps + "px"; odrag.el.style.width = Math.max(8, (o.end - o.start) * pps - 2) + "px";
     syncOv(); draw();
   });
-  const odragEnd = (e) => { if (!odrag || e.pointerId !== odrag.id) return; const m = odrag.moved; odrag = null; if (m) { ovRow.dataset.drag = "1"; setTimeout(() => delete ovRow.dataset.drag, 60); layoutOvs(); syncOv(); draw(); save(); } };
+  const odragEnd = (e) => { if (!odrag || e.pointerId !== odrag.id) return; snapOff(); const m = odrag.moved;
+    if (m && odrag.L !== odrag.L0) {   // новый слой; пустые ряды убираются
+      odrag.o.layer = odrag.L;
+      const used = [...new Set(P.overlays.map((x) => x.layer | 0))].sort((a, b) => a - b);
+      for (const x of P.overlays) x.layer = used.indexOf(x.layer | 0);
+      toast(`Слой ${(odrag.o.layer | 0) + 1} из ${used.length}`);
+    }
+    odrag = null; if (m) { ovRow.dataset.drag = "1"; setTimeout(() => delete ovRow.dataset.drag, 60); layoutOvs(); syncOv(); draw(); save(); } };
   ovRow.addEventListener("pointerup", odragEnd); ovRow.addEventListener("pointercancel", odragEnd);
 
+  // ——— прилипание (магнит): край или начало объекта липнет к линии, склейкам, краям других объектов и меткам (8 px);
+  // Alt при перетаскивании мышью — без прилипания; выключается кнопкой-магнитом у ▶ (settings.magnet)
+  let magnet = settings.get("magnet") !== false;
+  const snapLine = h("div.snapline", { hidden: true });
+  function snapPoints(self) {
+    const pts = [0, total(), t, ...(P.markers || []).map((m) => m.t)];
+    P.clips.forEach((c, i) => pts.push(startOf(i), startOf(i) + len(c)));
+    for (const l of [P.overlays, P.texts, P.sounds, P.effects, P.clouds, P.masks]) for (const o of l || []) if (o !== self) pts.push(o.start, o.end);
+    return pts;
+  }
+  function snapD(self, side, s0, e0, d, ev) {
+    snapLine.hidden = true;
+    if (!magnet || (ev && ev.altKey)) return d;
+    const thr = 8 / pps, pts = snapPoints(self);
+    let best = null;
+    const tryEdge = (v) => { for (const p of pts) { const dd = p - v; if (Math.abs(dd) < thr && (!best || Math.abs(dd) < Math.abs(best.dd))) best = { dd, p }; } };
+    if (side !== "r") tryEdge(s0 + d);
+    if (side !== "l") tryEdge(e0 + d);
+    if (!best) return d;
+    if (!snapLine.isConnected) ruler.append(snapLine);
+    snapLine.style.left = best.p * pps + "px"; snapLine.hidden = false;
+    return d + best.dd;
+  }
+  const snapOff = () => { snapLine.hidden = true; };
+  // ——— метки на линейке (как маркеры в Resolve): ⚑ или M — метка в месте линии, ещё раз — убрать; нажать на метку — перейти
+  function toggleMarker() {
+    P.markers ||= [];
+    begin();
+    const have = P.markers.find((m) => Math.abs(m.t - t) < 0.05);
+    if (have) { P.markers = P.markers.filter((m) => m !== have); toast("Метка убрана"); }
+    else { P.markers.push({ t: Math.round(t * 1000) / 1000 }); P.markers.sort((a, b) => a.t - b.t); toast("Метка поставлена. Края объектов к ней прилипают"); }
+    layoutMarkers(); save();
+  }
+  function layoutMarkers() {
+    for (const el of ruler.querySelectorAll(".mkr")) el.remove();
+    for (const m of P.markers || []) ruler.append(h("button.mkr", { style: { left: m.t * pps + "px" }, title: "Метка " + fmtTime(m.t, true), onclick: (e) => { e.stopPropagation(); pause(); seek(m.t); } }));
+  }
   // ——— музыка и звуки: своя дорожка внизу; в превью играют вместе с видео, в готовом видео — смешиваются сборщиком
   let sndSel = null, sdragS = null;
   const sndEls = new Map();
@@ -975,14 +1061,14 @@ export async function openEditor(P, onExit) {
   });
   sndRow.addEventListener("pointermove", (e) => {
     const g = sdragS; if (!g || e.pointerId !== g.id) return;
-    const d = (e.clientX - g.px) / pps, x = g.x, tot = total(), len = g.e0 - g.s0, dur = P.audios[x.audio]?.dur || 1e9;
+    const x = g.x, d = snapD(x, g.side, g.s0, g.e0, (e.clientX - g.px) / pps, e), tot = total(), len = g.e0 - g.s0, dur = P.audios[x.audio]?.dur || 1e9;
     if (!g.moved) { if (Math.abs(e.clientX - g.px) < 4) return; g.moved = true; begin(); try { sndRow.setPointerCapture(e.pointerId); } catch {} }
     if (g.side === "l") { x.start = clamp(g.s0 + d, Math.max(0, g.s0 - g.f0), x.end - 0.1); x.from = g.f0 + (x.start - g.s0); }
     else if (g.side === "r") x.end = clamp(g.e0 + d, x.start + 0.1, Math.min(tot, x.start + dur - (x.from || 0)));
     else { x.start = clamp(g.s0 + d, 0, Math.max(0, tot - len)); x.end = x.start + len; }
     g.el.style.left = x.start * pps + "px"; g.el.style.width = Math.max(8, (x.end - x.start) * pps - 2) + "px";
   });
-  const sdragSEnd = (e) => { if (!sdragS || e.pointerId !== sdragS.id) return; const m = sdragS.moved; sdragS = null; if (m) { sndRow.dataset.drag = "1"; setTimeout(() => delete sndRow.dataset.drag, 60); layoutSnds(); renderPanel(); save(); } };
+  const sdragSEnd = (e) => { if (!sdragS || e.pointerId !== sdragS.id) return; snapOff(); const m = sdragS.moved; sdragS = null; if (m) { sndRow.dataset.drag = "1"; setTimeout(() => delete sndRow.dataset.drag, 60); layoutSnds(); renderPanel(); save(); } };
   sndRow.addEventListener("pointerup", sdragSEnd); sndRow.addEventListener("pointercancel", sdragSEnd);
 
   // ——— титры: свой текст поверх видео (не из речи); своя дорожка, стили — как у субтитров
@@ -1027,7 +1113,7 @@ export async function openEditor(P, onExit) {
   });
   txtRow.addEventListener("pointermove", (e) => {
     const g = tdrag; if (!g || e.pointerId !== g.id) return;
-    const d = (e.clientX - g.px) / pps, x = g.x, tot = total(), len = g.e0 - g.s0;
+    const x = g.x, d = snapD(x, g.side, g.s0, g.e0, (e.clientX - g.px) / pps, e), tot = total(), len = g.e0 - g.s0;
     if (!g.moved) { if (Math.abs(e.clientX - g.px) < 4) return; g.moved = true; begin(); try { txtRow.setPointerCapture(e.pointerId); } catch {} }
     if (g.side === "l") x.start = clamp(g.s0 + d, 0, x.end - 0.2);
     else if (g.side === "r") x.end = clamp(g.e0 + d, x.start + 0.2, tot);
@@ -1035,7 +1121,7 @@ export async function openEditor(P, onExit) {
     g.el.style.left = x.start * pps + "px"; g.el.style.width = Math.max(8, (x.end - x.start) * pps - 2) + "px";
     draw();
   });
-  const tdragEnd = (e) => { if (!tdrag || e.pointerId !== tdrag.id) return; const m = tdrag.moved; tdrag = null; if (m) { txtRow.dataset.drag = "1"; setTimeout(() => delete txtRow.dataset.drag, 60); layoutTexts(); draw(); save(); } };
+  const tdragEnd = (e) => { if (!tdrag || e.pointerId !== tdrag.id) return; snapOff(); const m = tdrag.moved; tdrag = null; if (m) { txtRow.dataset.drag = "1"; setTimeout(() => delete txtRow.dataset.drag, 60); layoutTexts(); draw(); save(); } };
   txtRow.addEventListener("pointerup", tdragEnd); txtRow.addEventListener("pointercancel", tdragEnd);
   // что сейчас настраивается в панели «Текст»: стиль выбранного титра
   const POS_T = ["x", "y", "rot"];
@@ -1077,7 +1163,7 @@ export async function openEditor(P, onExit) {
     });
     row.addEventListener("pointermove", (e) => {
       if (!drag || e.pointerId !== drag.id) return;
-      const d = (e.clientX - drag.x) / pps, c = drag.c, tot = total(), ln = drag.e0 - drag.s0;
+      const c = drag.c, d = snapD(c, drag.side, drag.s0, drag.e0, (e.clientX - drag.x) / pps, e), tot = total(), ln = drag.e0 - drag.s0;
       if (!drag.moved) { if (Math.abs(e.clientX - drag.x) < 4) return; drag.moved = true; begin(); try { row.setPointerCapture(e.pointerId); } catch {} }
       if (drag.side === "l") c.start = clamp(drag.s0 + d, 0, c.end - 0.2);
       else if (drag.side === "r") c.end = clamp(drag.e0 + d, c.start + 0.2, tot);
@@ -1085,7 +1171,7 @@ export async function openEditor(P, onExit) {
       drag.el.style.left = c.start * pps + "px"; drag.el.style.width = Math.max(8, (c.end - c.start) * pps - 2) + "px";
       draw();
     });
-    const end = (e) => { if (!drag || e.pointerId !== drag.id) return; const m = drag.moved; drag = null; if (m) { row.dataset.drag = "1"; setTimeout(() => delete row.dataset.drag, 60); layoutRow(); draw(); save(); } };
+    const end = (e) => { if (!drag || e.pointerId !== drag.id) return; snapOff(); const m = drag.moved; drag = null; if (m) { row.dataset.drag = "1"; setTimeout(() => delete row.dataset.drag, 60); layoutRow(); draw(); save(); } };
     row.addEventListener("pointerup", end); row.addEventListener("pointercancel", end);
     return layoutRow;
   }
@@ -1401,7 +1487,7 @@ export async function openEditor(P, onExit) {
     const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => s * pps >= 64) || 600;
     const marks = [];
     for (let s = 0; s <= tot + 1e-6; s += step) marks.push(h("span", { style: { left: s * pps + "px" } }, step < 1 ? fmtTime(s, true) : fmtTime(s)));
-    ruler.replaceChildren(...marks); ruler.style.width = tot * pps + "px";
+    ruler.replaceChildren(...marks); ruler.style.width = tot * pps + "px"; layoutMarkers();
     // значки переходов на стыках клипов
     let at = 0;
     const si = P.clips.findIndex((c) => c.id === sel);   // у выделенного клипа края тянутся — значки рядом прячем
@@ -1429,6 +1515,7 @@ export async function openEditor(P, onExit) {
     if (Math.abs(ts - t) * pps < 1.5) return;
     if (playing) pause();
     seek(ts, true);
+    edgeApply(0);
   });
   // щипок двумя пальцами — масштаб дорожки
   let pinch = null;
@@ -2338,6 +2425,7 @@ export async function openEditor(P, onExit) {
           h("button", { disabled: !(o.layer | 0), onclick: () => ch(() => { o.layer = Math.max(0, (o.layer | 0) - 1); }) }, "Ниже"),
           h("button", { onclick: () => ch(() => { o.layer = (o.layer | 0) + 1; }) }, "Выше"),
           h("small.muted", {}, `${(o.layer | 0) + 1} из ${maxL + 1}`)),
+        h("button.check" + (o.top ? ".on" : ""), { "data-ovtop": "1", onclick: () => ch(() => { if (o.top) delete o.top; else o.top = true; }) }, h("i", {}, o.top ? icon("check", 14) : null), "Поверх текста и субтитров"),
         curveRow(objKeyAt(o, t - o.start), o.keys)];
       else if (ovTab === 1) body = [
         h("div.sl-top", {}, "Появление"), tiles(OV_IN, o.in ?? OV_DEFAULT.in, (k) => ch(() => { o.in = k; }), "ov-in"), ...((o.in ?? OV_DEFAULT.in) !== "none" ? [osl("Длительность появления", "inDur", 0.05, 2, sec), ...easePicker(o.inEase, (k) => ch(() => { o.inEase = k; }))] : []),
@@ -2748,6 +2836,31 @@ export async function openEditor(P, onExit) {
     else if ((e.metaKey || e.ctrlKey) && e.key === "-") { e.preventDefault(); zoom(1 / 1.25); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? restore(redo, undo) : restore(undo, redo); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); split(); }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") { const k = objKind(); if (k) { e.preventDefault(); clip0 = copyOf(k); if (clip0) toast("Скопировано — Ctrl+V вставит в месте линии"); } }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") { if (clip0) { e.preventDefault(); pasteObj(); } }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") { e.preventDefault(); copyObj(); }
+    else if (e.metaKey || e.ctrlKey || e.altKey) return;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {   // кадр назад/вперёд; с Shift — на секунду
+      e.preventDefault(); pause(); const st = e.shiftKey ? 1 : 1 / (P.fps || 30); seek(clamp(t + (e.key === "ArrowLeft" ? -st : st), 0, total()));
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {   // к предыдущей/следующей склейке
+      e.preventDefault(); pause(); const cuts = [0, ...P.clips.map((c, i) => startOf(i) + len(c))];
+      const to = e.key === "ArrowUp" ? [...cuts].reverse().find((x) => x < t - 0.01) : cuts.find((x) => x > t + 0.01); if (to != null) seek(Math.min(to, total()));
+    } else if (e.key === "Home") { pause(); seek(0); } else if (e.key === "End") { pause(); seek(total()); }
+    else if (e.key.toLowerCase() === "k" || e.key.toLowerCase() === "л") pause();
+    else if (e.key.toLowerCase() === "l" || e.key.toLowerCase() === "д") { if (!playing) { stopAt = null; play(); } }
+    else if (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "о") { pause(); seek(Math.max(0, t - 1)); }
+    else if (e.key.toLowerCase() === "m" || e.key.toLowerCase() === "ь") toggleMarker();
+    else if (e.key === "[" || e.key === "]") { const ms = (P.markers || []).map((m) => m.t), to = e.key === "[" ? [...ms].reverse().find((x) => x < t - 0.01) : ms.find((x) => x > t + 0.01); if (to != null) { pause(); seek(to); } }
+  };
+  // копировать/вставить объект (текст, наложение, звук, эффект, облако, маска) — в место линии
+  let clip0 = null;
+  const LISTS = { text: () => P.texts, overlay: () => P.overlays, sound: () => P.sounds, fx: () => P.effects, cloud: () => P.clouds, mask: () => P.masks };
+  const SELS = { text: () => txtSel, overlay: () => ovSel, sound: () => sndSel, fx: () => fxSel, cloud: () => cloudSel, mask: () => maskSel };
+  function copyOf(kind) { const o = LISTS[kind]().find((x) => x.id === SELS[kind]()); return o ? { kind, o: JSON.parse(JSON.stringify(o)) } : null; }
+  function pasteObj() {
+    const { kind, o } = clip0, ln = o.end - o.start, b = JSON.parse(JSON.stringify(o));
+    begin(); b.id = uid(); b.start = clamp(t, 0, Math.max(0, total() - 0.1)); b.end = Math.min(total(), b.start + ln);
+    LISTS[kind]().push(b); layout(); layoutFx(); layoutTexts(); layoutMasks(); layoutOvs(); layoutSnds(); layoutClouds(); draw(); save(); toast("Вставлено");
   };
   document.addEventListener("keydown", onKey);
   // ——— полноэкранный просмотр
@@ -2803,5 +2916,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { get pps() { return pps; }, P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }

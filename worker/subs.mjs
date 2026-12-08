@@ -19,7 +19,7 @@ const cv = createCanvas(W, b.h), ctx = cv.getContext("2d");
 const ff = spawn("ffmpeg", ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${b.h}`, "-r", fpsS, "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", out], { stdio: ["pipe", "inherit", "inherit"] });
 const done = new Promise((res, rej) => ff.on("close", (c) => c ? rej(new Error("ffmpeg " + c)) : res()));
 const blank = Buffer.alloc(W * b.h * 4);
-const normal = overlays.filter((o) => !blendOf(o.blend) && !o.behind);
+const normal = overlays.filter((o) => !blendOf(o.blend) && !o.behind && !o.top), tops = overlays.filter((o) => !blendOf(o.blend) && !o.behind && o.top);   // top — «Поверх текста»
 // «За человеком»: такие наложения — свой слой во весь кадр с прозрачностью; render.py кладёт его на видео, а поверх — человека
 // из кадра по маске (worker/person.py). Так рисунок уходит за голову и руки.
 const behindList = overlays.filter((o) => o.behind && !blendOf(o.blend));
@@ -93,7 +93,8 @@ for (let n0 = 0; n0 < N; n0++) {
   const cT = drawTransitions(ctx, W, H, n / fps, transitions);   // переход закрывает видео и наложения, но не текст
   const cE = drawEffects(ctx, W, H, n / fps, effects, make, true);   // виньетка, зерно, полосы — под текстом
   const c1 = drawClouds(ctx, W, H, n / fps, clouds), c2 = drawSubs(ctx, W, H, n / fps, lines, style);
-  const cF = drawEffects(ctx, W, H, n / fps, effects, make, false), any = c0 || cO || cT || cE || c1 || c2 || cF;   // вспышка, затемнение — поверх всего
+  const cP = tops.length ? drawOverlays(ctx, W, H, n / fps, tops, src, make) : false;
+  const cF = drawEffects(ctx, W, H, n / fps, effects, make, false), any = c0 || cO || cT || cE || c1 || c2 || cP || cF;   // вспышка, затемнение — поверх всего
   ctx.restore();
   const buf = any ? Buffer.from(ctx.getImageData(0, 0, W, b.h).data.buffer) : blank;
   if (!ff.stdin.write(buf)) await new Promise((r) => ff.stdin.once("drain", r));

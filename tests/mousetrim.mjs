@@ -63,7 +63,7 @@ await page.waitForFunction(() => window.__ed.lines.length > 0);
 await page.click(".panel-head >> text=Готово").catch(() => {});
 await page.waitForTimeout(300);
 const le0 = await ed(() => window.__ed.lines[0].end);
-await page.locator(".sub").first().scrollIntoViewIfNeeded();
+await page.locator(".sub").first().scrollIntoViewIfNeeded(); await page.waitForTimeout(300);   // прокрутка двигает дорожку — подождать
 await pull(".sub", "r", 50);
 ok(await ed(() => window.__ed.lines[0].end) > le0 + 0.1 && !(await page.locator(".sub.one").count()), `субтитры: край строки мышью без выбора (${le0.toFixed(2)} → ${(await ed(() => window.__ed.lines[0].end)).toFixed(2)} с)`);
 // нажатие на субтитр — выбран только он; нажатие на другой — только другой
@@ -242,6 +242,52 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
     ok(fk.n === 2 && Math.abs(fk.a[1] - 0.2) < 0.01 && fk.j, "эффект по ключам: сила в двух местах разная, уходит сборщику " + JSON.stringify(fk));
     await page.screenshot({ path: "tests/shots/mouse-fxkeys.png" });
   }
+}
+// дорожка начинается у левого края: в начале ролика первый клип прижат влево, линия на нём; дальше — линия посередине
+{
+  await ed(() => window.__ed.seek(0)); await page.waitForTimeout(200);
+  const a = await page.evaluate(() => { const sc = document.querySelector(".tl-scroll").getBoundingClientRect(), c = document.querySelector(".clip").getBoundingClientRect(), hd = document.querySelector(".tl-head").getBoundingClientRect(); return { gap: Math.round(c.left - sc.left), head: Math.round(hd.left - c.left) }; });
+  await ed(() => window.__ed.seek(window.__ed.total() - 0.3)); await page.waitForTimeout(200);
+  const b = await page.evaluate(() => { const sc = document.querySelector(".tl-scroll").getBoundingClientRect(), hd = document.querySelector(".tl-head").getBoundingClientRect(); return { mid: Math.round(hd.left - sc.left - sc.width / 2) }; });
+  ok(a.gap >= 0 && a.gap < 30 && Math.abs(a.head) < 4, "дорожка от левого края: в начале клип у края, линия на нём " + JSON.stringify({ a, b }));
+  await page.screenshot({ path: "tests/shots/mouse-tlstart.png" });
+}
+// слои наложений: перетащить вверх на дорожке — слой выше; «Выше» с верхнего — поверх текста (уходит сборщику)
+{
+  await page.keyboard.press("Escape").catch(() => {});
+  await ed(() => { const P = window.__ed.P; P.overlays.push({ id: "la1", kind: "shape", shape: "line", start: 0.2, end: 3, x: 0.5, y: 0.5, scale: 0.5, layer: 0, color: "#ff0000", width: 0.02 }, { id: "la2", kind: "shape", shape: "line", start: 0.2, end: 3, x: 0.5, y: 0.6, scale: 0.5, layer: 1, color: "#00ff00", width: 0.02 }); window.__ed.layout(); });
+  await page.waitForTimeout(200);
+  const b = await pps('.ov[data-id="la1"]');
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 20, { steps: 3 }); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 34, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(250);
+  const L = await ed(() => { const P = window.__ed.P; return { a: P.overlays.find((o) => o.id === "la1").layer, b: P.overlays.find((o) => o.id === "la2").layer }; });
+  await page.locator('.ov[data-id="la1"]').dispatchEvent("click"); await page.waitForTimeout(200);
+  for (let i = 0; i < 3; i++) { await page.locator("nav.ctxbar:not([hidden]) [data-tool=o-up]").click().catch(() => {}); await page.waitForTimeout(120); }
+  const T = await ed(() => ({ top: !!window.__ed.P.overlays.find((o) => o.id === "la1").top, job: (window.__ed.job().overlays || []).some((o) => o.top) }));
+  ok(L.a > L.b - 1 && L.a >= 1 && T.top && T.job, "слои: наложение перетащено на слой выше, «Выше» — поверх текста, уходит сборщику " + JSON.stringify({ L, T }));
+  await page.screenshot({ path: "tests/shots/mouse-layers.png" });
+  await ed(() => { const P = window.__ed.P; P.overlays = P.overlays.filter((o) => !o.id.startsWith("la")); window.__ed.layout(); });
+}
+// прилипание, метки, клавиши
+{
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").first().click().catch(() => {});
+  await ed(() => { window.__ed.pause(); window.__ed.seek(1.5); });
+  await page.click("[data-tool=marker]"); await page.waitForTimeout(150);
+  await ed(() => window.__ed.seek(0)); await page.keyboard.press("ArrowRight"); await page.keyboard.press("Shift+ArrowRight");
+  const tk = await ed(() => window.__ed.t);
+  await page.keyboard.press("]"); const tm = await ed(() => window.__ed.t);
+  // эффект тянем к метке: край прилипает
+  await ed(() => { const P = window.__ed.P; P.effects.push({ id: "snp", kind: "flash", start: 3, end: 3.537, amount: 1 }); window.__ed.layout(); });
+  await page.waitForTimeout(150);
+  const b = await pps('.fx[data-id="snp"]'), pp = await ed(() => window.__ed.pps);
+  const dx = (1.5 - 3) * pp - 3;   // чуть левее метки — должен прилипнуть к ней
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2 + dx / 2, b.y + b.height / 2, { steps: 4 }); await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 4 }); await page.mouse.up();
+  await page.waitForTimeout(200);
+  const st = await ed(() => window.__ed.P.effects.find((f) => f.id === "snp").start);
+  ok(Math.abs(tk - (1 + 1 / 30)) < 0.02 && Math.abs(tm - 1.5) < 0.02 && Math.abs(st - 1.5) < 0.005 && await page.locator(".mkr").count() === 1, "метка ⚑, ←/→ и ] по меткам, край эффекта прилипает к метке " + JSON.stringify({ tk, tm, st }));
+  await page.screenshot({ path: "tests/shots/mouse-snap.png" });
+  await ed(() => { const P = window.__ed.P; P.effects = P.effects.filter((f) => f.id !== "snp"); P.markers = []; window.__ed.layout(); });
 }
 // «Помощник»: ключ только на устройстве; просьба → действия в проекте одним шагом отмены, инструкция, кнопка «Открыть»
 {
