@@ -16,11 +16,16 @@ export const SUB_DEFAULT = {
   cloud: 0, cloudColor: "#000000", cloudSize: 1, cloudTall: 1, cloudSoft: 0.6,
   hl: "color", hlColor: "#ffd60a", reveal: false, dim: false, emColor: "#ff375f",
   in: "pop", inDur: 0.25, inEase: "auto", out: "none", outDur: 0.2, outEase: "auto", loop: "none",
+  inDist: 1,                                        // дистанция у «Снизу/Сверху/Слева/Справа/Падение» (1 — как было: 0,8 высоты буквы снизу)
+  wordIn: "none", wordInDur: 0.6, wordInDist: 0.4,  // каждое слово появляется само в миг, когда звучит
+  rowGap: 0, anchor: "bottom", rowsAt: "speech",    // ряды внутри субтитра: межрядье, якорь блока, ряд появляется по речи или сразу
 };
 export const ANIM_IN = [["none", "Нет"], ["fade", "Проявление"], ["pop", "Прыжок"], ["zoom", "Уменьшение"], ["up", "Снизу"], ["down", "Сверху"], ["left", "Слева"], ["right", "Справа"],
-  ["drop", "Падение"], ["stomp", "Удар"], ["spring", "Пружина"], ["spin", "Поворот"], ["flip", "Разворот"], ["wipe", "Шторка"], ["wipeUp", "Шторка вверх"], ["wipeC", "Из центра"], ["type", "Печать"], ["letters", "По буквам"], ["words", "По словам"]];
+  ["drop", "Падение"], ["stomp", "Удар"], ["spring", "Пружина"], ["squash", "Сплющено"], ["spin", "Поворот"], ["flip", "Разворот"], ["wipe", "Шторка"], ["wipeUp", "Шторка вверх"], ["wipeC", "Из центра"], ["type", "Печать"], ["letters", "По буквам"], ["words", "По словам"]];
 export const ANIM_OUT = [["none", "Нет"], ["fade", "Затухание"], ["pop", "Сжатие"], ["zoom", "Увеличение"], ["up", "Вверх"], ["down", "Вниз"], ["left", "Влево"], ["right", "Вправо"], ["wipe", "Шторка"], ["wipeC", "К центру"], ["flip", "Разворот"]];
-export const ANIM_LOOP = [["none", "Нет"], ["pulse", "Пульс"], ["shake", "Дрожь"], ["swing", "Качание"], ["float", "Парение"], ["wave", "Волна"]];
+export const ANIM_LOOP = [["none", "Нет"], ["pulse", "Пульс"], ["pulse1", "Пульс один раз"], ["shake", "Дрожь"], ["swing", "Качание"], ["float", "Парение"], ["wave", "Волна"]];
+// появление каждого слова в миг, когда оно звучит (по речи, не по времени строки)
+export const WORD_IN = [["none", "Нет"], ["fade", "Проявление"], ["up", "Снизу"], ["down", "Сверху"], ["pop", "Прыжок"], ["zoom", "Уменьшение"], ["squash", "Сплющено"], ["left", "Слева"], ["right", "Справа"]];
 export const HL = [["none", "Нет"], ["color", "Цвет"], ["pop", "Прыжок"], ["box", "Плашка"], ["under", "Черта"], ["fill", "Заливка"], ["keep", "Закрашивание"], ["bounce", "Подскок"], ["glow", "Свечение"]];
 const P0 = { color2: "", cloud: 0, bg: 0, shadow: 0, glow: 0, reveal: false, dim: false, out: "none", loop: "none", italic: false, ls: 0, ws: 0, sx: 1, sy: 1, case: "none", stroke: 0, shadow: 0.35, shadowColor: "#000000", strokeColor: "#000000", color: "#ffffff", in: "pop", inDur: 0.25 };
 export const PRESETS = [
@@ -86,10 +91,12 @@ const show = (text, st) => { const s = st.punct ? text : text.replace(/[.,!?;:�
 // Возвращает строки во времени ролика: [{ start, end, key, i0, i1, raw, words: [{ text, start, end, em }] }]
 export function buildLines(clips, words, style) {
   const st = normStyle(style), lines = [];
-  let at = 0;
+  let at = 0, carry = null, carryChars = 0;
   for (const [ci, c] of clips.entries()) {
     const len = clipLen(c), list = (words && words[c.media]) || [], from = lines.length;   // скорость клипа растягивает/сжимает речь
-    let cur = null, chars = 0;
+    // строка, у которой последнее слово клипа помечено nb, продолжается в следующем клипе (по времени ролика)
+    let cur = carry, chars = carry ? carryChars : 0;
+    carry = null;
     const close = () => { if (cur) { lines.push(cur); cur = null; } };
     list.forEach((w, i) => {
       const mid = (w.start + w.end) / 2;
@@ -99,24 +106,28 @@ export function buildLines(clips, words, style) {
       if (!text) return;
       const s = at + clamp(outAt(c, w.start), 0, len), e = at + clamp(outAt(c, w.end), 0, len);   // скорость и кривые растягивают речь
       if (cur) {
-        const last = list[cur.i1], prev = cur.words[cur.words.length - 1];
-        if (last.br || (!last.nb && (w.ls || s - prev.end > GAP || chars + 1 + text.length > cur.eff.maxChars || /[.!?…]$/.test(last.text)))) close();
+        const last = cur.lastW, prev = cur.words[cur.words.length - 1];
+        if (last.rb) chars = 0;   // новый ряд внутри того же субтитра — счёт букв ряда заново
+        else if (last.br || (!last.nb && (w.ls || s - prev.end > GAP || chars + 1 + text.length > cur.eff.maxChars || /[.!?…]$/.test(last.text)))) close();
       }
       if (!cur) { const eff = own(); text = show(w.text, eff); if (!text) return; cur = { start: s, end: e, key: c.media, i0: i, i1: i, words: [], eff, style: w.ls || null }; chars = 0; }
-      cur.words.push({ text, start: s, end: Math.max(e, s + 0.01), em: !!w.em, ...(w.ws ? { style: w.ws } : {}) }); cur.i1 = i; cur.end = Math.max(e, s + 0.01); chars += (chars ? 1 : 0) + text.length;
+      cur.words.push({ text, start: s, end: Math.max(e, s + 0.01), em: !!w.em, ...(w.ws ? { style: w.ws } : {}), ...(w.rb ? { rb: true } : {}), ...(w.rs ? { rs: w.rs } : {}) });
+      if (cur.key === c.media) cur.i1 = i; else cur.cross = true;
+      cur.lastW = w; cur.end = Math.max(e, s + 0.01); chars += (chars ? 1 : 0) + text.length;
     });
+    if (cur && cur.lastW && cur.lastW.nb && ci < clips.length - 1) { carry = cur; carryChars = chars; cur = null; }
     close();
     for (let k = from; k < lines.length; k++) lines[k].clipEnd = at + len;
     at += len - overlapAfter(clips, ci);   // наплыв: следующий клип начинается раньше
   }
   // слой и своё время строки (записаны у первого слова): layer — этаж на таймлайне, mv — сдвиг, ds/de — начало и конец
-  lines.forEach((l) => { delete l.eff; l.layer = (l.style && l.style.layer) | 0; });
+  lines.forEach((l) => { delete l.eff; delete l.lastW; l.layer = (l.style && l.style.layer) | 0; });
   lines.forEach((l, i) => {
     const o = l.style || {};
     let next = null;
     if (!l.layer) for (let k = i + 1; k < lines.length; k++) if (!lines[k].layer) { next = lines[k]; break; }
     l.end = o.de != null || l.layer ? l.end + TAIL + (o.de || 0) : Math.min(l.end + TAIL, next ? next.start : Infinity, l.clipEnd + TAIL);
-    l.raw = ((words[l.key] || []).slice(l.i0, l.i1 + 1)).map((w) => w.text).join(" ");
+    l.raw = l.cross ? l.words.map((w) => w.text).join(" ") : ((words[l.key] || []).slice(l.i0, l.i1 + 1)).map((w) => w.text).join(" ");
     const sh = (st.shift || 0) + (o.mv || 0);
     if (sh) { l.start += sh; l.end += sh; for (const w of l.words) { w.start += sh; w.end += sh; } }
     if (o.ds) l.start = Math.min(l.end - 0.1, Math.max(0, l.start + o.ds));
@@ -143,7 +154,7 @@ export function textLines(texts) {
 
 // Полоса кадра, в которую попадают субтитры (сборщик рисует и накладывает только её). Чётные числа.
 export function band(W, H, style, lines, clouds) {
-  if ((lines || []).some((l) => l.keys)) return { y: 0, h: H };   // текст движется по ключам — нужен весь кадр
+  if ((lines || []).some((l) => l.keys || l.words.some((w) => w.rb))) return { y: 0, h: H };   // текст по ключам или в несколько рядов — весь кадр
   let y0 = H, y1 = 0;
   for (const c0 of clouds || []) { const c = { ...CLOUD_DEFAULT, ...c0 }; y0 = Math.min(y0, (c.y - c.h / 2) * H - 2); y1 = Math.max(y1, (c.y + c.h / 2) * H + 2); }
   const seen = new Set();
@@ -253,9 +264,43 @@ export function drawSubs(ctx, W, H, t, lines, style) {
   for (const line of act) drawLine(ctx, W, H, t, line, style);
   return act.length > 0;
 }
+// Субтитр в несколько рядов (rb — после слова новый ряд, rs — стиль ряда у его первого слова: шрифт, размер, цвет,
+// анимация…). Ряды стоят друг над другом; «низ блока» (anchor bottom) — нижний ряд на месте обычного субтитра, верхние
+// растут вверх. Ряд появляется, когда звучит его первое слово (rowsAt "speech"), или все сразу. Облако — одно на весь блок.
+function drawRows(ctx, W, H, t, line, st0) {
+  const S = normStyle(st0), groups = [[]];
+  line.words.forEach((w, i) => { groups[groups.length - 1].push(w); if (w.rb && i < line.words.length - 1) groups.push([]); });
+  const rows = groups.map((ws, i) => {
+    const rs = i ? ws[0].rs || {} : {}, st = normStyle({ ...st0, ...rs }), px = st.size * W;
+    ctx.save(); ctx.font = `${px}px "${st.font}", sans-serif`;
+    const width = ws.reduce((a, w) => a + ctx.measureText(w.text).width, 0) + px * 0.32 * Math.max(0, ws.length - 1);
+    ctx.restore();
+    const n = Math.max(1, Math.ceil(width / Math.max(1, W * st.wrap / st.sx))), h = n * px * st.lh * st.sy;
+    return { ws, rs, st, h, w: Math.min(width, W * st.wrap), start: i && S.rowsAt === "speech" ? Math.max(line.start, ws[0].start) : line.start };
+  });
+  const gap = S.rowGap * S.size * W, total = rows.reduce((a, r) => a + r.h, 0) + gap * (rows.length - 1);
+  let y = S.anchor === "center" ? S.y * H + total / 2 : S.y * H + rows[rows.length - 1].h / 2;   // низ блока
+  for (let i = rows.length - 1; i >= 0; i--) { rows[i].cy = y - rows[i].h / 2; y -= rows[i].h + gap; }
+  if (S.cloud > 0 && t >= line.start) {   // одно облако под всем блоком; проявляется и исчезает вместе со строкой
+    const vis = rows.filter((r) => t >= r.start), top = Math.min(...vis.map((r) => r.cy - r.h / 2)), bot = Math.max(...vis.map((r) => r.cy + r.h / 2));
+    const bw = Math.max(...vis.map((r) => r.w)), px = S.size * W, fade = Math.min(clamp((t - line.start) / 0.25, 0, 1), clamp((line.end - t) / 0.25, 0, 1));
+    const rx = (bw / 2 + px * 1.2) * S.cloudSize, ry = ((bot - top) / 2 + px * 0.9) * S.cloudSize * S.cloudTall;
+    ctx.save(); ctx.translate(S.x * W, (top + bot) / 2); ctx.scale(rx, ry);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1), core = clamp(1 - S.cloudSoft, 0, 0.95) * 0.9, a = S.cloud * fade;
+    for (let k = 0; k <= 8; k++) { const u = k / 8; g.addColorStop(core + (1 - core) * u, rgba(S.cloudColor, a * Math.pow(Math.cos(u * Math.PI / 2), 2))); }
+    if (core > 0) g.addColorStop(0, rgba(S.cloudColor, a));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+  for (const r of rows) {
+    if (t < r.start) continue;
+    drawLine(ctx, W, H, t, { ...line, row: true, keys: undefined, start: r.start, words: r.ws.map((w) => ({ ...w, rb: false })), style: { ...st0, ...r.rs, y: r.cy / H, cloud: 0 } }, {});
+  }
+  return true;
+}
 function drawLine(ctx, W, H, t, line, style) {
   let st0 = line.style ? { ...style, ...line.style } : style;
   if (line.keys) st0 = { ...st0, ...keyedAt(line.keys, t - line.start, TXT_KEYS, normStyle(st0)) };   // ключевые кадры текста: место и размер
+  if (!line.row && line.words.some((w) => w.rb)) return drawRows(ctx, W, H, t, line, st0);
   const st = normStyle(st0), px = st.size * W, lh = px * st.lh, maxW = W * st.wrap / st.sx, sp = Math.max(0, px * 0.32 + (st.ls + st.ws) * px), ls = st.ls * px;
   const perChar = st.in === "letters" || st.in === "type" || st.loop === "wave" || ls !== 0;
   ctx.save();
@@ -273,7 +318,7 @@ function drawLine(ctx, W, H, t, line, style) {
       arr.forEach((ch, i) => { const adv = ctx.measureText(arr.slice(0, i + 1).join("")).width; chars.push({ ch, x: prev + i * ls, w: adv - prev, gi: gi++ }); prev = adv; });
       width = prev + Math.max(0, arr.length - 1) * ls;
     } else { width = ctx.measureText(w.text).width; gi += w.text.length; }
-    if (rows[rows.length - 1].length && (rw + sp + width > maxW || (wi > 0 && line.words[wi - 1].br))) { rows.push([]); rw = 0; }   // br — своя новая строка (титры)
+    if (rows[rows.length - 1].length && (rw + sp + width > maxW || (wi > 0 && (line.words[wi - 1].br || line.words[wi - 1].rb)))) { rows.push([]); rw = 0; }   // br — своя новая строка (титры)
     const row = rows[rows.length - 1];
     const x = rw + (row.length ? sp : 0);
     row.push({ w, wi, width, x, chars, font, px: w.style && w.style.size ? w.style.size * W : px }); rw = x + width; row.width = rw;
@@ -292,11 +337,12 @@ function drawLine(ctx, W, H, t, line, style) {
       case "fade": F.a *= own ? clamp(e, 0, 1) : p; break;
       case "pop": { const s = own ? e : dir > 0 ? back(p) : e; F.sx *= s; F.sy *= s; F.a *= Math.min(1, p * 3); break; }
       case "zoom": { const s = 1.6 - 0.6 * e; F.sx *= s; F.sy *= s; F.a *= p; break; }
-      case "up": F.dy += dir * (1 - e) * px * 0.8; F.a *= p; break;
-      case "down": F.dy -= dir * (1 - e) * px * 0.8; F.a *= p; break;
-      case "left": F.dx -= dir * (1 - e) * px * 1.6; F.a *= p; break;
-      case "right": F.dx += dir * (1 - e) * px * 1.6; F.a *= p; break;
-      case "drop": F.dy -= (1 - (own ? e : bounce(p))) * px * 1.6; F.a *= Math.min(1, p * 4); break;
+      case "up": F.dy += dir * (1 - e) * px * 0.8 * st.inDist; F.a *= p; break;
+      case "down": F.dy -= dir * (1 - e) * px * 0.8 * st.inDist; F.a *= p; break;
+      case "left": F.dx -= dir * (1 - e) * px * 1.6 * st.inDist; F.a *= p; break;
+      case "right": F.dx += dir * (1 - e) * px * 1.6 * st.inDist; F.a *= p; break;
+      case "drop": F.dy -= (1 - (own ? e : bounce(p))) * px * 1.6 * st.inDist; F.a *= Math.min(1, p * 4); break;
+      case "squash": F.sy *= 0.6 + 0.4 * e; F.sx *= 1.15 - 0.15 * e; F.a *= clamp(e, 0, 1); break;   // сплющено-растянуто: по высоте 0,6→1, по ширине 1,15→1
       case "stomp": { const s = p < 0.7 ? 2.4 - 1.5 * (p / 0.7) : 0.9 + 0.1 * ((p - 0.7) / 0.3); F.sx *= s; F.sy *= s; F.a *= Math.min(1, p * 5); break; }
       case "spring": { const k = 1 + 0.5 * Math.cos(p * Math.PI * 3) * (1 - p); F.sy *= k; F.sx *= 2 - k; F.a *= Math.min(1, p * 4); break; }
       case "spin": F.r += (1 - e) * -0.4; F.sx *= 0.5 + 0.5 * e; F.sy *= 0.5 + 0.5 * e; F.a *= p; break;
@@ -309,6 +355,7 @@ function drawLine(ctx, W, H, t, line, style) {
   if (st.in !== "none") fx(st.in, clamp(tau / Math.max(0.01, st.inDur), 0, 1), 1, st.inEase);
   if (st.out !== "none") { const q = clamp((line.end - t) / Math.max(0.01, st.outDur), 0, 1); if (q < 1) fx(st.out, q, -1, st.outEase); }
   if (st.loop === "pulse") { const s = 1 + 0.05 * Math.sin(tau * 10); F.sx *= s; F.sy *= s; }
+  else if (st.loop === "pulse1") { const u = (tau - (st.in !== "none" ? st.inDur : 0)) / 0.35; if (u > 0 && u < 1) { const s = 1 + 0.05 * Math.sin(u * Math.PI); F.sx *= s; F.sy *= s; } }   // один пульс ×1,05 сразу после появления
   else if (st.loop === "shake") { F.dx += px * 0.04 * Math.sin(tau * 47); F.dy += px * 0.04 * Math.sin(tau * 61 + 1); }
   else if (st.loop === "swing") F.r += 0.05 * Math.sin(tau * 4);
   else if (st.loop === "float") F.dy += px * 0.1 * Math.sin(tau * 3);
@@ -358,7 +405,22 @@ function drawLine(ctx, W, H, t, line, style) {
     }
     if ((st.hl === "keep" && spoken) || (st.hl === "fill" && spoken && !active)) fill = st.hlColor;
     if (st.in === "words") { const p = clamp((tau - it.wi * st.inDur * 0.6 / nWords) / (st.inDur * 0.5), 0, 1); scale *= Math.max(0.001, back(p)); alpha *= Math.min(1, p * 3); }
-    const units = it.chars ? it.chars.map((c) => ({ text: c.ch, x: x + c.x, gi: c.gi })) : [{ text: w.text, x, gi: 0 }];
+    let wdx = 0, wsy = 1, wsx = 1;
+    if (st.wordIn !== "none") {   // слово появляется в миг, когда звучит
+      const p = clamp((t - w.start) / Math.max(0.01, st.wordInDur), 0, 1), e = eo(p), d = px * st.wordInDist;
+      if (p <= 0) continue;
+      switch (st.wordIn) {
+        case "fade": alpha *= p; break;
+        case "up": alpha *= p; lift += (1 - e) * d; break;
+        case "down": alpha *= p; lift -= (1 - e) * d; break;
+        case "left": alpha *= p; wdx -= (1 - e) * d * 2; break;
+        case "right": alpha *= p; wdx += (1 - e) * d * 2; break;
+        case "pop": scale *= Math.max(0.001, back(p)); alpha *= Math.min(1, p * 3); break;
+        case "zoom": scale *= 1.4 - 0.4 * e; alpha *= p; break;
+        case "squash": wsy = 0.6 + 0.4 * e; wsx = 1.15 - 0.15 * e; alpha *= e; break;
+      }
+    }
+    const units = it.chars ? it.chars.map((c) => ({ text: c.ch, x: x + c.x + wdx, gi: c.gi })) : [{ text: w.text, x: x + wdx, gi: 0 }];
     for (const u of units) {
       let a = alpha, dy = lift;
       if (it.chars) {
@@ -366,11 +428,11 @@ function drawLine(ctx, W, H, t, line, style) {
         if (st.in === "letters") { const p = clamp((tau - u.gi * st.inDur * 0.6 / nChars) / (st.inDur * 0.4), 0, 1); a *= p; dy += (1 - eo(p)) * px * 0.6; }
         if (st.loop === "wave") dy += px * 0.1 * Math.sin(tau * 6 - u.gi * 0.6);
       }
-      if (a > 0.001) ops.push({ text: u.text, x: u.x, base: row.base + dy, mx, my: my + dy, scale, a, fill, sweep, wx: x, ww: it.width, font: it.font, px: it.px, glowing,
+      if (a > 0.001) ops.push({ text: u.text, x: u.x, base: row.base + dy, mx: mx + wdx, my: my + dy, scale, ssx: wsx, ssy: wsy, a, fill, sweep, wx: x, ww: it.width, font: it.font, px: it.px, glowing,
         own: !!ws.color, c2: ws.color ? ws.color2 || "" : st.color2, sc: ws.strokeColor || st.strokeColor, it: ws.italic ?? st.italic });
     }
   }
-  const each = (fn) => { for (const o of ops) { ctx.save(); ctx.globalAlpha *= o.a; ctx.translate(o.mx, o.my); ctx.scale(o.scale, o.scale); if (o.it) ctx.transform(1, 0, -0.2, 1, 0, 0); ctx.translate(-o.mx, -o.my); ctx.font = o.font; fn(o); ctx.restore(); } };
+  const each = (fn) => { for (const o of ops) { ctx.save(); ctx.globalAlpha *= o.a; ctx.translate(o.mx, o.my); ctx.scale(o.scale * (o.ssx || 1), o.scale * (o.ssy || 1)); if (o.it) ctx.transform(1, 0, -0.2, 1, 0, 0); ctx.translate(-o.mx, -o.my); ctx.font = o.font; fn(o); ctx.restore(); } };
 
   // ——— свечение, тень, обводка — под всеми буквами
   each((o) => { if (o.glowing) { ctx.shadowColor = st.hlColor; ctx.shadowBlur = px * 0.5; ctx.fillStyle = st.hlColor; ctx.fillText(o.text, o.x, o.base); ctx.fillText(o.text, o.x, o.base); } });

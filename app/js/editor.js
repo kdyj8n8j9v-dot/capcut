@@ -18,7 +18,7 @@ import { favStar, favSort, easePicker, mine } from "./fav.js";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
 import { openFast, Stream } from "./fastplay.mjs";
-import { frameAt, keyAt, addKey, splitKeys, keyedAt, objKeyAt, addObjKey, OV_KEYS, TXT_KEYS } from "./keys.mjs";
+import { frameAt, keyAt, addKey, splitKeys, keyedAt, objKeyAt, addObjKey, OV_KEYS, TXT_KEYS, KEY_CURVES } from "./keys.mjs";
 
 export const FORMATS = {
   "9:16": { w: 2160, h: 3840, label: "Вертикальное", hint: "Reels, Shorts, TikTok" },
@@ -148,6 +148,7 @@ export async function openEditor(P, onExit) {
   const side = h("aside.panel", { hidden: true });
   const tNow = h("span.t-now", {}, "0:00,0"), tAll = h("span.t-all", {}, "0:00");
   const playBtn = h("button.round.play", { onclick: toggle, "aria-label": "Пуск" }, icon("play", 22));
+  const msel = new Set();   // выделение рамкой: "вид:id" (см. «выделение рамкой» ниже)
   const scroll = h("div.tl-scroll"), ruler = h("div.tl-ruler"), track = h("div.tl-track"), subRow = h("div.tl-subs"), cloudRow = h("div.tl-clouds"), ovRow = h("div.tl-ovs"), sndRow = h("div.tl-snds"), txtRow = h("div.tl-txts"), fxRow = h("div.tl-fx"), inner = h("div.tl-inner", {}, ruler, track, ovRow, txtRow, subRow, fxRow, cloudRow, sndRow);
   scroll.append(inner);
   const titleBtn = h("button.title", { onclick: rename }, P.name);
@@ -210,7 +211,7 @@ export async function openEditor(P, onExit) {
       if (id === "key-add" || id === "key-del") { syncKeys(); continue; }
       if (bar === clipBar && id !== "delete") { b.disabled = false; b.classList.toggle("on", id === panel); continue; }
       if (ok && bar.contains(b)) { b.disabled = false; b.classList.toggle("on", !!panel && b.dataset.tool === objView); continue; }
-      b.disabled = id !== "media" && none || id === "delete" && !sel && !ok;
+      b.disabled = id !== "media" && none || id === "delete" && !sel && !ok && msel.size < 2;
       b.classList.toggle("on", id === panel || id === "fx" && panel === "cloud");
       if (id === panel && b.scrollIntoView && bar.scrollWidth > bar.clientWidth) b.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
@@ -1019,7 +1020,7 @@ export async function openEditor(P, onExit) {
   });
   const sdragEnd = (e) => { if (!sdrag || e.pointerId !== sdrag.id) return; const m = sdrag.moved; sdrag = null; if (m) { subRow.dataset.lasso = "1"; setTimeout(() => delete subRow.dataset.lasso, 60); renderPanel(); save(); } };
   subRow.addEventListener("pointerup", sdragEnd); subRow.addEventListener("pointercancel", sdragEnd);
-  subRow.addEventListener("pointerdown", (e) => { if (sdrag || e.pointerType !== "mouse" || e.button) return; lasso = { x: e.clientX, id: e.pointerId, on: false, box: null }; });
+  // рамка мышью — общая для всей дорожки (выделение рамкой ниже); эта, только для субтитров, больше не начинается
   subRow.addEventListener("pointermove", (e) => {
     if (!lasso || e.pointerId !== lasso.id) return;
     if (!lasso.on) { if (Math.abs(e.clientX - lasso.x) < 6) return; lasso.on = true; subRow.setPointerCapture(e.pointerId); lasso.box = h("div.lasso"); subRow.append(lasso.box); }
@@ -1241,7 +1242,7 @@ export async function openEditor(P, onExit) {
     if (sel === el.dataset.id) return unselect();
     selectClip(el.dataset.id);
   });
-  scroll.addEventListener("click", (e) => { if (e.target === scroll || e.target === inner || e.target === track || e.target === ruler || e.target === subRow || e.target === cloudRow || e.target === fxRow || e.target === ovRow || e.target === sndRow || e.target === txtRow) { if (sel) unselect(); } });
+  scroll.addEventListener("click", (e) => { if (e.target === scroll || e.target === inner || e.target === track || e.target === ruler || e.target === subRow || e.target === cloudRow || e.target === fxRow || e.target === ovRow || e.target === sndRow || e.target === txtRow) { if (msel.size && !mclick) { msel.clear(); markSel(); syncBar(); } if (sel) unselect(); } });
   track.addEventListener("pointerdown", (e) => {
     const el = e.target.closest(".clip");
     if (!el || e.button > 0) return;
@@ -1555,6 +1556,7 @@ export async function openEditor(P, onExit) {
     sel = b.id; layout(); seek(t); save();
   }
   function remove() {
+    if (msel.size > 1) return removeMany();
     const ok = objKind();
     if (ok === "overlay") return removeOverlay();
     if (ok === "sound") return removeSound();
@@ -1638,6 +1640,9 @@ export async function openEditor(P, onExit) {
   }
   // окно открывается сверху, когда сменилось, что настраиваем (иначе прокрутка от списка эффектов прятала ползунки)
   let panelKey = "";
+  // кривая от ключа k до следующего (последнему ключу не нужна): «Плавно» — одна кривая через все ключи, «Ровно», «Скачком»
+  const curveRow = (k, keys) => k && keys && keys.indexOf(k) < keys.length - 1 ? h("div", {}, h("div.sl-top", {}, "Движение до следующего ключа"),
+    h("div.seg.curve", {}, KEY_CURVES.map(([id, n]) => h("button" + ((k.curve || "smooth") === id ? ".on" : ""), { "data-curve": id, onclick: () => { begin(); if (id === "smooth") delete k.curve; else k.curve = id; draw(); renderPanel(); save(); } }, n)))) : null;
   function renderPanel() {
     syncPick();
     try { renderPanel0(); }
@@ -1690,8 +1695,8 @@ export async function openEditor(P, onExit) {
         slider("Влево — вправо", () => now().x, (v) => fr().x = v),
         slider("Вверх — вниз", () => now().y, (v) => fr().y = v),
         slider("Поворот", () => now().rot, (v) => fr().rot = v, { min: -180, max: 180, step: 0.5, show: (v) => Math.round(v) + "°" }),
-        h("div.sl-top.strong", {}, "Ключевые кадры"), keyRow,
-        h("p.hint", {}, keyed ? "Между ключами кадр плавно движется. Поставьте линию в другое место и поменяйте кадр — там появится новый ключ (◆ на клипе)."
+        h("div.sl-top.strong", {}, "Ключевые кадры"), keyRow, curveRow(here, c.keys),
+        h("p.hint", {}, keyed ? "Между ключами кадр движется одной плавной кривой (не замирает на каждом ключе). Поставьте линию в другое место и поменяйте кадр — там появится новый ключ (◆ на клипе)."
           : "Чтобы кадр двигался (наезд, отъезд, панорама): нажмите «◆ Ключ», переставьте линию и поменяйте размер или положение."));
     } else if (panel === "color") {
       // что красим: весь ролик (P.grade) или только этот клип (clip.grade — появляется при первой правке)
@@ -1973,7 +1978,8 @@ export async function openEditor(P, onExit) {
         h("div.layers", {}, h("small.muted", {}, "Слой"),
           h("button", { disabled: !(o.layer | 0), onclick: () => ch(() => { o.layer = Math.max(0, (o.layer | 0) - 1); }) }, "Ниже"),
           h("button", { onclick: () => ch(() => { o.layer = (o.layer | 0) + 1; }) }, "Выше"),
-          h("small.muted", {}, `${(o.layer | 0) + 1} из ${maxL + 1}`))];
+          h("small.muted", {}, `${(o.layer | 0) + 1} из ${maxL + 1}`)),
+        curveRow(objKeyAt(o, t - o.start), o.keys)];
       else if (ovTab === 1) body = [
         h("div.sl-top", {}, "Появление"), tiles(OV_IN, o.in ?? OV_DEFAULT.in, (k) => ch(() => { o.in = k; }), "ov-in"), ...((o.in ?? OV_DEFAULT.in) !== "none" ? [osl("Длительность появления", "inDur", 0.05, 2, sec), ...easePicker(o.inEase, (k) => ch(() => { o.inEase = k; }))] : []),
         h("div.sl-top", {}, "Исчезание"), tiles(OV_OUT, o.out ?? OV_DEFAULT.out, (k) => ch(() => { o.out = k; }), "ov-out"), ...((o.out ?? OV_DEFAULT.out) !== "none" ? [osl("Длительность исчезания", "outDur", 0.05, 2, sec), ...easePicker(o.outEase, (k) => ch(() => { o.outEase = k; }))] : []),
@@ -2236,10 +2242,117 @@ export async function openEditor(P, onExit) {
   };
   canvas.addEventListener("pointerup", (e) => { if (!pickUp(e)) up(e); }); canvas.addEventListener("pointercancel", (e) => { if (!pickUp(e)) up(e); });
 
+  // ——— выделение рамкой (мышь: компьютер, iPad с мышью или трекпадом). Протянуть по пустому месту дорожки — выделяется всё,
+  // чего коснулась рамка: клипы, наложения, титры, звуки, эффекты, облака, субтитры. Shift/⌘ + щелчок — добавить или убрать
+  // объект. Выделенные титры, наложения, звуки, эффекты и облака тянутся вместе (клипы и субтитры привязаны к видео и речи —
+  // их не двигаем); Delete или корзина — удалить всё выделенное; Esc или щелчок по пустому месту — снять.
+  const KINDS = { ov: () => P.overlays, tx: () => P.texts, sn: () => P.sounds, fx: () => P.effects, cl: () => P.clouds };
+  const ITEMS = ".clip, .ov, .tx, .sn, .fx, .cl, .sub";
+  const itemKey = (el) => {
+    for (const k of ["clip", "ov", "tx", "sn", "fx", "cl"]) if (el.classList.contains(k)) return k + ":" + el.dataset.id;
+    if (el.classList.contains("sub") && lines[+el.dataset.i]) return "sub:" + lineId(lines[+el.dataset.i]);
+    return null;
+  };
+  const mcount = h("span"), mbar = h("div.mbar", { hidden: true }, mcount,
+    h("button", { "data-msel": "delete", onclick: () => removeMany() }, icon("trash", 14), "Удалить"),
+    h("button", { "data-msel": "clear", "aria-label": "Снять выделение", onclick: () => { msel.clear(); markSel(); syncBar(); } }, icon("close", 14)));
+  tl.append(mbar);
+  let mq = null, gd = null, mclick = false, markQ = 0;
+  const quiet = () => { mclick = true; setTimeout(() => { mclick = false; }, 80); };
+  function markSel() {
+    for (const el of inner.querySelectorAll(ITEMS)) el.classList.toggle("msel", msel.has(itemKey(el)));
+    mbar.hidden = msel.size < 2; mcount.textContent = "Выделено: " + msel.size;
+  }
+  new MutationObserver(() => { if (!markQ && msel.size) markQ = requestAnimationFrame(() => { markQ = 0; markSel(); }); }).observe(inner, { childList: true, subtree: true });
+  function afterSelect() {
+    if (msel.size === 1) {   // одно — как обычный выбор нажатием
+      const k = [...msel][0]; msel.clear(); markSel();
+      const el = [...inner.querySelectorAll(ITEMS)].find((x) => itemKey(x) === k); if (el) el.click();
+      return;
+    }
+    clearObjSel(null); sel = null;
+    const subs = [...msel].filter((k) => k.startsWith("sub:")).map((k) => k.slice(4));
+    subSel = subs; subWord = null; if (subs.length) subAll = false;
+    if (subs.length && subs.length === msel.size) { panel = "subs"; requestAnimationFrame(fit); } else if (panel && panel !== "subs") panel = null;
+    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); renderPanel(); syncBar(); markSel();
+  }
+  function removeMany() {
+    if (msel.size < 1) return;
+    begin(); pause();
+    const ids = (kind) => new Set([...msel].filter((k) => k.startsWith(kind + ":")).map((k) => k.slice(kind.length + 1)));
+    for (const [kind, list] of Object.entries(KINDS)) { const del = ids(kind); if (!del.size) continue; const arr = list(); for (let i = arr.length - 1; i >= 0; i--) if (del.has(arr[i].id)) arr.splice(i, 1); }
+    for (const id of ids("ov")) { const r = ovVids.get(id); if (r && r.v) { r.v.src = ""; r.v.remove(); } ovVids.delete(id); }
+    for (const id of ids("sn")) { const r = sndEls.get(id); if (r && r.el) { r.el.pause(); r.el.src = ""; } sndEls.delete(id); }
+    const subDel = ids("sub"), gone = lines.filter((l) => subDel.has(lineId(l))).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : b.i0 - a.i0));
+    for (const l of gone) P.words[l.key].splice(l.i0, l.i1 - l.i0 + 1);   // с конца — номера слов выше не сдвигаются
+    const clipDel = ids("clip"); if (clipDel.size) P.clips = P.clips.filter((c) => !clipDel.has(c.id));
+    const n = msel.size; msel.clear(); sel = null; clearObjSel(null); subSel = []; subWord = null;
+    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); seek(Math.min(t, total())); draw(); renderPanel(); syncBar(); markSel(); save();
+    toast(`Удалено: ${n}. Вернуть — стрелка «Отменить» вверху`);
+  }
+  inner.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "mouse" || e.button) return;
+    const it = e.target.closest(ITEMS);
+    if (it) {
+      const k = itemKey(it); if (!k) return;
+      if (e.shiftKey || e.metaKey || e.ctrlKey) {   // добавить или убрать один объект
+        if (!msel.size) { const cur = sel ? "clip:" + sel : txtSel ? "tx:" + txtSel : ovSel ? "ov:" + ovSel : sndSel ? "sn:" + sndSel : fxSel ? "fx:" + fxSel : cloudSel ? "cl:" + cloudSel : null; if (cur) msel.add(cur); }
+        msel.has(k) ? msel.delete(k) : msel.add(k);
+        if (msel.size < 2) { msel.clear(); markSel(); return; }   // один — обычный выбор щелчком
+        e.preventDefault(); e.stopPropagation(); quiet();
+        return afterSelect();
+      }
+      if (msel.size > 1 && msel.has(k) && !e.target.dataset.side) {   // тянуть всё выделенное вместе
+        const items = [...msel].map((x) => { const [kind, id] = x.split(/:(.*)/s); const list = KINDS[kind]; const o = list && list().find((y) => y.id === id); return o && { o, kind, s0: o.start, e0: o.end }; }).filter(Boolean);
+        e.preventDefault(); e.stopPropagation(); pause();
+        gd = { x: e.clientX, id: e.pointerId, items, moved: false }; inner.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (msel.size) { msel.clear(); markSel(); syncBar(); }
+      return;
+    }
+    if (e.target.closest("button, input, .g, .grip, .trb, .tl-ruler")) return;
+    mq = { x: e.clientX, y: e.clientY, id: e.pointerId, on: false, box: null, add: e.shiftKey || e.metaKey || e.ctrlKey };
+  }, true);
+  inner.addEventListener("pointermove", (e) => {
+    if (gd && e.pointerId === gd.id) {
+      const d = (e.clientX - gd.x) / pps;
+      if (!gd.moved) { if (Math.abs(e.clientX - gd.x) < 4 || !gd.items.length) return; gd.moved = true; begin(); }
+      const lo = -Math.min(...gd.items.map((i) => i.s0)), hi = total() - Math.max(...gd.items.map((i) => i.e0)), dd = clamp(d, lo, Math.max(lo, hi));
+      for (const i of gd.items) { i.o.start = i.s0 + dd; i.o.end = i.e0 + dd; const el = inner.querySelector(`.${i.kind}[data-id="${CSS.escape(i.o.id)}"]`); if (el) el.style.left = i.o.start * pps + "px"; }
+      draw(); return;
+    }
+    if (!mq || e.pointerId !== mq.id) return;
+    if (!mq.on) {
+      if (Math.hypot(e.clientX - mq.x, e.clientY - mq.y) < 6) return;
+      mq.on = true; try { inner.setPointerCapture(e.pointerId); } catch {}
+      mq.box = h("div.marquee"); inner.append(mq.box); mq.base = mq.add ? new Set(msel) : new Set();
+    }
+    const r = inner.getBoundingClientRect(), x0 = Math.min(mq.x, e.clientX), x1 = Math.max(mq.x, e.clientX), y0 = Math.min(mq.y, e.clientY), y1 = Math.max(mq.y, e.clientY);
+    Object.assign(mq.box.style, { left: x0 - r.left + "px", top: y0 - r.top + "px", width: x1 - x0 + "px", height: y1 - y0 + "px" });
+    msel.clear(); for (const k of mq.base) msel.add(k);
+    for (const el of inner.querySelectorAll(ITEMS)) { const b = el.getBoundingClientRect(), k = itemKey(el); if (k && b.right > x0 && b.left < x1 && b.bottom > y0 && b.top < y1) msel.add(k); }
+    markSel();
+  });
+  const mEnd = (e) => {
+    if (gd && e.pointerId === gd.id) {
+      const g = gd; gd = null;
+      if (g.moved) { quiet(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); syncOv(); syncSnd(); draw(); renderPanel(); save(); }
+      else { msel.clear(); markSel(); syncBar(); }   // просто щелчок по выделенному — выбрать только его (обычный щелчок дальше)
+      return;
+    }
+    if (!mq || e.pointerId !== mq.id) return;
+    const was = mq; mq = null;
+    if (!was.on) return;   // простой щелчок по пустому месту — как раньше
+    was.box.remove(); quiet(); afterSelect();
+  };
+  inner.addEventListener("pointerup", mEnd); inner.addEventListener("pointercancel", mEnd);
+  inner.addEventListener("click", (e) => { if (mclick) { e.stopPropagation(); e.preventDefault(); } }, true);
   const onKey = (e) => {
     if (e.target.closest("input, textarea") || document.querySelector(".backdrop")) return;
     if (e.code === "Space") { e.preventDefault(); toggle(); }
     else if (e.key === "Backspace" || e.key === "Delete") remove();
+    else if (e.key === "Escape" && msel.size) { msel.clear(); markSel(); syncBar(); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? restore(redo, undo) : restore(undo, redo); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); split(); }
   };
@@ -2297,5 +2410,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { P, seek, layout, srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { P, seek, layout, layoutTexts: () => layoutTexts(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }

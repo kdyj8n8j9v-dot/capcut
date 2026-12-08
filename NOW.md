@@ -11,7 +11,7 @@
   подправкой по rVFC `mediaTime`; скорость видео меняется ≤3 раз/с при расхождении >12 %; дорожка едет через `transform` (`tlMove`);
   видео настоящего размера под холстом (`sizeVids`); лёгкая копия 30 к/с заменяет 4K (`swapLight`). WebCodecs (`fastplay.mjs`) выключен
   (на iPad 1 к/с). «Настройки» → «Замер плавности» (`.hud`). Полный экран — `setFull`. Замер iPad 11-19: время стояло 1 раз/с. Замер кадра: `tests/perf.mjs`.
-- Интерфейс (12-06): как в CapCut — у каждого выбранного объекта своя нижняя строка (`clipBar`, `ctxBars` text/overlay/sound/fx/cloud, `objKind()`), Мышь (12-08, `any-pointer: fine`): край и тело любого объекта/клипа тянутся сразу, без выбора (`tests/mousetrim.mjs`).
+- Интерфейс (12-06): как в CapCut — у каждого выбранного объекта своя нижняя строка (`clipBar`, `ctxBars` text/overlay/sound/fx/cloud, `objKind()`), Мышь (12-08, `any-pointer: fine`): край и тело любого объекта/клипа тянутся сразу, без выбора; рамка по пустому месту — выделение многих (`msel`, Shift/⌘+щелчок, тянуть вместе, Delete), `tests/mousetrim.mjs`.
   «‹» снимает выбор, «Копия» последней; вкладок внутри текста и наложения нет (кнопки строки); удалить/разрезать — круглые у ▶. Субтитры: ряд
   «Все / Выбранные / Одно слово». Цвет: подпись «Красим …» и ссылка. Скорость (Resolve): `interp` («Авто» по умолчанию — `retime.mjs autoInterp` / render.py `auto_interp`), `shutter`, `pitch`, `reverse`, `freeze`, `P.fps` → `retime_frames`.
   Пресеты цвета `app/js/looks.js` (`P.look`), избранное и «Мои» (свои настройки любой вкладки, `settings.my`, `mine`/`myFor`) — `app/js/fav.js`.
@@ -25,6 +25,6 @@
   `trackMotion`/`trackCorr` (объект ставится в цель с учётом поворота и увеличения; не хватает краёв — мягче, а не слабее); точка/рамка пальцем; «Как штатив» (`lock`). Фоновые задачи `runJob`/`resumeJobs` (media.js, `settings.bgJobs`) — переживают переход и перезапуск. Эффекты: `rate` (`fxTime`).
   смешивание наложений `o.blend` и «Блик» — холст на режим с нейтральной заливкой: превью CSS mix-blend-mode, сборщик ffmpeg `blend` в RGB.
   Громкость клипа `clip.volume`/`mute` (`cvol`). Свой цвет клипа `clip.grade` (◐, сборщик `own`). Наплыв: `vid2`+`mix`/`xfade`. Тесты: `ONLY=iphone`.
-- Ключевые кадры кадра клипа (11-19): `clip.keys` [{src, scale, x, y, rot}] — `app/js/keys.mjs` (smoothstep), панель «Кадр»,
+- Ключевые кадры кадра клипа (11-19): `clip.keys` [{src, scale, x, y, rot, curve}] (12-08: одна кривая через все ключи — pchip `curveAt`/render.py `curve_at`; «Плавно/Ровно/Скачком») — `app/js/keys.mjs` (smoothstep), панель «Кадр»,
   ◆ на клипе, кнопки ◆+ ◆− у ▶ (`keyHere`); сборщик — render.py `key_frame`. Ключи наложений (x, y, scale, rot,
   opacity) и текста (x, y, size): `obj.keys` [{t,…}] → `keyedAt` в overlays.mjs/subs.mjs (и у сборщика).

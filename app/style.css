@@ -398,3 +398,12 @@ input[type=range].kb-on::-moz-range-thumb { background: #0a84ff; }
   .clip:not(.sel) .grip.l { left: 0; } .clip:not(.sel) .grip.r { right: 0; }
   .clip .grip:hover { background: rgba(255,255,255,.45); }
 }
+/* выделение рамкой (мышь) */
+.tl-inner { position: relative; }
+.marquee { position: absolute; z-index: 30; border: 1px solid var(--accent); background: rgba(10,132,255,.16); border-radius: 3px; pointer-events: none; }
+.msel { box-shadow: inset 0 0 0 2px #ffd60a !important; filter: brightness(1.15); }
+.clip.msel { box-shadow: inset 0 0 0 3px #ffd60a !important; }
+.mbar { position: absolute; z-index: 31; top: 4px; right: 8px; display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 9px; background: rgba(30,30,32,.95); box-shadow: 0 2px 10px rgba(0,0,0,.5); font-size: 12px; }
+.mbar[hidden] { display: none; }
+.mbar button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 7px; background: var(--s3); font-size: 12px; }
+.mbar button[data-msel=delete] { color: #ff453a; }

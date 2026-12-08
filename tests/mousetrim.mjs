@@ -66,6 +66,36 @@ const le0 = await ed(() => window.__ed.lines[0].end);
 await page.locator(".sub").first().scrollIntoViewIfNeeded();
 await pull(".sub", "r", 50);
 ok(await ed(() => window.__ed.lines[0].end) > le0 + 0.1 && !(await page.locator(".sub.one").count()), `субтитры: край строки мышью без выбора (${le0.toFixed(2)} → ${(await ed(() => window.__ed.lines[0].end)).toFixed(2)} с)`);
+// выделение рамкой: два титра и строка субтитров
+await ed(() => { window.__ed.seek(4.2); window.__ed.addText(); const [a, b] = window.__ed.P.texts; a.start = 0.6; a.end = 2; b.start = 3; b.end = 4.5; a.layer = b.layer = 0; window.__ed.layoutTexts(); });
+await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click(); await page.waitForTimeout(250);
+await page.locator(".tl-txts").scrollIntoViewIfNeeded();
+await ed(() => { document.querySelector(".tl-scroll").scrollLeft = 0; });
+await page.waitForTimeout(150);
+{
+  const row = await page.locator(".tl-txts").boundingBox(), subs = await page.locator(".tl-subs").boundingBox(), last = await page.locator(".tx").last().boundingBox();
+  const x0 = row.x + 2, y0 = row.y + 2, x1 = Math.min(last.x + last.width - 4, 1170), y1 = subs.y + subs.height / 2;
+  await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, { steps: 5 }); await page.mouse.move(x1, y1, { steps: 5 }); await page.mouse.up();
+  await page.waitForTimeout(250);
+}
+const nSel = await page.locator(".msel").count(), nTx = await page.locator(".tx.msel").count(), nSub = await page.locator(".sub.msel").count();
+ok(nTx === 2 && nSub >= 1 && await page.locator(".mbar:not([hidden])").count() === 1, `рамка мышью выделила: титров ${nTx}, субтитров ${nSub}, всего ${nSel}; видна плашка «Выделено»`);
+await page.screenshot({ path: "tests/shots/mouse-marquee.png" });
+const st0 = await ed(() => window.__ed.P.texts.map((x) => x.start));
+{ const b = await page.locator(".tx.msel").first().boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + 8); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2 + 30, b.y + 8, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200); }
+const st1 = await ed(() => window.__ed.P.texts.map((x) => x.start));
+const dd = st1.map((v, i) => v - st0[i]);
+ok(dd.every((d) => Math.abs(d - dd[0]) < 1e-6 && d > 0.1) && await page.locator(".msel").count() === nSel, `выделенное тянется вместе (+${dd[0].toFixed(2)} с у обоих), выделение остаётся`);
+const nLines = await ed(() => window.__ed.lines.length);
+await page.keyboard.press("Delete"); await page.waitForTimeout(300);
+ok(await ed(() => window.__ed.P.texts.length) === 0 && await ed(() => window.__ed.lines.length) === nLines - nSub && !(await page.locator(".msel").count()), "Delete удаляет всё выделенное");
+await page.click('[aria-label="Отменить"]').catch(() => {}); await page.waitForTimeout(300);
+ok(await ed(() => window.__ed.P.texts.length) === 2, "«Отменить» возвращает всё разом");
+// Shift + щелчок — добавить к выделению
+await page.locator(".tx").first().click({ modifiers: ["Shift"] }); await page.locator(".tx").last().click({ modifiers: ["Shift"] }); await page.waitForTimeout(200);
+ok(await page.locator(".tx.msel").count() === 2, "Shift + щелчок выделяет несколько");
+await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+ok(!(await page.locator(".msel").count()), "Esc снимает выделение");
 // курсор «⟷» на краю
 const cur = await ed(() => getComputedStyle(document.querySelector(".clip .grip.r")).cursor);
 ok(cur === "ew-resize", "на краю курсор «⟷»");

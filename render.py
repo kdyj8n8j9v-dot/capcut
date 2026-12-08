@@ -484,17 +484,54 @@ def output_size(project, info):
     return 2160, 3840  # landscape source → 9:16 at 4K height
 
 
+def curve_at(xs, ys, x, modes=None):
+    """app/js/keys.mjs curveAt: монотонный кубический сплайн Эрмита через все ключи (pchip, наклон 0 на концах и где
+    движение меняет направление); modes[i] — кривая отрезка i→i+1: smooth / linear / hold"""
+    n = len(xs)
+    if not n:
+        return 0.0
+    if x <= xs[0] or n == 1:
+        return ys[0]
+    if x >= xs[-1]:
+        return ys[-1]
+    i = 0
+    while i < n - 2 and x > xs[i + 1]:
+        i += 1
+    h = max(1e-6, xs[i + 1] - xs[i])
+    u, a, b = (x - xs[i]) / h, ys[i], ys[i + 1]
+    m = modes[i] if modes else None
+    if m == "hold":
+        return a
+    if m == "linear":
+        return a + (b - a) * u
+
+    def d(k):
+        return (ys[k + 1] - ys[k]) / max(1e-6, xs[k + 1] - xs[k])
+
+    def slope(k):
+        if k <= 0 or k >= n - 1:
+            return 0.0
+        if modes and (modes[k] == "hold" or modes[k - 1] == "hold"):
+            return 0.0
+        d0, d1 = d(k - 1), d(k)
+        if d0 * d1 <= 0:
+            return 0.0
+        h0, h1 = xs[k] - xs[k - 1], xs[k + 1] - xs[k]
+        w1, w2 = 2 * h1 + h0, h1 + 2 * h0
+        return (w1 + w2) / (w1 / d0 + w2 / d1)
+
+    m0, m1, u2 = slope(i) * h, slope(i + 1) * h, u * u
+    u3 = u2 * u
+    return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * b + (u3 - u2) * m1
+
+
 def key_frame(keys, t):
-    """keyframes of the take's frame (app/js/keys.mjs): [[seconds from the take's start, scale, x, y, rot], …], smoothstep between"""
+    """keyframes of the take's frame (app/js/keys.mjs): [[seconds from the take's start, scale, x, y, rot, curve?], …] —
+    одна плавная кривая через все ключи (curve_at)"""
     names = ("scale", "x", "y", "rot")
-    if t <= keys[0][0]:
-        return dict(zip(names, keys[0][1:]))
-    for a, b in zip(keys, keys[1:]):
-        if t <= b[0]:
-            u = (t - a[0]) / max(1e-6, b[0] - a[0])
-            e = u * u * (3 - 2 * u)
-            return {n: a[i + 1] + (b[i + 1] - a[i + 1]) * e for i, n in enumerate(names)}
-    return dict(zip(names, keys[-1][1:]))
+    xs = [k[0] for k in keys]
+    modes = [k[5] if len(k) > 5 else "smooth" for k in keys]
+    return {n: curve_at(xs, [k[i + 1] for k in keys], t, modes) for i, n in enumerate(names)}
 
 
 ONE_SHOT = {"flash", "shot", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"}
