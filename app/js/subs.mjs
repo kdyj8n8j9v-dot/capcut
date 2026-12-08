@@ -1,5 +1,5 @@
 import { clipLen, outAt, overlapAfter } from "./speed.mjs";
-import { keyedAt, TXT_KEYS, CLOUD_KEYS } from "./keys.mjs";
+import { keyedAt, TXT_KEYS, CLOUD_KEYS, MASKT_KEYS } from "./keys.mjs";
 // Субтитры: разбивка слов на строки и отрисовка. Один и тот же код рисует превью в приложении
 // и готовое видео на сборщике (worker/subs.mjs) — поэтому превью совпадает с итогом. Здесь нет ничего от браузера.
 // шрифты в приложении (app/fonts; новые делает scripts/fonts.py из Google Fonts): печатные и рукописные, все с кириллицей
@@ -218,6 +218,14 @@ export function drawMask(ctx, W, H, m0) {
 // Маска не меняется от кадра к кадру — считаем её один раз и дальше просто накладываем готовую (размытие края на 4K
 // дорогое: без этого каждый кадр считался бы секунды). make(w, h) → новый холст.
 const maskCache = new Map();
+// Маски ролика — отдельные объекты на своей дорожке (P.masks / задание subs.masks): какая действует в момент t и какая она
+// в этот миг (ключи: место, размер, поворот, растушёвка). Возвращает маску без времени и ключей — для drawMaskCached.
+export function maskAt(masks, t) {
+  const m = (masks || []).find((x) => t >= x.start && t < x.end && x.shape && x.shape !== "none");
+  if (!m) return null;
+  const { id, start, end, keys, ...rest } = m;
+  return keys && keys.length ? { ...rest, ...keyedAt(keys, t - start, MASKT_KEYS, { ...MASK_DEFAULT, ...rest }) } : rest;
+}
 export function drawMaskCached(ctx, W, H, m, make) {
   if (!m || !m.shape || m.shape === "none") return false;
   const key = W + "x" + H + JSON.stringify(m);

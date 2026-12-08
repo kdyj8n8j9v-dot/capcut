@@ -5,7 +5,7 @@ import fs from "fs";
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
 import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
-import { drawSubs, drawClouds, drawMaskCached, drawTransitions, band, FONTS } from "../app/js/subs.mjs";
+import { drawSubs, drawClouds, drawMaskCached, drawTransitions, band, FONTS, maskAt } from "../app/js/subs.mjs";
 import { drawOverlays } from "../app/js/overlays.mjs";
 import { drawEffects, blendModes, blendGroups, drawBlend, blendOf } from "../app/js/effects.mjs";
 
@@ -69,7 +69,7 @@ for (let n0 = 0; n0 < N; n0++) {
   const n = n0 + S0;   // номер кадра в ролике
   ctx.clearRect(0, 0, W, b.h);
   ctx.save(); ctx.translate(0, -b.y);
-  const tm = (n + 0.5) / fps, mk = masks.find((m) => tm >= m.start && tm < m.end), c0 = drawMaskCached(ctx, W, H, mk && { ...mk, start: 0, end: 0 }, make);
+  const tm = (n + 0.5) / fps, c0 = drawMaskCached(ctx, W, H, maskAt(masks, tm), make);   // маска ролика (своя дорожка, ключи)
   for (const o of overlays) {
     if (o.kind !== "video" || !o.src || !o.w) continue;
     const on = n / fps >= o.start && n / fps < o.end;

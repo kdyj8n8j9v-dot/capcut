@@ -76,6 +76,21 @@ await page.click(".panel .tabs >> text=Шрифт"); await page.click("[data-cas
 const up = await ed(() => window.__ed.P.subs.style.case === "upper" && window.__ed.lines[0].words[0].text === window.__ed.lines[0].words[0].text.toUpperCase());
 await page.click("[data-case=upper]"); await page.waitForTimeout(150);
 ok(up && await ed(() => window.__ed.P.subs.style.case) === "none", "галочка «ЗАГЛАВНЫЕ БУКВЫ»: ставится — заглавные, снимается — обычные");
+// вкладка «Шрифт»: первым — текущий, потом избранные
+await page.locator(".fonts:not(.font-now):not(.font-fav):not(.font-recent) button:has-text('Rubik') .star").first().click(); await page.waitForTimeout(200);
+const fnow = await page.locator("[data-font-now]").getAttribute("data-font-now"), ffav = await page.locator(".font-fav button").allInnerTexts();
+ok(fnow === (await ed(() => window.__ed.subApi.cur().font)) && ffav.some((x) => x.includes("Rubik")), `шрифт: «Сейчас» — ${fnow}, «Избранные» — ${ffav.map((x) => x.replace(/[★☆]/g, "").trim()).join(", ")}`);
+// группа субтитров двигается по видео вместе, каждый со своего места
+await ed(() => { const L = window.__ed.lines; window.__ed.subApi.setAll(false); });
+await ed(() => { const P = window.__ed.P, L = window.__ed.lines; const a = L[3], b = L[5]; (P.words[a.key][a.i0].ls ||= {}).y = 0.3; (P.words[b.key][b.i0].ls ||= {}).y = 0.8; window.__ed.subApi.live(); });
+await page.locator(".sub").nth(3).click(); await page.waitForTimeout(150);
+await page.locator(".sub").nth(5).click({ modifiers: ["Shift"] }); await page.waitForTimeout(200);
+const g0s = await ed(() => window.__ed.subApi.selLines().map((l) => { const P = window.__ed.P; return { x: P.words[l.key][l.i0].ls?.x ?? 0.5, y: P.words[l.key][l.i0].ls?.y ?? P.subs.style.y ?? 0.72 }; }));
+{ const vb = await page.locator(".view canvas").first().boundingBox(); await ed(() => window.__ed.seek(window.__ed.lines[4].start + 0.1));
+  await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2); await page.mouse.down(); await page.mouse.move(vb.x + vb.width / 2 + 40, vb.y + vb.height / 2 + 30, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200); }
+const g1s = await ed(() => window.__ed.subApi.selLines().map((l) => { const P = window.__ed.P; return { x: P.words[l.key][l.i0].ls?.x, y: P.words[l.key][l.i0].ls?.y }; }));
+const dys = g1s.map((v, i) => +(v.y - g0s[i].y).toFixed(4)), ys = g1s.map((v) => v.y);
+ok(g0s.length >= 2 && new Set(ys.map((y) => y.toFixed(3))).size > 1 && dys.every((d) => Math.abs(d - dys[0]) < 1e-6 && Math.abs(d) > 0.01), `группа субтитров (${g0s.length}) двигается вместе, места не слипаются: y ${ys.map((y) => y.toFixed(2)).join(", ")}`);
 await ed(() => { const P = window.__ed.P, st = { ...P.subs.style }; P.subs.styles = [{ name: "Основной", style: { ...st, font: "Montserrat" } }]; P.subs.style = { ...st, font: "Montserrat" }; window.__ed.subApi.rerender(); });
 await page.click(".panel .tabs >> text=Стили"); await page.waitForTimeout(200);
 const sum = await page.locator("[data-summary]").innerText().catch(() => "");
@@ -124,6 +139,12 @@ await page.locator(".tx").first().click({ modifiers: ["Shift"] }); await page.lo
 ok(await page.locator(".tx.msel").count() === 2, "Shift + щелчок выделяет несколько");
 await page.keyboard.press("Escape"); await page.waitForTimeout(150);
 ok(!(await page.locator(".msel").count()), "Esc снимает выделение");
+// Ctrl + щелчок (на iPad приходит правой кнопкой) — выбрать; ещё раз — снять
+await page.locator(".tx").first().click({ modifiers: ["Control"] }); await page.locator(".tx").last().click({ modifiers: ["Control"], button: "right" }); await page.waitForTimeout(200);
+const c2 = await page.locator(".tx.msel").count();
+await page.locator(".tx").last().click({ modifiers: ["Control"] }); await page.waitForTimeout(200);
+ok(c2 === 2 && await page.locator(".tx.msel").count() === 0, "Ctrl + щелчок выбирает (и правой кнопкой, как на iPad), повторный Ctrl + щелчок снимает");
+await page.keyboard.press("Escape"); await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click().catch(() => {}); await page.waitForTimeout(200);
 // проект из чата с ненайденным шрифтом и картинкой: при открытии — список, а не молча запасной
 await ed(() => { const P = window.__ed.P; P.subs.style.font = "Нет Такого Шрифта"; P.images = { ...(P.images || {}), zz: { name: "нет-картинки.png", w: 10, h: 10, path: "Для монтажа ПАК/нет-картинки.png" } }; P.overlays.push({ id: "ovz", kind: "image", image: "zz", start: 0, end: 1, x: 0.5, y: 0.5, scale: 0.3 }); P.updated = Date.now(); });
 page.on("console", (m) => /проверка/.test(m.text()) && console.log("   консоль:", m.text()));

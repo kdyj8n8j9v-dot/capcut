@@ -69,7 +69,8 @@ export const keysForJob = (c) => (c.keys || []).map((k) => [Math.round(outAt(c, 
 export const OV_KEYS = ["x", "y", "scale", "rot", "opacity"], TXT_KEYS = ["x", "y", "size"];
 // облако — место, размер, плотность; звук — громкость (подъём музыки на отрезке, плавные спады)
 export const CLOUD_KEYS = ["x", "y", "w", "h", "a"], SND_KEYS = ["volume"];
-export const MASK_KEYS = ["x", "y", "w", "h"];   // маска наложения: место и размер во времени (t — от начала наложения)
+export const MASK_KEYS = ["x", "y", "w", "h"];
+export const MASKT_KEYS = ["x", "y", "w", "h", "rot", "feather"];   // маска на своей дорожке (P.masks): форма во времени   // маска наложения: место и размер во времени (t — от начала наложения)
 export function keyedAt(keys, tau, props, base) {
   const r = {};
   if (!keys || !keys.length) return r;

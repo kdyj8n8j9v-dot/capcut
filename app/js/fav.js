@@ -10,6 +10,13 @@ export function toggleFav(kind, id) {
   f[kind] = l.includes(id) ? l.filter((x) => x !== id) : [id, ...l];
   settings.set("fav", f);
 }
+export const favList = (kind) => all()[kind] || [];
+// недавно использованные (последние — первыми, до 12)
+export const recentList = (kind) => (settings.get("recent") || {})[kind] || [];
+export function useRecent(kind, id) {
+  const r = settings.get("recent") || {}, l = (r[kind] || []).filter((x) => x !== id);
+  r[kind] = [id, ...l].slice(0, 12); settings.set("recent", r);
+}
 // звёздочка в углу плитки; onChange — перерисовать список
 export const favStar = (kind, id, onChange) => h("span.star" + (isFav(kind, id) ? ".on" : ""), { role: "button", "aria-label": isFav(kind, id) ? "Убрать из избранного" : "В избранное",
   onclick: (e) => { e.stopPropagation(); e.preventDefault(); toggleFav(kind, id); onChange && onChange(); } }, isFav(kind, id) ? "★" : "☆");

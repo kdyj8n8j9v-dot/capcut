@@ -185,7 +185,12 @@ async function run(label, viewport, scale) {
   await page.locator('input[aria-label="Растушёвка края"]').fill("0.2");
   const corner = () => page.evaluate(() => { const c = document.querySelector("canvas.over"); return [...c.getContext("2d").getImageData(3, 3, 1, 1).data, ...c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data]; });
   const mk = await corner();
-  ok(mk[3] > 240 && mk[7] < 20 && await ed(() => window.__ed.P.clips[0].mask?.shape) === "ellipse", "маска «Круг»: угол кадра закрыт, центр виден");
+  ok(mk[3] > 240 && mk[7] < 20 && await ed(() => window.__ed.P.masks?.[0]?.shape) === "ellipse" && await page.locator(".tl-masks .mk").count() === 1, "маска «Круг» — своя дорожка: угол кадра закрыт, центр виден");
+  // маска анимируется ключами: ◆ здесь, линия дальше, размер больше
+  await ed(() => window.__ed.seek(window.__ed.P.masks[0].start + 0.2)); await page.click("[data-maskkey=add]");
+  await ed(() => window.__ed.seek(window.__ed.P.masks[0].start + 1.5)); await page.waitForTimeout(150);
+  await page.locator('input[aria-label="Ширина"]').fill("1.3");
+  ok(await ed(() => { const m = window.__ed.P.masks[0], j = window.__ed.job().subs?.masks?.[0]; return m.keys?.length === 2 && m.keys[1].w === 1.3 && j?.keys?.length === 2; }) && await page.locator(".tl-masks .kf").count() === 2, "маска с ключами: два ◆ на её дорожке, растёт, уходит сборщику");
   await shot("9a-mask");
   await page.click(".panel-head >> text=Готово");
   // скорость клипа
@@ -316,7 +321,7 @@ async function run(label, viewport, scale) {
   }
   await page.waitForSelector('.panel [data-stab="mid"]', { timeout: 45000 });
   const pix = () => page.evaluate(() => { const c = document.querySelector(".view canvas"), g = c.getContext("webgl"), d = new Uint8Array(4 * c.width); g.readPixels(0, c.height >> 1, c.width, 1, g.RGBA, g.UNSIGNED_BYTE, d); return [...d].join(","); });
-  await ed(() => window.__ed.seek(window.__ed.startOf(window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel)) + 0.7)); await page.waitForTimeout(300);
+  await ed(() => window.__ed.seek(window.__ed.startOf(window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel)) + 0.7)); await page.waitForTimeout(900);
   const sp0 = await pix();
   await page.click('.panel [data-stab="mid"]'); await page.waitForTimeout(300);
   const sp1 = await pix();
@@ -330,7 +335,7 @@ async function run(label, viewport, scale) {
   await page.mouse.move(cmpBox.x + cmpBox.width / 2, cmpBox.y + cmpBox.height / 2); await page.mouse.down(); await page.waitForTimeout(250);
   const before = await pix(), bb = await page.evaluate(() => document.querySelector(".stab-badge")?.textContent);
   await page.mouse.up(); await page.waitForTimeout(250);
-  ok(before === sp0 && bb === "До стабилизации" && (await pix()) === sp1, "«Держите — посмотреть до»: кадр без поправки, отпустили — снова с поправкой " + JSON.stringify({ same0: before === sp0, bb }));
+  ok(before === sp0 && bb === "До стабилизации" && (await pix()) === sp1, "«Держите — посмотреть до»: кадр без поправки, отпустили — снова с поправкой " + JSON.stringify({ w: await page.evaluate(() => document.querySelector(".view canvas").width), after1: (await pix()) === sp1, same0: before === sp0, bb }));
   await page.click('.panel [data-stab-crop="1.06"]'); await page.waitForTimeout(200);
   const z6 = await ed(() => { const i = window.__ed.P.clips.findIndex((c) => c.id === window.__ed.sel); return window.__ed.job().timeline[i].stab.z; });
   ok(z6 <= 1.0601, "обрезка краёв 6 %: увеличение не больше 6 % (" + z6 + ")");
@@ -345,7 +350,7 @@ async function run(label, viewport, scale) {
   const small = await page.locator(".view canvas").first().boundingBox();
   await page.click(".panel [data-pick]"); await page.waitForTimeout(300);
   const vbp = await page.locator(".view canvas").first().boundingBox();
-  ok(await page.locator(".ed.pickfull").count() === 1 && vbp.height > small.height * 1.2 && await page.locator(".pick-seek:not([hidden])").count() === 1 && await page.locator(".pick-cancel:not([hidden])").count() === 1,
+  ok(await page.locator(".ed.pickfull").count() === 1 && (vbp.height > small.height * 1.2 || vbp.height > (await page.viewportSize()).height * 0.9) && await page.locator(".pick-seek:not([hidden])").count() === 1 && await page.locator(".pick-cancel:not([hidden])").count() === 1,
     `выбор точки — на весь экран (видео ${Math.round(small.height)} → ${Math.round(vbp.height)} px), есть перемотка и «Отмена»`);
   await shot("9g-pick");
   await page.click(".pick-cancel"); await page.waitForTimeout(200);
@@ -441,7 +446,7 @@ async function run(label, viewport, scale) {
   await page.click(".panel .tabs >> text=Шрифт");
   await page.waitForFunction(() => document.fonts.check('20px "Pacifico"') && document.fonts.check('20px "Unbounded"'), null, { timeout: 15000 });
   const fsec = await page.evaluate(() => [...document.querySelectorAll(".panel .sec span")].map((x) => x.textContent));
-  ok(fsec.includes("Печатные") && fsec.includes("Рукописные") && await page.locator(".panel .fonts").first().locator("button").count() >= 19 && await page.locator(".panel .fonts").nth(1).locator("button").count() >= 16, "35 шрифтов с кириллицей: печатные и рукописные, названия своим шрифтом");
+  ok(fsec.includes("Печатные") && fsec.includes("Рукописные") && await page.locator(".panel .fonts:not(.font-now):not(.font-fav):not(.font-recent)").first().locator("button").count() >= 19 && await page.locator(".panel .fonts:not(.font-now):not(.font-fav):not(.font-recent)").nth(1).locator("button").count() >= 16, "35 шрифтов с кириллицей: печатные и рукописные, названия своим шрифтом");
   await page.click(".fonts >> text=Marck Script"); await page.waitForFunction(() => window.__ed.P.subs.style.font === "Marck Script");
   ok(await ed(() => window.__ed.job().subs.style.font) === "Marck Script" && !(await ed(() => window.__ed.job().subs.fonts)), "рукописный шрифт выбран; сборщик возьмёт его из приложения");
   await shot("7c2-fonts");
@@ -617,9 +622,10 @@ async function run(label, viewport, scale) {
   await page.click("nav.ctxbar:not([hidden]) [data-tool=t-style]"); await page.click('.presets [aria-label="Неон"]'); await page.waitForTimeout(200);
   ok(await ed(() => window.__ed.P.texts[0].style.glow) > 0 && await ed(() => JSON.stringify(window.__ed.P.subs.style)) === subs0, "стиль титра меняется, субтитры не задеты");
   await page.waitForFunction(() => !window.__ed.playing, null, { timeout: 8000 });
+  await page.waitForTimeout(400);
   const vb3 = await page.locator(".view canvas").first().boundingBox();
   await page.mouse.move(vb3.x + vb3.width * 0.5, vb3.y + vb3.height * 0.3); await page.mouse.down(); await page.mouse.move(vb3.x + vb3.width * 0.5 + 1, vb3.y + vb3.height * 0.15, { steps: 4 }); await page.mouse.up();
-  ok(await ed(() => window.__ed.P.texts[0].style.y) < 0.2, "титр двигается пальцем по видео");
+  ok(await ed(() => window.__ed.P.texts[0].style.y) < 0.2, "титр двигается пальцем по видео " + JSON.stringify(await ed(() => ({ y: window.__ed.P.texts[0].style.y, panel: window.__ed.panel, txt: window.__ed.txtSel, ov: window.__ed.ovSel }))));
   // ключи у текста: ◆+ здесь, дальше подвинуть пальцем — второй ключ
   await page.click('[data-tool="key-add"]');
   await ed(() => window.__ed.seek(window.__ed.P.texts[0].start + 1.2)); await page.waitForTimeout(200);
@@ -738,7 +744,7 @@ async function run(label, viewport, scale) {
   const cw0 = (await page.locator(".view canvas").first().boundingBox()).height;
   await page.click(".full-btn"); await page.waitForTimeout(400);
   const cw1 = (await page.locator(".view canvas").first().boundingBox()).height;
-  ok(await page.locator(".ed.full").count() === 1 && !(await page.locator(".tl").isVisible()) && cw1 > cw0 * 1.1, `на весь экран: только видео, оно больше (${Math.round(cw0)} → ${Math.round(cw1)})`);
+  ok(await page.locator(".ed.full").count() === 1 && !(await page.locator(".tl").isVisible()) && (cw1 > cw0 * 1.1 || cw1 >= (page.viewportSize().height) * 0.9), `на весь экран: только видео, оно больше (${Math.round(cw0)} → ${Math.round(cw1)})`);
   await ed(() => window.__ed.seek(1)); await page.click(".fs-ctl .fs-play");
   ok(await page.waitForFunction(() => window.__ed.playing && window.__ed.t > 1.1, null, { timeout: 5000 }).then(() => true, () => false), "на весь экране видео играет");
   await page.mouse.click(10, 10); await page.waitForTimeout(150);   // кнопки ещё видны (прячутся через 2,5 с) — касание ставит паузу

@@ -4,7 +4,7 @@ import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
 import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons } from "./media.js";
 import { drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
-import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES } from "./subs.mjs";
+import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt } from "./subs.mjs";
 import { useFont, packFonts } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
@@ -19,7 +19,7 @@ import { favStar, favSort, easePicker, mine } from "./fav.js";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
 import { openFast, Stream } from "./fastplay.mjs";
-import { frameAt, keyAt, addKey, splitKeys, keyedAt, objKeyAt, addObjKey, OV_KEYS, TXT_KEYS, KEY_CURVES, CLOUD_KEYS, SND_KEYS, MASK_KEYS, camAt, withCam, CAM0, KEY_PROPS } from "./keys.mjs";
+import { frameAt, keyAt, addKey, splitKeys, keyedAt, objKeyAt, addObjKey, OV_KEYS, TXT_KEYS, KEY_CURVES, CLOUD_KEYS, SND_KEYS, MASK_KEYS, MASKT_KEYS, camAt, withCam, CAM0, KEY_PROPS } from "./keys.mjs";
 
 export const FORMATS = {
   "9:16": { w: 2160, h: 3840, label: "Вертикальное", hint: "Reels, Shorts, TikTok" },
@@ -37,7 +37,7 @@ const GROUPS = [
 const BAND_COLORS = ["#ff453a", "#ff9f0a", "#ffd60a", "#30d158", "#40c8e0", "#0a84ff", "#bf5af2", "#ff375f"];
 
 export async function openEditor(P, onExit) {
-  P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.format ||= "9:16"; P.volume ??= 1; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= [];
+  P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.format ||= "9:16"; P.volume ??= 1; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= []; P.masks ||= [];
   const root = document.getElementById("app");
   let t = 0, sel = null, pps = 40, playing = false, pi = 0, panel = null, alive = true, lastTick = 0;
   let fxReplace = false;   // в окне эффекта открыт список «Заменить на»
@@ -97,7 +97,7 @@ export async function openEditor(P, onExit) {
       if (!r || !alive) return;
       if (dirty && !(await ask("В облаке новая версия проекта", (r.by === "claude" ? "Её прислал чат «Монтаж»." : "Она сохранена с другого вашего устройства.") + " Загрузить её? Ваши последние правки на этом устройстве заменятся.", "Загрузить", false))) return;
       for (const k of Object.keys(P)) delete P[k];
-      Object.assign(P, r); P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= [];
+      Object.assign(P, r); P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= []; P.masks ||= [];
       dirty = false; undo.length = redo.length = 0; sel = null; cloudSel = null; subSel = []; subAll = true; subWord = null; subRowSel = null;
       await db.put("projects", P); titleBtn.textContent = P.name;
       pause(); await loadAll(); fit(); renderPanel(); syncBar(); seek(Math.min(t, total()));
@@ -150,12 +150,14 @@ export async function openEditor(P, onExit) {
   const tNow = h("span.t-now", {}, "0:00,0"), tAll = h("span.t-all", {}, "0:00");
   const playBtn = h("button.round.play", { onclick: toggle, "aria-label": "Пуск" }, icon("play", 22));
   const msel = new Set();   // выделение рамкой: "вид:id" (см. «выделение рамкой» ниже)
-  const scroll = h("div.tl-scroll"), ruler = h("div.tl-ruler"), track = h("div.tl-track"), subRow = h("div.tl-subs"), cloudRow = h("div.tl-clouds"), ovRow = h("div.tl-ovs"), sndRow = h("div.tl-snds"), txtRow = h("div.tl-txts"), fxRow = h("div.tl-fx"), inner = h("div.tl-inner", {}, ruler, track, ovRow, txtRow, subRow, fxRow, cloudRow, sndRow);
+  const scroll = h("div.tl-scroll"), ruler = h("div.tl-ruler"), track = h("div.tl-track"), subRow = h("div.tl-subs"), cloudRow = h("div.tl-clouds"), maskRow = h("div.tl-masks"), ovRow = h("div.tl-ovs"), sndRow = h("div.tl-snds"), txtRow = h("div.tl-txts"), fxRow = h("div.tl-fx"), inner = h("div.tl-inner", {}, ruler, track, maskRow, ovRow, txtRow, subRow, fxRow, cloudRow, sndRow);
   scroll.append(inner);
   const titleBtn = h("button.title", { onclick: rename }, P.name);
   const fmtBtn = h("button.chip", { onclick: pickFormat, "aria-label": "Формат" }, P.format);
   const undoBtn = h("button.round", { onclick: () => restore(undo, redo), "aria-label": "Отменить" }, icon("undo", 20));
   const redoBtn = h("button.round", { onclick: () => restore(redo, undo), "aria-label": "Вернуть" }, icon("redo", 20));
+  const layoutBtn = h("button.round.layout-btn", { "aria-label": "Раскладка: картинка справа", title: "Раскладка: картинка справа, настройки и дорожка слева",
+    onclick: () => { settings.set("layout", ed.classList.contains("studio") ? "classic" : "studio"); applyLayout(); toast(ed.classList.contains("studio") ? "Картинка справа, настройки и дорожка слева" : "Обычная раскладка"); } }, icon("layout", 20));
   const undoBtn2 = h("button.round.act", { "data-tool": "undo", onclick: () => restore(undo, redo), "aria-label": "Шаг назад" }, icon("undo", 20));
   const redoBtn2 = h("button.round.act", { "data-tool": "redo", onclick: () => restore(redo, undo), "aria-label": "Шаг вперёд" }, icon("redo", 20));
   const tool = (id, ic, label, fn) => h("button.tool", { "data-tool": id, onclick: fn }, icon(ic), h("span", {}, label));
@@ -165,6 +167,7 @@ export async function openEditor(P, onExit) {
     // одно касание — сразу дело: «Текст» ставит текст здесь, «Наложение» — выбор файла; править старое — нажать на него на дорожке
     tool("text", "type", "Текст", addText), tool("subs", "text", "Субтитры", () => openPanel("subs")), tool("sound", "sound", "Звук", () => openPanel("sound")),
     tool("overlay", "layers", "Наложение", pickOverlay), tool("fx", "fx", "Эффекты", () => { const back = panel === "fx" && fxSel; fxSel = null; layoutFx(); if (back) { renderPanel(); syncBar(); } else openPanel("fx"); }),
+    tool("mask", "mask", "Маска", () => { maskSel = null; layoutMasks(); openPanel("mask"); }),
     tool("color", "color", "Цвет", () => { colorScope = 0; openPanel("color"); }));
   const clipBar = h("nav.tools.clipbar", { hidden: true },
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
@@ -181,6 +184,7 @@ export async function openEditor(P, onExit) {
       tool("s-duck", "sound", "Под голос", toggleDuck), tool("dup", "copy", "Копия", copyObj)),
     fx: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("f-edit", "fx", "Эффект", () => openObj("fx")), tool("dup", "copy", "Копия", copyObj)),
     cloud: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("cl-edit", "cloud", "Облако", () => openObj("cloud")), tool("dup", "copy", "Копия", copyObj)),
+    mask: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("mk-edit", "mask", "Маска", () => openObj("mask")), tool("dup", "copy", "Копия", copyObj)),
   };
   const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab"]);
   const acts = h("div.acts", {}, h("button.round.act", { "data-tool": "split", onclick: split, "aria-label": "Разрезать" }, icon("split", 20)), h("button.round.act.act-del", { "data-tool": "delete", onclick: remove, "aria-label": "Удалить" }, icon("trash", 18)),
@@ -192,7 +196,7 @@ export async function openEditor(P, onExit) {
   const ed = h("div.ed", {},
     h("header.bar", {},
       h("button.link", { onclick: exit }, icon("back", 20), "Проекты"), titleBtn,
-      h("div.bar-right", {}, undoBtn, redoBtn, fmtBtn, h("button.btn.primary", { onclick: doExport }, icon("share", 18), "Экспорт"))),
+      h("div.bar-right", {}, layoutBtn, undoBtn, redoBtn, fmtBtn, h("button.btn.primary", { onclick: doExport }, icon("share", 18), "Экспорт"))),
     h("div.stage", {}, view, side),
     h("div.transport", {}, h("div.times", {}, tNow, h("span.muted", {}, " / "), tAll), playBtn,
       h("div.zoom", {}, acts, h("button.round", { onclick: () => zoom(1 / 1.5), "aria-label": "Мельче" }, icon("zoomout", 18)),
@@ -252,12 +256,27 @@ export async function openEditor(P, onExit) {
     draw();
   }
   const grab = ed.querySelector(".tl-grab"), tl = ed.querySelector(".tl");
-  const setTlh = (v) => { tl.style.height = clamp(v, 96, Math.round(innerHeight * 0.55)) + "px"; };
+  const setTlh = (v) => {
+    if (ed.classList.contains("studio")) { ed.style.setProperty("--tlrow", clamp(v, 140, Math.round(innerHeight * 0.75)) + "px"); return; }   // «студия»: высота дорожки — строка сетки
+    tl.style.height = clamp(v, 96, Math.round(innerHeight * 0.55)) + "px";
+  };
+  // Раскладка «Студия» (iPad альбомно, компьютер): картинка справа во всю высоту, слева сверху — настройки, снизу — дорожка
+  // (как «большой экран» в CapCut на компьютере). Кнопка вверху переключает на обычную; выбор помнится.
+  const wide = () => innerWidth >= 1000 && innerWidth > innerHeight * 1.15;
+  function applyLayout() {
+    const on = wide() && settings.get("layout") !== "classic";
+    if (on === ed.classList.contains("studio")) return;
+    ed.classList.toggle("studio", on);
+    if (on) { tl.style.height = ""; const v = settings.get("tlrow"); if (v) ed.style.setProperty("--tlrow", v + "px"); }
+    layoutBtn.classList.toggle("on", on);
+    requestAnimationFrame(() => { fit(); autoTl(); layout(); });
+  }
 
   let gdrag = null;
   grab.addEventListener("pointerdown", (e) => { gdrag = { y: e.clientY, h: tl.offsetHeight }; grab.setPointerCapture(e.pointerId); });
   grab.addEventListener("pointermove", (e) => { if (gdrag) setTlh(gdrag.h + gdrag.y - e.clientY); });
-  grab.addEventListener("pointerup", () => { if (gdrag) { settings.set("tlh", tl.offsetHeight); gdrag = null; } });
+  grab.addEventListener("pointerup", () => { if (gdrag) { if (ed.classList.contains("studio")) settings.set("tlrow", tl.offsetHeight); else settings.set("tlh", tl.offsetHeight); gdrag = null; } });
+  addEventListener("resize", applyLayout); applyLayout();
   const ro = new ResizeObserver(fit); ro.observe(view); ro.observe(scroll);
 
   // ——— видео
@@ -342,6 +361,7 @@ export async function openEditor(P, onExit) {
   function fastOn(rec) { return !!rec.fast && !rec.fastOff && !window.__noFast && (!!settings.get("fastplay") || !!window.__fastplay); }
   function stopFast(rec) { if (rec.stream) { if (rec.stream.cur) rec.hold = rec.stream.cur; rec.stream.stop(); } if (rec.a) rec.a.pause(); }
   async function loadAll() {
+    if (migrateMasks()) save();   // маски клипов → дорожка масок
     await Promise.all(Object.keys(P.media).map(video));
     P.overlays.forEach(loadOv); P.sounds.forEach(loadSnd);
     for (const o of P.overlays) if (o.behind) for (const k of Object.keys(personRanges(o))) personOf(k, P.media[k]?.name, draw).then(() => alive && draw()).catch(() => {});
@@ -462,7 +482,7 @@ export async function openEditor(P, onExit) {
     const a1 = q();
     const c2 = over.getContext("2d");
     c2.clearRect(0, 0, over.width, over.height);
-    drawMaskCached(c2, over.width, over.height, loc && loc.clip.mask, newCv);
+    drawMaskCached(c2, over.width, over.height, maskAt(P.masks, t) || (loc && loc.clip.mask), newCv);   // маска ролика: своя дорожка, ключи
     poolN = 0;
     // смешивание: свой холст на режим (залит нейтральным цветом), CSS mix-blend-mode — как ffmpeg blend у сборщика
     const groups = blendGroups(t, P.overlays, P.effects);
@@ -734,9 +754,10 @@ export async function openEditor(P, onExit) {
   // высота таймлайна сама подстраивается под число дорожек (пока владелец не задал свою за «ручку»)
   function autoTl() {
     const tlEl = ed.querySelector(".tl"), narrow = innerWidth < 820;
+    if (ed.classList.contains("studio")) { tlEl.style.height = ""; return; }   // «студия»: высоту задаёт сетка
     // на телефоне с открытой панелью превью важнее: таймлайн низкий и прокручивается
     const cap = narrow && panel ? 104 : Math.round(innerHeight * (narrow ? 0.3 : 0.45));
-    const rows = ruler.offsetHeight + track.offsetHeight + (subRow.hidden ? 0 : subRow.offsetHeight + 3) + (cloudRow.hidden ? 0 : cloudRow.offsetHeight + 3) + (fxRow.hidden ? 0 : fxRow.offsetHeight + 3) + (ovRow.hidden ? 0 : ovRow.offsetHeight + 3) + (sndRow.hidden ? 0 : sndRow.offsetHeight + 3) + (txtRow.hidden ? 0 : txtRow.offsetHeight + 3);
+    const rows = ruler.offsetHeight + track.offsetHeight + (subRow.hidden ? 0 : subRow.offsetHeight + 3) + (cloudRow.hidden ? 0 : cloudRow.offsetHeight + 3) + (maskRow.hidden ? 0 : maskRow.offsetHeight + 3) + (fxRow.hidden ? 0 : fxRow.offsetHeight + 3) + (ovRow.hidden ? 0 : ovRow.offsetHeight + 3) + (sndRow.hidden ? 0 : sndRow.offsetHeight + 3) + (txtRow.hidden ? 0 : txtRow.offsetHeight + 3);
     const want = Math.min(cap, settings.get("tlh") || Math.max(112, rows + 30));
     if (Math.abs(tlEl.offsetHeight - want) > 2) tlEl.style.height = want + "px";
   }
@@ -1071,6 +1092,26 @@ export async function openEditor(P, onExit) {
     if (panel !== "cloud") { panel = "cloud"; requestAnimationFrame(fit); }
     layoutClouds(); draw(); renderPanel(); syncBar(); save();
   }
+  // ——— маски: отдельные объекты на своей дорожке (как в CapCut/Resolve — анимируются ключами, не «впечатаны» в клип)
+  let maskSel = null;
+  const mkNow = (m) => ({ ...MASK_DEFAULT, ...m, ...(m.keys && m.keys.length ? keyedAt(m.keys, t - m.start, MASKT_KEYS, { ...MASK_DEFAULT, ...m }) : {}) });
+  const maskName = (m) => "Маска · " + ((MASK_SHAPES.find(([k]) => k === m.shape) || [, "?"])[1]);
+  const layoutMasks = spanRow(maskRow, () => P.masks, () => maskSel, (id) => { clearObjSel("mask"); maskSel = id; objView = "mk-edit"; }, "mk", maskName, "mask");
+  function addMask(shape) {
+    begin(); pause();
+    const loc = locate(t), i = loc ? loc.i : -1, s0 = i >= 0 ? startOf(i) : t, e0 = i >= 0 ? s0 + len(P.clips[i]) : Math.min(total(), t + 3);
+    const m = { id: uid(), start: Math.max(0, Math.min(s0, total() - 0.2)), end: Math.max(s0 + 0.2, e0), ...MASK_DEFAULT, shape };
+    clearObjSel("mask"); P.masks.push(m); maskSel = m.id; objView = "mk-edit";
+    if (panel !== "mask") { panel = "mask"; requestAnimationFrame(fit); }
+    layoutMasks(); draw(); renderPanel(); syncBar(); save();
+  }
+  function removeMask() { begin(); P.masks = P.masks.filter((m) => m.id !== maskSel); maskSel = null; layoutMasks(); draw(); renderPanel(); syncBar(); save(); }
+  // старые маски клипов («впечатанные») — на дорожку масок, с тем же местом и временем
+  function migrateMasks() {
+    let n = 0;
+    P.clips.forEach((c, i) => { if (c.mask && c.mask.shape && c.mask.shape !== "none") { P.masks.push({ id: uid(), start: startOf(i), end: startOf(i) + len(c), ...c.mask }); n++; } delete c.mask; });
+    return n;
+  }
   function removeCloud() { begin(); P.clouds = P.clouds.filter((c) => c.id !== cloudSel); cloudSel = null; layoutClouds(); draw(); renderPanel(); syncBar(); save(); }
   // ——— эффекты: своя дорожка (вспышка, затемнение, зерно, блик, тряска…)
   let fxSel = null;
@@ -1297,7 +1338,7 @@ export async function openEditor(P, onExit) {
     let at = 0;
     const si = P.clips.findIndex((c) => c.id === sel);   // у выделенного клипа края тянутся — значки рядом прячем
     P.clips.forEach((c, i) => { at = startOf(i + 1) + ovl(i) / 2; if (i < P.clips.length - 1 && i !== si && i !== si - 1) track.append(h("button.trb" + (c.tr && c.tr.kind !== "none" ? ".on" : "") + (trSel === c.id ? ".sel" : ""), { "data-id": c.id, "aria-label": "Переход", style: { left: at * pps + "px" } }, c.tr && c.tr.kind !== "none" ? "◆" : "◇")); });
-    relines(); layoutClouds(); layoutFx(); layoutOvs(); layoutSnds(); layoutTexts(); layoutBusy(); syncBar();
+    relines(); layoutClouds(); layoutMasks(); layoutFx(); layoutOvs(); layoutSnds(); layoutTexts(); layoutBusy(); syncBar();
   }
   function layoutBusy() {
     for (const el of track.querySelectorAll(".clip")) {
@@ -1439,17 +1480,17 @@ export async function openEditor(P, onExit) {
   }
   // какой объект выбран (его строка внизу): текст, наложение, звук, эффект, облако — пока открыта его панель или никакая
   function objKind() {
-    const m = { text: txtSel, overlay: ovSel, sound: sndSel, fx: fxSel, cloud: cloudSel };
+    const m = { text: txtSel, overlay: ovSel, sound: sndSel, fx: fxSel, cloud: cloudSel, mask: maskSel };
     if (panel && m[panel]) return panel;
-    if (!panel) for (const k of ["text", "overlay", "sound", "fx", "cloud"]) if (m[k]) return k;
+    if (!panel) for (const k of ["text", "overlay", "sound", "fx", "cloud", "mask"]) if (m[k]) return k;
     return null;
   }
   let objView = null;   // какая кнопка строки объекта сейчас открыта
   function clearObjSel(keep) {
     if (keep !== "text") txtSel = null; if (keep !== "overlay") ovSel = null; if (keep !== "sound") sndSel = null;
-    if (keep !== "fx") fxSel = null; if (keep !== "cloud") cloudSel = null; if (keep) sel = null;
+    if (keep !== "fx") fxSel = null; if (keep !== "cloud") cloudSel = null; if (keep !== "mask") maskSel = null; if (keep) sel = null;
   }
-  function unselectObj() { clearObjSel(null); panel = null; objView = null; layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); renderPanel(); syncBar(); requestAnimationFrame(fit); }
+  function unselectObj() { clearObjSel(null); panel = null; objView = null; layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); renderPanel(); syncBar(); requestAnimationFrame(fit); }
   function openObj(p, view) { objView = view || ({ sound: "s-vol", fx: "f-edit", cloud: "cl-edit" })[p]; if (panel !== p) { panel = p; requestAnimationFrame(fit); } renderPanel(); syncBar(); }
   function openText(i) { openSubsTab(i); openObj("text", ["t-style", , "t-font", "t-color", "t-anim"][i]); }
   function openOv(i) { ovTab = i; openObj("overlay", ["o-view", "o-anim", "o-mask"][i]); }
@@ -1575,7 +1616,7 @@ export async function openEditor(P, onExit) {
   function pickOverlay() { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES }); }
   // «Копия» выбранного текста, наложения, звука, облака, эффекта: встаёт сразу после него (или на свободный ряд)
   function copyObj() {
-    const kinds = { text: [P.texts, txtSel], overlay: [P.overlays, ovSel], sound: [P.sounds, sndSel], cloud: [P.clouds, cloudSel], fx: [P.effects, fxSel] };
+    const kinds = { text: [P.texts, txtSel], overlay: [P.overlays, ovSel], sound: [P.sounds, sndSel], cloud: [P.clouds, cloudSel], fx: [P.effects, fxSel], mask: [P.masks, maskSel] };
     const kind = objKind() || panel, [list, id] = kinds[kind] || [];
     const o = list && list.find((x) => x.id === id); if (!o) return;
     begin(); pause();
@@ -1585,6 +1626,7 @@ export async function openEditor(P, onExit) {
     else if (kind === "overlay") { b.layer = freeLayer(b.start, b.end); P.overlays.push(b); ovSel = b.id; loadOv(b); layoutOvs(); syncOv(); }
     else if (kind === "sound") { b.layer = freeSndLayer(b.start, b.end); P.sounds.push(b); sndSel = b.id; loadSnd(b); layoutSnds(); }
     else if (kind === "cloud") { P.clouds.push(b); cloudSel = b.id; layoutClouds(); }
+    else if (kind === "mask") { P.masks.push(b); maskSel = b.id; layoutMasks(); }
     else { P.effects.push(b); fxSel = b.id; layoutFx(); }
     seek(b.start + Math.min(0.3, ln / 2)); draw(); renderPanel(); syncBar(); save();
     toast("Копия — сразу после");
@@ -1608,6 +1650,7 @@ export async function openEditor(P, onExit) {
   function keySpot() {
     // открыто наложение или текст — ключи у него; иначе — у кадра клипа
     if (panel === "overlay" && ovSel) { const o = P.overlays.find((x) => x.id === ovSel); return o && t >= o.start && t < o.end ? { kind: "ov", obj: o, tau: t - o.start } : null; }
+    if (panel === "mask" && maskSel) { const m = P.masks.find((x) => x.id === maskSel); return m && t >= m.start && t < m.end ? { kind: "mk", obj: m, tau: t - m.start } : null; }
     if (panel === "cloud" && cloudSel) { const c = P.clouds.find((x) => x.id === cloudSel); return c && t >= c.start && t < c.end ? { kind: "cl", obj: c, tau: t - c.start } : null; }
     if (panel === "sound" && sndSel) { const x = P.sounds.find((y) => y.id === sndSel); return x && t >= x.start && t < x.end ? { kind: "sn", obj: x, tau: t - x.start } : null; }
     if (panel === "text" && txtSel) { const x = P.texts.find((y) => y.id === txtSel); return x && t >= x.start && t < x.end ? { kind: "txt", obj: x, tau: t - x.start } : null; }
@@ -1631,12 +1674,13 @@ export async function openEditor(P, onExit) {
       if (on) {
         if (k.kind === "ov") addObjKey(k.obj, k.tau, OV_KEYS, ovBase(k.obj));
         else if (k.kind === "cl") addObjKey(k.obj, k.tau, CLOUD_KEYS, clNow(k.obj));
+        else if (k.kind === "mk") addObjKey(k.obj, k.tau, MASKT_KEYS, mkNow(k.obj));
         else if (k.kind === "sn") addObjKey(k.obj, k.tau, SND_KEYS, { volume: sndVol(k.obj) });
         else addObjKey(k.obj, k.tau, TXT_KEYS, txBase(k.obj));
         toast(k.kind === "sn" ? "Ключ громкости поставлен. Переставьте линию и поменяйте громкость — появится второй" : "Ключ поставлен. Переставьте линию и подвиньте — появится второй");
       }
       else { k.obj.keys = k.obj.keys.filter((x) => x !== have); if (!k.obj.keys.length) delete k.obj.keys; }
-      if (k.kind === "ov") layoutOvs(); else if (k.kind === "cl") layoutClouds(); else if (k.kind === "sn") { layoutSnds(); syncSnd(); } else { layoutTexts(); relines(); }
+      if (k.kind === "ov") layoutOvs(); else if (k.kind === "cl") layoutClouds(); else if (k.kind === "mk") layoutMasks(); else if (k.kind === "sn") { layoutSnds(); syncSnd(); } else { layoutTexts(); relines(); }
       renderPanel(); draw(); save(); syncKeys();
       return;
     }
@@ -1689,6 +1733,7 @@ export async function openEditor(P, onExit) {
     if (ok === "text") return removeText();
     if (ok === "cloud") return removeCloud();
     if (ok === "fx") return removeFx();
+    if (ok === "mask") return removeMask();
     const i = P.clips.findIndex((c) => c.id === sel);
     if (i < 0) return;
     begin(); pause();
@@ -1752,7 +1797,7 @@ export async function openEditor(P, onExit) {
       case "color": { const S = colorScope === 1 && c ? c : P, g0 = S.grade || P.grade;
         return ["color", () => (Object.keys(g0 || {}).length ? { grade: g0, look: (S.grade ? S.look : P.look) || null } : null), apply((d) => { S.grade = d.grade || {}; if (d.look) S.look = d.look; else delete S.look; })]; }
       case "frame": return c && ["frame", () => c.frame || null, apply((d) => { c.frame = d; })];
-      case "mask": return c && ["mask", () => (c.mask && c.mask.shape !== "none" ? c.mask : null), apply((d) => { c.mask = d; })];
+      case "mask": { const o = find(P.masks, maskSel); return o && ["mask", () => strip(o, OWN), apply((d) => { Object.assign(o, d); })]; }
       case "speed": return c && ["speed", () => (c.curve || c.speed ? { speed: c.speed || null, curve: c.curve || null } : null), apply((d) => { delete c.speed; delete c.curve; if (d.curve) c.curve = d.curve; else if (d.speed) c.speed = d.speed; })];
       case "transition": { const t0 = find(P.clips, trSel); return t0 && ["transition", () => t0.tr || null, apply((d) => { t0.tr = d; })]; }
       case "subs": return P.subs && ["subs", () => P.subs.style, apply((d) => { P.subs.style = d; })];
@@ -1799,7 +1844,7 @@ export async function openEditor(P, onExit) {
     const m = panel && myFor(panel), hd = side.querySelector(".panel-head");
     if (m && hd) hd.after(mine(m[0], m[1], m[2], renderPanel));
     let key = panel || "";
-    try { key = [panel, fxSel, txtSel, ovSel, sndSel, cloudSel, sel].join("|"); } catch {}   // при запуске часть ещё не объявлена
+    try { key = [panel, fxSel, txtSel, ovSel, sndSel, cloudSel, maskSel, sel].join("|"); } catch {}   // при запуске часть ещё не объявлена
     if (key !== panelKey) { panelKey = key; side.scrollTop = 0; }
   }
   function renderPanel0() {
@@ -2071,18 +2116,28 @@ export async function openEditor(P, onExit) {
           c.curve ? h("div.row-btns", {}, h("button.btn.sm", { onclick: saveMine }, "Сохранить кривую как шаблон")) : null);
       }
     } else if (panel === "mask") {
-      const c = target(); shown = c?.id;
-      if (!c) return side.replaceChildren(head("Маска"), h("p.muted", {}, "Добавьте видео."));
-      const m = c.mask && c.mask.shape !== "none" ? c.mask : null;
-      const setShape = (k) => { begin(); if (k === "none") delete c.mask; else c.mask = { ...MASK_DEFAULT, ...(c.mask || {}), shape: k }; renderPanel(); draw(); save(); };
-      const msl = (label, key, min, max, show, step) => slider(label, () => c.mask[key] ?? MASK_DEFAULT[key], (v) => { c.mask[key] = v; }, { min, max, step, def: MASK_DEFAULT[key], show });
-      side.replaceChildren(head("Маска", m && (() => setShape("none"))),
-        h("p.hint", {}, "Оставляет видимой только часть кадра этого клипа. Двигайте маску пальцем прямо на видео, двумя пальцами — размер."),
-        h("div.tiles", {}, MASK_SHAPES.map(([k, n]) => h("button" + ((m ? m.shape : "none") === k ? ".on" : ""), { onclick: () => setShape(k) }, n))),
-        ...(m ? [m.shape !== "line" && m.shape !== "band" ? msl("Ширина", "w", 0.05, 1.5) : null, m.shape !== "line" ? msl("Высота", "h", 0.03, 1.5) : null,
-          m.shape === "rect" ? msl("Скругление углов", "round", 0, 1) : null,
-          msl("Поворот", "rot", -180, 180, (v) => Math.round(v) + "°", 1), msl("Растушёвка края", "feather", 0, 0.5),
-          h("button.check" + (m.invert ? ".on" : ""), { onclick: () => { begin(); c.mask.invert = !m.invert; renderPanel(); draw(); save(); } }, h("i", {}, m.invert ? icon("check", 14) : null), "Наоборот: закрыть то, что внутри")].filter(Boolean) : []));
+      const mk = P.masks.find((x) => x.id === maskSel);
+      const addRow = h("div.tiles", {}, MASK_SHAPES.filter(([k]) => k !== "none").map(([k, n]) => h("button", { "data-mask-add": k, onclick: () => addMask(k) }, n)));
+      if (!mk) return side.replaceChildren(head("Маска"),
+        h("p.hint", {}, "Маска — отдельный объект на своей дорожке: видно только то, что внутри фигуры. Её можно двигать по времени, тянуть за края и анимировать ключами ◆ (место, размер, поворот, растушёвка)."),
+        h("div.sl-top", {}, "Добавить маску здесь"), addRow,
+        P.masks.length ? h("p.hint", {}, "Чтобы изменить маску, нажмите на неё на дорожке.") : null);
+      const now = mkNow(mk), here = objKeyAt(mk, t - mk.start);
+      const ksl = (label, key, min, max, show, step) => slider(label, () => mkNow(mk)[key], (v) => { const had = mk.keys?.length && objKeyAt(mk, t - mk.start); objEdit(mk, MASKT_KEYS, mkNow(mk))[key] = v; if (mk.keys?.length && !had) layoutMasks(); }, { min, max, step, def: MASK_DEFAULT[key], show });
+      const ch = (fn) => { begin(); fn(); layoutMasks(); draw(); renderPanel(); save(); };
+      side.replaceChildren(head(maskName(mk)),
+        h("div.tiles", {}, MASK_SHAPES.filter(([k]) => k !== "none").map(([k, n]) => h("button" + (mk.shape === k ? ".on" : ""), { onclick: () => ch(() => { mk.shape = k; }) }, n))),
+        h("div.sliders", {},
+          mk.shape !== "line" && mk.shape !== "band" ? ksl("Ширина", "w", 0.05, 1.5) : null, mk.shape !== "line" ? ksl("Высота", "h", 0.03, 1.5) : null,
+          ksl("Место: влево — вправо", "x", -0.2, 1.2), ksl("Место: вверх — вниз", "y", -0.2, 1.2),
+          ksl("Поворот", "rot", -180, 180, (v) => Math.round(v) + "°", 1), ksl("Растушёвка края", "feather", 0, 0.5),
+          mk.shape === "rect" ? slider("Скругление углов", () => mk.round ?? MASK_DEFAULT.round, (v) => { mk.round = v; }, { min: 0, max: 1, def: MASK_DEFAULT.round }) : null),
+        h("button.check" + (mk.invert ? ".on" : ""), { onclick: () => ch(() => { mk.invert = !mk.invert; }) }, h("i", {}, mk.invert ? icon("check", 14) : null), "Наоборот: закрыть то, что внутри"),
+        h("div.sl-top.strong", {}, "Ключи"),
+        h("div.keys", {}, h("button.btn.sm" + (here ? ".primary" : ""), { "data-maskkey": "add", onclick: () => { if (t < mk.start || t >= mk.end) return toast("Поставьте линию на маску"); if (here) return; begin(); addObjKey(mk, t - mk.start, MASKT_KEYS, now); layoutMasks(); renderPanel(); draw(); save(); } }, "◆ ", here ? "Ключ здесь" : "Ключ"),
+          h("button.btn.sm", { disabled: !here, onclick: () => { begin(); mk.keys = mk.keys.filter((k) => k !== here); if (!mk.keys.length) delete mk.keys; layoutMasks(); renderPanel(); draw(); save(); } }, "Убрать ключ")),
+        h("p.hint", {}, mk.keys?.length ? "Маска движется по ключам ◆: переставьте линию и подвиньте маску пальцем или ползунками — там появится ключ." : "Чтобы маска двигалась, росла или крутилась: «◆ Ключ», переставьте линию и поменяйте её — между ключами плавно."),
+        curveRow(here, mk.keys));
     } else if (panel === "text") {
       const x = P.texts.find((y) => y.id === txtSel);
       const add = h("button.btn.primary.wide", { onclick: addText }, icon("plus", 18), "Добавить текст здесь");
@@ -2344,7 +2399,7 @@ export async function openEditor(P, onExit) {
       const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height; pickDrag = { id: e.pointerId, x0: x, y0: y, x1: x, y1: y }; draw(); return;
     }
     const cl = objKind() === "cloud" && P.clouds.find((x) => x.id === cloudSel);
-    const mk = panel === "mask" && target()?.mask;
+    const mkObj = panel === "mask" && P.masks.find((x) => x.id === maskSel && t >= x.start && t < x.end), mk = mkObj ? mkNow(mkObj) : null;
     const free = !panel;   // без панели касание по видео выбирает наложение или текст под пальцем (иначе — пуск/пауза)
     if ((panel === "overlay" || free) && ptrs.size === 0) {   // выбрать наложение пальцем прямо на видео
       const r = canvas.getBoundingClientRect(), hit = ovAt(P.overlays, t, r.width, r.height, e.clientX - r.left, e.clientY - r.top, ovSize);
@@ -2369,9 +2424,13 @@ export async function openEditor(P, onExit) {
     if (mode === "frame") { const lc = clamp(t - startOf(P.clips.indexOf(c)), 0, len(c)), obj = c.keys?.length ? addKey(c, lc) : (c.frame ||= { ...FRAME_DEFAULT }); g0 = { mode, c, obj, fr: { ...frameAt(c, lc) }, x: ps[0].clientX, y: ps[0].clientY, d }; }
     else if (mode === "txt") { const st = txNow(tx); g0 = { mode, x: tx, s0: { x: st.x, y: st.y, size: st.size }, px: ps[0].clientX, py: ps[0].clientY, x0: ps[0].clientX, y0: ps[0].clientY, d, moved: g0?.moved || false }; g0.x = ps[0].clientX; g0.y = ps[0].clientY; g0.tx = tx; }
     else if (mode === "ov") { const a = ps[1] ? Math.atan2(ps[1].clientY - ps[0].clientY, ps[1].clientX - ps[0].clientX) : 0, on = ovNow(ov); g0 = { mode, o: ov, s0: { x: on.x, y: on.y, scale: on.scale, rot: on.rot || 0 }, a, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; }
-    else if (mode === "mask") g0 = { mode: "cloud", cl: mk, s0: { x: mk.x ?? 0.5, y: mk.y ?? 0.5, w: mk.w ?? MASK_DEFAULT.w, h: mk.h ?? MASK_DEFAULT.h }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false };
+    else if (mode === "mask") g0 = { mode: "cloud", cl: objEdit(mkObj, MASKT_KEYS, mk), s0: { x: mk.x ?? 0.5, y: mk.y ?? 0.5, w: mk.w ?? MASK_DEFAULT.w, h: mk.h ?? MASK_DEFAULT.h }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false };
     else if (mode === "cloud") { const now = clNow(cl); g0 = { mode, cl: objEdit(cl, CLOUD_KEYS, now), s0: { x: now.x, y: now.y, w: now.w, h: now.h }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; if (cl.keys?.length) layoutClouds(); }
-    else { const st = subApi.cur(); g0 = { mode, s0: { x: st.x, y: st.y, size: st.size }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; }
+    else {   // у каждой выбранной строки — своё место и размер: двигаем все вместе, не собирая в одну точку
+      const st = subApi.cur(), base = P.subs?.style || {};
+      const each = targets().map((o) => { const v = normStyle({ ...base, ...o }); return { o, x: v.x, y: v.y, size: v.size }; });
+      g0 = { mode, s0: { x: st.x, y: st.y, size: st.size }, each, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false };
+    }
   });
   canvas.addEventListener("pointermove", (e) => {
     if (pickDrag && e.pointerId === pickDrag.id) { const r = canvas.getBoundingClientRect(); pickDrag.x1 = clamp((e.clientX - r.left) / r.width, 0, 1); pickDrag.y1 = clamp((e.clientY - r.top) / r.height, 0, 1); draw(); return; }
@@ -2400,9 +2459,13 @@ export async function openEditor(P, onExit) {
       else { const x = clamp(g0.s0.x + dx, 0, 1); c.x = Math.abs(x - 0.5) < 0.02 ? 0.5 : x; c.y = clamp(g0.s0.y + dy, 0, 1); }
     } else {
       if (!g0.moved) { if (!k && Math.hypot(dx * r.width, dy * r.height) < 5) return; g0.moved = true; pause(); begin(); }
-      const st = subApi.st();
-      if (k) st.size = clamp(g0.s0.size * k, 0.025, 0.2);
-      else if (subApi.scope() !== "word") { const x = clamp(g0.s0.x + dx, 0.05, 0.95); st.x = Math.abs(x - 0.5) < 0.02 ? 0.5 : x; st.y = clamp(g0.s0.y + dy, 0.05, 0.95); }
+      if (g0.each && g0.each.length > 1) {   // группа: каждая строка сдвигается и растёт от своего места
+        for (const e of g0.each) { if (k) e.o.size = clamp(e.size * k, 0.025, 0.2); else if (subApi.scope() !== "word") { e.o.x = clamp(e.x + dx, 0.02, 0.98); e.o.y = clamp(e.y + dy, 0.02, 0.98); } }
+      } else {
+        const st = subApi.st();
+        if (k) st.size = clamp(g0.s0.size * k, 0.025, 0.2);
+        else if (subApi.scope() !== "word") { const x = clamp(g0.s0.x + dx, 0.05, 0.95); st.x = Math.abs(x - 0.5) < 0.02 ? 0.5 : x; st.y = clamp(g0.s0.y + dy, 0.05, 0.95); }
+      }
     }
     draw();
   });
@@ -2428,10 +2491,10 @@ export async function openEditor(P, onExit) {
   // чего коснулась рамка: клипы, наложения, титры, звуки, эффекты, облака, субтитры. Shift/⌘ + щелчок — добавить или убрать
   // объект. Выделенные титры, наложения, звуки, эффекты и облака тянутся вместе (клипы и субтитры привязаны к видео и речи —
   // их не двигаем); Delete или корзина — удалить всё выделенное; Esc или щелчок по пустому месту — снять.
-  const KINDS = { ov: () => P.overlays, tx: () => P.texts, sn: () => P.sounds, fx: () => P.effects, cl: () => P.clouds };
-  const ITEMS = ".clip, .ov, .tx, .sn, .fx, .cl, .sub";
+  const KINDS = { ov: () => P.overlays, tx: () => P.texts, sn: () => P.sounds, fx: () => P.effects, cl: () => P.clouds, mk: () => P.masks };
+  const ITEMS = ".clip, .ov, .tx, .sn, .fx, .cl, .mk, .sub";
   const itemKey = (el) => {
-    for (const k of ["clip", "ov", "tx", "sn", "fx", "cl"]) if (el.classList.contains(k)) return k + ":" + el.dataset.id;
+    for (const k of ["clip", "ov", "tx", "sn", "fx", "cl", "mk"]) if (el.classList.contains(k)) return k + ":" + el.dataset.id;
     if (el.classList.contains("sub") && lines[+el.dataset.i]) return "sub:" + lineId(lines[+el.dataset.i]);
     return null;
   };
@@ -2456,7 +2519,7 @@ export async function openEditor(P, onExit) {
     const subs = [...msel].filter((k) => k.startsWith("sub:")).map((k) => k.slice(4));
     subSel = subs; subWord = null; subRowSel = null; if (subs.length) subAll = false;
     if (subs.length && subs.length === msel.size) { panel = "subs"; requestAnimationFrame(fit); } else if (panel && panel !== "subs") panel = null;
-    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); renderPanel(); syncBar(); markSel();
+    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); renderPanel(); syncBar(); markSel();
   }
   function removeMany() {
     if (msel.size < 1) return;
@@ -2469,18 +2532,20 @@ export async function openEditor(P, onExit) {
     for (const l of gone) P.words[l.key].splice(l.i0, l.i1 - l.i0 + 1);   // с конца — номера слов выше не сдвигаются
     const clipDel = ids("clip"); if (clipDel.size) P.clips = P.clips.filter((c) => !clipDel.has(c.id));
     const n = msel.size; msel.clear(); sel = null; clearObjSel(null); subSel = []; subWord = null; subRowSel = null;
-    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); seek(Math.min(t, total())); draw(); renderPanel(); syncBar(); markSel(); save();
+    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); seek(Math.min(t, total())); draw(); renderPanel(); syncBar(); markSel(); save();
     toast(`Удалено: ${n}. Вернуть — стрелка «Отменить» вверху`);
   }
+  inner.addEventListener("contextmenu", (e) => { if (e.target.closest(ITEMS)) e.preventDefault(); });   // Ctrl+щелчок на iPad — не меню
   inner.addEventListener("pointerdown", (e) => {
-    if (e.pointerType !== "mouse" || e.button) return;
+    const ctrlRight = e.button === 2 && e.ctrlKey;   // iPad/Mac: Ctrl + щелчок приходит как правая кнопка
+    if (e.pointerType !== "mouse" || (e.button && !ctrlRight)) return;
     const it = e.target.closest(ITEMS);
     if (it) {
       const k = itemKey(it); if (!k) return;
-      if (e.shiftKey || e.metaKey || e.ctrlKey) {   // добавить или убрать один объект
+      if (e.shiftKey || e.metaKey || e.ctrlKey) {   // добавить или убрать один объект (Ctrl, ⌘ или Shift + щелчок)
         if (!msel.size) { const cur = sel ? "clip:" + sel : txtSel ? "tx:" + txtSel : ovSel ? "ov:" + ovSel : sndSel ? "sn:" + sndSel : fxSel ? "fx:" + fxSel : cloudSel ? "cl:" + cloudSel : null; if (cur) msel.add(cur); }
         msel.has(k) ? msel.delete(k) : msel.add(k);
-        if (msel.size < 2) { msel.clear(); markSel(); return; }   // один — обычный выбор щелчком
+        if (msel.size < 2) { const one = [...msel][0]; msel.clear(); markSel(); if (ctrlRight && one) { e.preventDefault(); const el2 = [...inner.querySelectorAll(ITEMS)].find((x) => itemKey(x) === one); if (el2) el2.click(); } return; }   // один — обычный выбор
         e.preventDefault(); e.stopPropagation(); quiet();
         return afterSelect();
       }
@@ -2519,7 +2584,7 @@ export async function openEditor(P, onExit) {
   const mEnd = (e) => {
     if (gd && e.pointerId === gd.id) {
       const g = gd; gd = null;
-      if (g.moved) { quiet(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); syncOv(); syncSnd(); draw(); renderPanel(); save(); }
+      if (g.moved) { quiet(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); syncOv(); syncSnd(); draw(); renderPanel(); save(); }
       else { msel.clear(); markSel(); syncBar(); }   // просто щелчок по выделенному — выбрать только его (обычный щелчок дальше)
       return;
     }

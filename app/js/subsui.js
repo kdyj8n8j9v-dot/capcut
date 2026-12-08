@@ -4,7 +4,7 @@ import { settings } from "./store.js";
 import { cloud } from "./cloud.js";
 import { WORD_IN, FONTS, HAND_FONTS, SUB_DEFAULT, PRESETS, ANIM_IN, ANIM_OUT, ANIM_LOOP, HL, drawSubs } from "./subs.mjs";
 import { packFonts, useFont, fontReady, haveLocal } from "./fonts.js";
-import { favStar, favSort, easePicker } from "./fav.js";
+import { favStar, favSort, easePicker, favList, recentList, useRecent } from "./fav.js";
 
 // ——— цвет: #rrggbb ↔ тон, насыщенность, яркость
 function toHsv(hex) {
@@ -167,7 +167,11 @@ export function subsPanel(api) {
       slider("Сдвиг всех субтитров по времени", () => api.gst().shift || 0, (v) => { api.gst().shift = v; live(); }, { min: -0.5, max: 0.5, def: 0, show: (v) => (v > 0 ? "+" : "") + sec(v) }),
       h("button.btn.wide", { onclick: api.makeSubs, disabled: api.making }, "Распознать речь заново")];
   } else if (tab === 2) {     // ——— шрифт
-    const setFont = async (name) => { try { api.busy(true); await useFont(name); packLocal.add(name); change(() => st().font = name); } catch (e) { toast(e.message, 5000); rerender(); } finally { api.busy(false); } };
+    const setFont = async (name) => { try { api.busy(true); await useFont(name); packLocal.add(name); useRecent("font", name); change(() => st().font = name); } catch (e) { toast(e.message, 5000); rerender(); } finally { api.busy(false); } };
+    // сверху: шрифт, который стоит сейчас; ниже — избранные (★) и недавние, отдельными рядами
+    const fontBtn = (f) => h("button" + (cur.font === f ? ".on" : ""), { style: fontReady(f) || FONTS[f] ? { fontFamily: `"${f}"` } : {}, onclick: () => setFont(f) }, f === "Press Start 2P" ? "Press Start" : f, favStar("font", f, rerender));
+    const favF = favList("font").filter((f) => f !== cur.font), recF = recentList("font").filter((f) => f !== cur.font && !favF.includes(f)).slice(0, 6);
+    for (const f of [cur.font, ...favF, ...recF]) if (f && !fontReady(f)) useFont(f).then(rerender).catch(() => {});
     const loadPack = async (refresh) => { packErr = ""; try { packList = await packFonts(refresh); packLocal = await haveLocal(); } catch (e) { packErr = e.message; packList = packList || []; } rerender(); };
     if (!packList && !packErr && cloud.signedIn()) loadPack(false);
     const q = fontQuery.trim().toLowerCase(), shown = (packList || []).filter((f) => !q || f.name.toLowerCase().includes(q));
@@ -175,6 +179,9 @@ export function subsPanel(api) {
     const miss = Object.keys(FONTS).filter((f) => !fontReady(f));   // названия — своим же шрифтом: догрузить разом, перерисовать один раз
     if (miss.length) Promise.allSettled(miss.map(useFont)).then(rerender);
     body = [
+      h("div.sec", {}, h("span", {}, "Сейчас")), h("div.fonts.font-now", { "data-font-now": cur.font }, fontBtn(cur.font)),
+      favF.length ? [h("div.sec", {}, h("span", {}, "★ Избранные")), h("div.fonts.font-fav", {}, favF.map(fontBtn))] : null,
+      recF.length ? [h("div.sec", {}, h("span", {}, "Недавние")), h("div.fonts.font-recent", {}, recF.map(fontBtn))] : null,
       ...[["Печатные", (f) => !HAND_FONTS.has(f)], ["Рукописные", (f) => HAND_FONTS.has(f)]].flatMap(([title, ok]) => [h("div.sec", {}, h("span", {}, title)),
         h("div.fonts", {}, favSort("font", Object.keys(FONTS).filter(ok), (f) => f).map((f) => {
           return h("button" + (cur.font === f ? ".on" : ""), { style: { fontFamily: `"${f}"` }, onclick: () => setFont(f) }, f === "Press Start 2P" ? "Press Start" : f, favStar("font", f, rerender)); }))]),
