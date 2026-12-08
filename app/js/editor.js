@@ -579,7 +579,13 @@ export async function openEditor(P, onExit) {
   }
   const cvol = (c) => (!c ? 1 : c.mute || c.pitch === "mute" || c.freeze != null || c.reverse ? 0 : c.volume ?? 1);   // громкость клипа; у стоп-кадра и обратного хода в превью звука нет
   function setVolume() {
-    const c = playing ? P.clips[pi] : locate(t)?.clip, vol = P.volume * cvol(c);
+    const c = playing ? P.clips[pi] : locate(t)?.clip;
+    let vol = P.volume * cvol(c);
+    if (c && (c.fadeIn || c.fadeOut)) {   // плавное появление и затухание звука клипа
+      const i = P.clips.indexOf(c), loc = t - startOf(i), ln = len(c);
+      if (c.fadeIn > 0) vol *= clamp(loc / c.fadeIn, 0, 1);
+      if (c.fadeOut > 0) vol *= clamp((ln - loc) / c.fadeOut, 0, 1);
+    }
     const keep = !(c && c.pitch === "natural");   // «Натуральный» звук: высота меняется вместе со скоростью, как у плёнки
     for (const r of [...vids.values(), ...vids2.values()]) for (const m of [r.v, r.a]) if (m) { m.volume = clamp(vol, 0, 1); m.muted = vol <= 0; m.preservesPitch = keep; m.webkitPreservesPitch = keep; }
   }
@@ -655,6 +661,7 @@ export async function openEditor(P, onExit) {
   function tick(now) {
     if (!playing || !alive) return;
     const c = P.clips[pi], rec = c && vids.get(c.media), dt = (now - lastTick) / 1000; lastTick = now;
+    if (c && (c.fadeIn || c.fadeOut)) setVolume();
     if (!c) return pause();
     let local;
     // Главное — само видео со звуком: оно играет подряд и во время воспроизведения НИКОГДА не перематывается
@@ -2315,7 +2322,9 @@ export async function openEditor(P, onExit) {
       if (!c) return side.replaceChildren(head("Громкость"), h("p.muted", {}, "Добавьте видео."));
       const pct = (v) => Math.round(v * 100) + " %";
       side.replaceChildren(head("Громкость клипа", (c.volume ?? 1) !== 1 || c.mute ? () => { begin(); delete c.volume; delete c.mute; setVolume(); renderPanel(); save(); } : null),
-        h("div.sliders", {}, slider("Громкость", () => c.volume ?? 1, (v) => { c.volume = v; delete c.mute; setVolume(); }, { min: 0, max: 2, def: 1, show: pct })),
+        h("div.sliders", {}, slider("Громкость", () => c.volume ?? 1, (v) => { c.volume = v; delete c.mute; setVolume(); }, { min: 0, max: 2, def: 1, show: pct }),
+          slider("Плавное появление", () => c.fadeIn || 0, (v) => { if (v > 0) c.fadeIn = v; else delete c.fadeIn; setVolume(); }, { min: 0, max: Math.min(5, len(c) / 2), step: 0.1, def: 0, show: (v) => (v ? v.toFixed(1).replace(".", ",") + " с" : "нет") }),
+          slider("Плавное затухание", () => c.fadeOut || 0, (v) => { if (v > 0) c.fadeOut = v; else delete c.fadeOut; setVolume(); }, { min: 0, max: Math.min(5, len(c) / 2), step: 0.1, def: 0, show: (v) => (v ? v.toFixed(1).replace(".", ",") + " с" : "нет") })),
         h("button.check" + (c.mute ? ".on" : ""), { onclick: () => { begin(); c.mute = !c.mute; if (!c.mute) delete c.mute; setVolume(); renderPanel(); save(); } }, h("i", {}, c.mute ? icon("check", 14) : null), "Без звука"),
         h("button.btn.wide", { onclick: () => { begin(); for (const x of P.clips) { if (c.mute) x.mute = true; else delete x.mute; if ((c.volume ?? 1) !== 1) x.volume = c.volume; else delete x.volume; } setVolume(); layout(); save(); toast("Так же — у всех клипов"); } }, "Так же у всех клипов"),
         h("p.hint", {}, "Только этот клип. Громче 100 % слышно в готовом видео. Общая громкость видео, музыка и голос — во вкладке «Звук»."));

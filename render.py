@@ -398,6 +398,8 @@ def build_audio(project, out_wav):
         natural = s.get("pitch") == "natural"   # «как плёнка»: быстрее — выше, медленнее — ниже (без сохранения тона)
         tempo = (lambda v: f"asetrate={48000 * v:.3f},aresample=48000") if natural else atempo
         rev = ",areverse" if s.get("reverse") else ""
+        fi = min(d, max(FADE, float(s.get("fadeIn") or 0)))   # плавное появление и затухание звука клипа (app «Громкость»)
+        fo = min(d, max(FADE, float(s.get("fadeOut") or 0)))
         if s.get("freeze") is not None or not has_audio(path):   # стоп-кадр или съёмка без звука — тишина той же длины
             parts.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{d:.6f},{fmt}[a{i}]")
         elif s.get("map"):   # speed curve: short pieces, each at its own tempo, joined
@@ -412,11 +414,11 @@ def build_audio(project, out_wav):
                 parts.append(f"[{i}:a]atrim={s['in'] + s0:.6f}:{s['in'] + s1:.6f},asetpts=PTS-STARTPTS,{fmt},{tempo(tp)}[c{i}_{j}]")
                 pieces.append(f"[c{i}_{j}]")
             parts.append("".join(pieces) + f"concat=n={len(pieces)}:v=0:a=1,atrim=0:{d:.6f},apad=whole_dur={d:.6f},"
-                         f"afade=t=in:d={FADE},afade=t=out:st={max(0, d - FADE):.6f}:d={FADE},volume={vol:.4f}[a{i}]")
+                         f"afade=t=in:d={fi:.6f},afade=t=out:st={max(0, d - fo):.6f}:d={fo:.6f},volume={vol:.4f}[a{i}]")
         else:
             parts.append(f"[{i}:a]atrim={s['in']:.6f}:{s['out']:.6f},asetpts=PTS-STARTPTS,{fmt}{rev},"
                          + (tempo(spd(s)) + "," if spd(s) != 1 else "") +
-                         f"afade=t=in:d={FADE},afade=t=out:st={max(0, d - FADE):.6f}:d={FADE},volume={vol:.4f}[a{i}]")
+                         f"afade=t=in:d={fi:.6f},afade=t=out:st={max(0, d - fo):.6f}:d={fo:.6f},volume={vol:.4f}[a{i}]")
     # takes joined one by one: a dissolve (xfade) crossfades the sound over its length, a plain cut just follows
     chain = "[a0]"
     for i in range(1, len(segs)):
