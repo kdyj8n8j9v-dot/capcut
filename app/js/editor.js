@@ -165,10 +165,11 @@ export async function openEditor(P, onExit) {
   const tool = (id, ic, label, fn) => h("button.tool", { "data-tool": id, onclick: fn }, icon(ic), h("span", {}, label));
   // нижняя строка как в CapCut: без выбора — что добавить в ролик; выбран клип — всё, что можно сделать с ним
   const tools = h("nav.tools", {},
-    tool("pilot", "spark", "Помощник", () => openPanel("pilot")), tool("quick", "magic", "Быстро", () => openPanel("quick")), tool("media", "plus", "Медиа", addMedia), tool("clip", "crop", "Клип", pickClip),
+    // группы: сделать за меня | добавить в ролик | обработать
+    tool("pilot", "spark", "Помощник", () => openPanel("pilot")), tool("quick", "magic", "Быстро", () => openPanel("quick")), h("i.tsep"), tool("media", "plus", "Медиа", addMedia), tool("clip", "crop", "Клип", pickClip),
     // одно касание — сразу дело: «Текст» ставит текст здесь, «Наложение» — выбор файла; править старое — нажать на него на дорожке
     tool("text", "type", "Текст", addText), tool("subs", "text", "Субтитры", () => openPanel("subs")), tool("sound", "sound", "Звук", () => openPanel("sound")),
-    tool("overlay", "layers", "Наложение", pickOverlay), tool("fx", "fx", "Эффекты", () => { const back = panel === "fx" && fxSel; fxSel = null; layoutFx(); if (back) { renderPanel(); syncBar(); } else openPanel("fx"); }),
+    tool("overlay", "layers", "Наложение", pickOverlay), h("i.tsep"), tool("fx", "fx", "Эффекты", () => { const back = panel === "fx" && fxSel; fxSel = null; layoutFx(); if (back) { renderPanel(); syncBar(); } else openPanel("fx"); }),
     tool("mask", "mask", "Маска", () => { maskSel = null; layoutMasks(); openPanel("mask"); }),
     tool("color", "color", "Цвет", () => { colorScope = 0; openPanel("color"); }));
   const clipBar = h("nav.tools.clipbar", { hidden: true },
@@ -1951,7 +1952,7 @@ export async function openEditor(P, onExit) {
     side.hidden = !panel;
     ed.classList.toggle("with-panel", !!panel);
     ed.dataset.panel = panel || "";   // выделение показываем только у того, что сейчас настраивается
-    ed.classList.toggle("tall", panel === "subs" && !!P.subs);
+    ed.classList.toggle("tall", (panel === "subs" && !!P.subs) || (panel === "fx" && (!fxSel || fxReplace)) || panel === "pilot");
     requestAnimationFrame(autoTl);
     if (!panel) return side.replaceChildren();
     // «Копия» и «Удалить» выбранного объекта — в его строке внизу и корзиной у ▶ (одно место на всё)
@@ -2071,7 +2072,7 @@ export async function openEditor(P, onExit) {
       const f = P.effects.find((x) => x.id === fxSel);
       const all = [...EFFECTS, ["cloud", "Облако"]];   // облако — без группы, отдельным рядом «Под текст»
       if (!f) return side.replaceChildren(head("Эффекты"),
-        h("p.hint", {}, "Нажмите — эффект встанет с места линии и сразу покажется. На дорожке его можно двигать и растягивать за края."),
+        h("p.hint.fx-hint", {}, "Нажмите — эффект встанет с места линии и сразу покажется. На дорожке его можно двигать и растягивать за края."),
         fxTiles(all, null, (k) => (k === "cloud" ? addCloud() : addFx(k))),
         h("p.hint", {}, "Облако — мягкое затемнение под текстом, чтобы он читался на любом фоне."));
       const ch = (fn) => { begin(); fn(); layoutFx(); draw(); renderPanel(); save(); };
