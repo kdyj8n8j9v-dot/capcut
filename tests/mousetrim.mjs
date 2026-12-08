@@ -66,6 +66,29 @@ const le0 = await ed(() => window.__ed.lines[0].end);
 await page.locator(".sub").first().scrollIntoViewIfNeeded();
 await pull(".sub", "r", 50);
 ok(await ed(() => window.__ed.lines[0].end) > le0 + 0.1 && !(await page.locator(".sub.one").count()), `субтитры: край строки мышью без выбора (${le0.toFixed(2)} → ${(await ed(() => window.__ed.lines[0].end)).toFixed(2)} с)`);
+// нажатие на субтитр — выбран только он; нажатие на другой — только другой
+await page.locator(".sub").nth(0).click(); await page.waitForTimeout(150);
+await page.locator(".sub").nth(1).click(); await page.waitForTimeout(150);
+ok(await ed(() => window.__ed.subApi.selLines().length) === 1 && await page.locator(".sub.sel").count() === 1, "щелчок по другому субтитру — выбран только он");
+// галочка «ЗАГЛАВНЫЕ БУКВЫ» (вкладка «Шрифт»)
+await ed(() => window.__ed.subApi.setAll(true)); await page.waitForTimeout(150);
+await page.click(".panel .tabs >> text=Шрифт"); await page.click("[data-case=upper]"); await page.waitForTimeout(150);
+const up = await ed(() => window.__ed.P.subs.style.case === "upper" && window.__ed.lines[0].words[0].text === window.__ed.lines[0].words[0].text.toUpperCase());
+await page.click("[data-case=upper]"); await page.waitForTimeout(150);
+ok(up && await ed(() => window.__ed.P.subs.style.case) === "none", "галочка «ЗАГЛАВНЫЕ БУКВЫ»: ставится — заглавные, снимается — обычные");
+await page.click(".panel-head >> text=Готово").catch(() => {});
+// Ctrl + колесо — приблизить/отдалить дорожку
+{
+  const w0 = await ed(() => document.querySelector(".tl-inner").scrollWidth), b = await page.locator(".tl").boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.keyboard.down("Control"); for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -100); await page.keyboard.up("Control"); await page.waitForTimeout(200);
+  const w1 = await ed(() => document.querySelector(".tl-inner").scrollWidth);
+  await page.keyboard.down("Control"); for (let i = 0; i < 5; i++) await page.mouse.wheel(0, 100); await page.keyboard.up("Control"); await page.waitForTimeout(200);
+  const w2 = await ed(() => document.querySelector(".tl-inner").scrollWidth);
+  ok(w1 > w0 * 1.3 && w2 < w1 * 0.8, `Ctrl + колесо: приближает (${w0} → ${w1}) и отдаляет (→ ${w2})`);
+}
+// шаг назад / вперёд у ▶
+ok(await page.locator('.acts [data-tool=undo]').isVisible() && await page.locator('.acts [data-tool=redo]').isVisible(), "у ▶ есть «Шаг назад» и «Шаг вперёд»");
 // выделение рамкой: два титра и строка субтитров
 await ed(() => { window.__ed.seek(4.2); window.__ed.addText(); const [a, b] = window.__ed.P.texts; a.start = 0.6; a.end = 2; b.start = 3; b.end = 4.5; a.layer = b.layer = 0; window.__ed.layoutTexts(); });
 await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click(); await page.waitForTimeout(250);

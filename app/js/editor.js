@@ -97,7 +97,7 @@ export async function openEditor(P, onExit) {
       if (dirty && !(await ask("В облаке новая версия проекта", (r.by === "claude" ? "Её прислал чат «Монтаж»." : "Она сохранена с другого вашего устройства.") + " Загрузить её? Ваши последние правки на этом устройстве заменятся.", "Загрузить", false))) return;
       for (const k of Object.keys(P)) delete P[k];
       Object.assign(P, r); P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= [];
-      dirty = false; undo.length = redo.length = 0; sel = null; cloudSel = null; subSel = []; subAll = true; subWord = null;
+      dirty = false; undo.length = redo.length = 0; sel = null; cloudSel = null; subSel = []; subAll = true; subWord = null; subRowSel = null;
       await db.put("projects", P); titleBtn.textContent = P.name;
       pause(); await loadAll(); fit(); renderPanel(); syncBar(); seek(Math.min(t, total()));
       toast(r.by === "claude" ? "Проект обновлён: чат «Монтаж» прислал новую версию" : "Проект обновлён с другого устройства", 4000);
@@ -155,6 +155,8 @@ export async function openEditor(P, onExit) {
   const fmtBtn = h("button.chip", { onclick: pickFormat, "aria-label": "Формат" }, P.format);
   const undoBtn = h("button.round", { onclick: () => restore(undo, redo), "aria-label": "Отменить" }, icon("undo", 20));
   const redoBtn = h("button.round", { onclick: () => restore(redo, undo), "aria-label": "Вернуть" }, icon("redo", 20));
+  const undoBtn2 = h("button.round.act", { "data-tool": "undo", onclick: () => restore(undo, redo), "aria-label": "Шаг назад" }, icon("undo", 20));
+  const redoBtn2 = h("button.round.act", { "data-tool": "redo", onclick: () => restore(redo, undo), "aria-label": "Шаг вперёд" }, icon("redo", 20));
   const tool = (id, ic, label, fn) => h("button.tool", { "data-tool": id, onclick: fn }, icon(ic), h("span", {}, label));
   // нижняя строка как в CapCut: без выбора — что добавить в ролик; выбран клип — всё, что можно сделать с ним
   const tools = h("nav.tools", {},
@@ -183,7 +185,9 @@ export async function openEditor(P, onExit) {
   const acts = h("div.acts", {}, h("button.round.act", { "data-tool": "split", onclick: split, "aria-label": "Разрезать" }, icon("split", 20)), h("button.round.act.act-del", { "data-tool": "delete", onclick: remove, "aria-label": "Удалить" }, icon("trash", 18)),
     // ключевые кадры кадра клипа под линией: поставить / убрать ключ здесь
     h("button.round.act", { "data-tool": "key-add", onclick: () => keyHere(true), "aria-label": "Поставить ключ" }, icon("keyplus", 20)),
-    h("button.round.act", { "data-tool": "key-del", onclick: () => keyHere(false), "aria-label": "Убрать ключ" }, icon("keyminus", 20)));
+    h("button.round.act", { "data-tool": "key-del", onclick: () => keyHere(false), "aria-label": "Убрать ключ" }, icon("keyminus", 20)),
+    // шаг назад / вперёд — под рукой у дорожки (те же, что вверху)
+    undoBtn2, redoBtn2);
   const ed = h("div.ed", {},
     h("header.bar", {},
       h("button.link", { onclick: exit }, icon("back", 20), "Проекты"), titleBtn,
@@ -197,7 +201,7 @@ export async function openEditor(P, onExit) {
   root.replaceChildren(ed);
 
   function syncBar() {
-    undoBtn.disabled = !undo.length; redoBtn.disabled = !redo.length;
+    undoBtn.disabled = undoBtn2.disabled = !undo.length; redoBtn.disabled = redoBtn2.disabled = !redo.length;
     const none = !P.clips.length;
     empty.hidden = !none; canvas.hidden = over.hidden = guideBtn.hidden = fullBtn.hidden = none;
     fsPlay.replaceChildren(icon(playing ? "pause" : "play", 22)); fsUpd();
@@ -630,14 +634,15 @@ export async function openEditor(P, onExit) {
   function loadFont(name) { useFont(name).then(draw).catch(() => {}); }
   // что меняем: все субтитры, выбранные строки или одно слово
   let subAll = true, subSel = [], subWord = null, lastPick = null;
+  let subRowSel = null;   // правится стиль ряда субтитра (его первое слово: { key, idx })
   const lineId = (l) => l.key + ":" + l.i0;
   const isSel = (l) => subSel.includes(lineId(l));
   const selLines = () => lines.filter(isSel);
   function relines() {
     lines = P.subs ? buildLines(P.clips, P.words, P.subs.style) : [];
     subSel = subSel.filter((id) => lines.some((l) => lineId(l) === id));
-    if (subWord && !(selLines().length === 1 && subWord.idx >= selLines()[0].i0 && subWord.idx <= selLines()[0].i1 && subWord.key === selLines()[0].key)) subWord = null;
-    if (P.subs) for (const f of new Set([subStyle().font, ...lines.flatMap((l) => [l.style?.font, ...l.words.map((w) => w.style?.font)])])) if (f) loadFont(f);
+    if (subWord && !(selLines().length === 1 && subWord.idx >= selLines()[0].i0 && subWord.idx <= selLines()[0].i1 && subWord.key === selLines()[0].key)) subWord = null; subRowSel = null;
+    if (P.subs) for (const f of new Set([subStyle().font, ...lines.flatMap((l) => [l.style?.font, ...l.words.flatMap((w) => [w.style?.font, w.rs?.font])])])) if (f) loadFont(f);
     subRow.style.width = total() * pps + "px";
     subRow.hidden = !lines.length;
     subRow.classList.toggle("off", !P.subs?.on);
@@ -991,8 +996,8 @@ export async function openEditor(P, onExit) {
   function pickLine(i, e) {
     const l = lines[i]; if (!l) return;
     if (e && e.shiftKey && lastPick != null) { const [a, b] = [Math.min(lastPick, i), Math.max(lastPick, i)]; subSel = [...new Set([...subSel, ...lines.slice(a, b + 1).map(lineId)])]; }
-    else subSel = isSel(l) ? subSel.filter((id) => id !== lineId(l)) : [...subSel, lineId(l)];
-    lastPick = i; subWord = null; subAll = !subSel.length && subAll;
+    else subSel = isSel(l) && subSel.length === 1 ? [] : [lineId(l)];   // нажатие — выбрать только этот (несколько — рамкой или Shift)
+    lastPick = i; subWord = null; subRowSel = null; subAll = !subSel.length && subAll;
     if (subSel.length) subAll = false;
     pause(); if (isSel(l)) seek(l.start + Math.min(0.3, (l.end - l.start) / 2));
     if (panel !== "subs") { panel = "subs"; requestAnimationFrame(fit); }
@@ -1033,7 +1038,7 @@ export async function openEditor(P, onExit) {
     const was = lasso; lasso = null;
     if (!was.on) return;
     subSel = [...subRow.querySelectorAll(".sub.sel")].map((c) => lineId(lines[+c.dataset.i]));
-    subAll = !subSel.length; subWord = null;
+    subAll = !subSel.length; subWord = null; subRowSel = null;
     subRow.dataset.lasso = "1"; setTimeout(() => delete subRow.dataset.lasso, 60);
     if (panel !== "subs") { panel = "subs"; requestAnimationFrame(fit); }
     relines(); renderPanel(); syncBar();
@@ -1050,18 +1055,25 @@ export async function openEditor(P, onExit) {
   // куда записываются изменения: общий стиль, свои настройки выбранных строк (у первого слова строки) или одного слова
   const targets = () => {
     if (subAll || !P.subs) return [P.subs.style ||= {}];
+    if (subRowSel) return [(P.words[subRowSel.key][subRowSel.idx].rs ||= {})];
     if (subWord) return [(P.words[subWord.key][subWord.idx].ws ||= {})];
     return selLines().map((l) => (P.words[l.key][l.i0].ls ||= {}));
   };
   const subApi = {
     P, lines: () => lines, begin, seek, playLine,
     get all() { return subAll; }, get word() { return subWord; }, selLines,
-    scope: () => (subAll ? "all" : subWord ? "word" : "lines"),
-    setAll(v) { subAll = v; subWord = null; if (!v && !subSel.length) { const l = lines.find((x) => t >= x.start && t < x.end) || lines.find((x) => x.start >= t) || lines[0]; if (l) subSel = [lineId(l)]; } if (v) subSel = []; relines(); renderPanel(); },
-    setWord(idx) { const l = selLines()[0]; subWord = idx == null || !l ? null : { key: l.key, idx }; renderPanel(); },
-    clearSel() { subSel = []; subWord = null; relines(); renderPanel(); },
+    scope: () => (subAll ? "all" : subRowSel ? "row" : subWord ? "word" : "lines"),
+    // ряды внутри субтитра: rb — после слова новый ряд; стиль ряда (rs) — у его первого слова
+    get row() { return subRowSel; },
+    rowOf(key, idx) { const src = P.words[key], l = selLines()[0]; if (!l) return null; let a = l.i0; for (let k = l.i0; k < idx; k++) if (src[k].rb) a = k + 1; return a > l.i0 ? { key, idx: a } : null; },
+    setRow(r) { subRowSel = r; renderPanel(); },
+    toggleRowBreak(key, idx) { const src = P.words[key]; if (!src[idx - 1]) return; begin(); if (src[idx - 1].rb) { delete src[idx - 1].rb; delete src[idx].rs; } else { src[idx - 1].rb = true; delete src[idx - 1].br; } subRowSel = null; relines(); draw(); renderPanel(); save(); },
+    setAll(v) { subAll = v; subWord = null; subRowSel = null; if (!v && !subSel.length) { const l = lines.find((x) => t >= x.start && t < x.end) || lines.find((x) => x.start >= t) || lines[0]; if (l) subSel = [lineId(l)]; } if (v) subSel = []; relines(); renderPanel(); },
+    setWord(idx) { const l = selLines()[0]; subWord = idx == null || !l ? null : { key: l.key, idx }; subRowSel = null; renderPanel(); },
+    clearSel() { subSel = []; subWord = null; subRowSel = null; relines(); renderPanel(); },
     // настройки, которые сейчас видит панель
-    cur: () => { const l = !subAll && selLines()[0]; const w = l && subWord && P.words[subWord.key][subWord.idx]; return normStyle({ ...(P.subs?.style || {}), ...((l && l.style) || {}), ...((w && w.ws) || {}) }); },
+    cur: () => { const l = !subAll && selLines()[0]; const w = l && subWord && P.words[subWord.key][subWord.idx], r = l && subRowSel && P.words[subRowSel.key][subRowSel.idx];
+      return normStyle({ ...(P.subs?.style || {}), ...((l && l.style) || {}), ...((r && r.rs) || {}), ...((!r && w && w.ws) || {}) }); },
     st: () => new Proxy({}, { set: (_, k, v) => { for (const o of targets()) o[k] = v; return true; }, get: (_, k) => subApi.cur()[k] }),
     gst: () => (P.subs.style ||= {}),
     applyStyle(v) {
@@ -1229,7 +1241,22 @@ export async function openEditor(P, onExit) {
     } else if (drag) e.preventDefault();
   }, { passive: false });
   scroll.addEventListener("touchend", () => { pinch = null; }, { passive: true });
-  scroll.addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15); } }, { passive: false });
+  // Ctrl (или ⌘) + колесо мыши — приблизить/отдалить дорожку; Shift + колесо — листать (это делает сам браузер).
+  // На iPad Safari может не передать Ctrl в событии колеса — поэтому помним, что Ctrl зажат, по клавиатуре.
+  let ctrlHeld = false;
+  const kd = (e) => { if (e.key === "Control" || e.key === "Meta") ctrlHeld = true; }, ku = (e) => { if (e.key === "Control" || e.key === "Meta") ctrlHeld = false; };
+  document.addEventListener("keydown", kd); document.addEventListener("keyup", ku); window.addEventListener("blur", () => { ctrlHeld = false; });
+  const wheelZoom = (e) => {
+    if (!(e.ctrlKey || e.metaKey || ctrlHeld)) return;
+    e.preventDefault(); e.stopPropagation();
+    const d = e.deltaY || e.deltaX; if (!d) return;
+    zoom(Math.exp(-clamp(d * (e.deltaMode === 1 ? 16 : 1), -120, 120) * 0.004));   // плавно: колесо со щелчками и трекпад
+  };
+  ed.addEventListener("wheel", (e) => { if (e.target.closest && e.target.closest(".tl")) wheelZoom(e); }, { passive: false, capture: true });
+  // щипок двумя пальцами на трекпаде iPad/Mac (Safari шлёт «gesture»-события) — тоже масштаб дорожки
+  let gsc = 1;
+  scroll.addEventListener("gesturestart", (e) => { e.preventDefault(); gsc = 1; }, { passive: false });
+  scroll.addEventListener("gesturechange", (e) => { e.preventDefault(); if (e.scale > 0) { zoom(e.scale / gsc); gsc = e.scale; } }, { passive: false });
 
   // касания клипов: выбор, края (обрезка), долгое нажатие (перестановка)
   let drag = null, press = null;
@@ -2272,7 +2299,7 @@ export async function openEditor(P, onExit) {
     }
     clearObjSel(null); sel = null;
     const subs = [...msel].filter((k) => k.startsWith("sub:")).map((k) => k.slice(4));
-    subSel = subs; subWord = null; if (subs.length) subAll = false;
+    subSel = subs; subWord = null; subRowSel = null; if (subs.length) subAll = false;
     if (subs.length && subs.length === msel.size) { panel = "subs"; requestAnimationFrame(fit); } else if (panel && panel !== "subs") panel = null;
     relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); renderPanel(); syncBar(); markSel();
   }
@@ -2286,7 +2313,7 @@ export async function openEditor(P, onExit) {
     const subDel = ids("sub"), gone = lines.filter((l) => subDel.has(lineId(l))).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : b.i0 - a.i0));
     for (const l of gone) P.words[l.key].splice(l.i0, l.i1 - l.i0 + 1);   // с конца — номера слов выше не сдвигаются
     const clipDel = ids("clip"); if (clipDel.size) P.clips = P.clips.filter((c) => !clipDel.has(c.id));
-    const n = msel.size; msel.clear(); sel = null; clearObjSel(null); subSel = []; subWord = null;
+    const n = msel.size; msel.clear(); sel = null; clearObjSel(null); subSel = []; subWord = null; subRowSel = null;
     relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); seek(Math.min(t, total())); draw(); renderPanel(); syncBar(); markSel(); save();
     toast(`Удалено: ${n}. Вернуть — стрелка «Отменить» вверху`);
   }
@@ -2353,6 +2380,8 @@ export async function openEditor(P, onExit) {
     if (e.code === "Space") { e.preventDefault(); toggle(); }
     else if (e.key === "Backspace" || e.key === "Delete") remove();
     else if (e.key === "Escape" && msel.size) { msel.clear(); markSel(); syncBar(); }
+    else if ((e.metaKey || e.ctrlKey) && (e.key === "=" || e.key === "+")) { e.preventDefault(); zoom(1.25); }
+    else if ((e.metaKey || e.ctrlKey) && e.key === "-") { e.preventDefault(); zoom(1 / 1.25); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? restore(redo, undo) : restore(undo, redo); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); split(); }
   };
@@ -2385,7 +2414,7 @@ export async function openEditor(P, onExit) {
     document.removeEventListener("fullscreenchange", onFsChange); document.removeEventListener("webkitfullscreenchange", onFsChange);
     pause(); clearTimeout(saveT); clearTimeout(pushT); clearInterval(remoteTimer);
     if (dirty && cloud.signedIn()) pushProject({ ...P, updated: Date.now() }).catch(() => {});
-    alive = false; ro.disconnect(); offMedia(); document.removeEventListener("keydown", onKey);
+    alive = false; ro.disconnect(); offMedia(); document.removeEventListener("keydown", onKey); document.removeEventListener("keydown", kd); document.removeEventListener("keyup", ku);
     for (const r of vids.values()) { r.v.src = ""; r.v.remove(); }
     for (const r of ovVids.values()) if (r.v) { r.v.src = ""; r.v.remove(); }
     for (const r of vids2.values()) { r.v.src = ""; r.v.remove(); }

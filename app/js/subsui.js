@@ -2,7 +2,7 @@
 import { h, icon, sheet, toast, askText, ask, fmtTime, clamp } from "./ui.js";
 import { settings } from "./store.js";
 import { cloud } from "./cloud.js";
-import { FONTS, HAND_FONTS, SUB_DEFAULT, PRESETS, ANIM_IN, ANIM_OUT, ANIM_LOOP, HL, drawSubs } from "./subs.mjs";
+import { WORD_IN, FONTS, HAND_FONTS, SUB_DEFAULT, PRESETS, ANIM_IN, ANIM_OUT, ANIM_LOOP, HL, drawSubs } from "./subs.mjs";
 import { packFonts, useFont, fontReady, haveLocal } from "./fonts.js";
 import { favStar, favSort, easePicker } from "./fav.js";
 
@@ -65,7 +65,7 @@ let wordsOpen = false, tab = 0, colorTab = 0, animTab = 0, fontQuery = "", packL
 // api: { P, cur, st, lines, change(fn), live(), begin, slider, head, rerender, seek, playLine, makeSubs, making, toastErr }
 export function subsPanel(api) {
   const { P, change, live, begin, slider, head, rerender } = api, cur = api.cur(), st = api.st;
-  const lines = api.lines(), scope = api.scope(), wordMode = scope === "word";
+  const lines = api.lines(), scope = api.scope(), wordMode = scope === "word", rowMode = scope === "row";
   const GATE = ["cloud", "stroke", "bg", "shadow", "glow"];   // ползунки, которые открывают дополнительные настройки
   const sl = (label, key, min, max, show, step) => {
     const el = slider(label, () => api.cur()[key], (v) => { st()[key] = v; live(); }, { min, max, step, def: SUB_DEFAULT[key], show });
@@ -179,10 +179,17 @@ export function subsPanel(api) {
           shown.length > 60 && h("p.hint", {}, `Показаны первые 60 из ${shown.length}. Уточните поиск.`),
           h("p.hint", {}, "Серые ещё не скачаны: нажмите — шрифт загрузится и применится. Если вместо русских букв другой шрифт, значит в этом шрифте нет кириллицы.")],
       sl("Размер", "size", 0.025, 0.2, (v) => Math.round(v * 1000)),
+      // ЗАГЛАВНЫЕ одной галочкой: стоит — все буквы заглавные, снята — обычные (как написано: строчные, заглавные только где надо)
+      !wordMode && h("button.check" + (cur.case === "upper" ? ".on" : ""), { "data-case": "upper", onclick: () => change(() => st().case = cur.case === "upper" ? "none" : "upper") },
+        h("i", {}, cur.case === "upper" ? icon("check", 14) : null), "ЗАГЛАВНЫЕ БУКВЫ"),
       wordMode && toggle("Наклон (курсив)", "italic"),
       !wordMode && [sl("Ширина букв", "sx", 0.4, 2.5, pct), sl("Высота букв", "sy", 0.4, 3, pct),
       sl("Между буквами", "ls", -0.08, 0.6, pct), sl("Между словами", "ws", -0.25, 1.5, pct), sl("Между строками", "lh", 0.7, 3, pct),
       sl("Ширина текста на экране", "wrap", 0.3, 1, pct),
+      api.selLines().some((l) => l.words.some((w) => w.rb)) && !rowMode && [h("div.sl-top.strong", {}, "Ряды субтитра"),
+        sl("Между рядами", "rowGap", -0.5, 2, pct),
+        seg([["bottom", "Низ блока на месте"], ["center", "По центру"]], cur.anchor, (k) => change(() => st().anchor = k), false),
+        seg([["speech", "Ряд — когда звучит"], ["together", "Все ряды сразу"]], cur.rowsAt, (k) => change(() => st().rowsAt = k), false)],
       seg([["left", "Влево"], ["center", "По центру"], ["right", "Вправо"]], cur.align, (k) => change(() => st().align = k), false),
       toggle("Наклон (курсив)", "italic"),
       h("p.hint", {}, "Положение: двигайте субтитры пальцем прямо на видео, двумя пальцами — размер."),
@@ -202,22 +209,26 @@ export function subsPanel(api) {
     const parts = [["in", "Появление"], ["out", "Исчезание"], ["loop", "В кадре"], ["hl", "Слова"]];
     const k = parts[animTab][0], pick = (key) => (v) => { change(() => st()[key] = v); api.playLine(); };
     body = [seg(parts, k, (x) => { animTab = parts.findIndex((p) => p[0] === x); rerender(); }),
-      k === "in" ? [animTiles(ANIM_IN, cur.in, pick("in"), "in"), cur.in !== "none" && [sl("Длительность", "inDur", 0.05, 1.5, sec), ...easePicker(cur.inEase, pick("inEase"))]]
+      k === "in" ? [animTiles(ANIM_IN, cur.in, pick("in"), "in"), cur.in !== "none" && [sl("Длительность", "inDur", 0.05, 1.5, sec), ...easePicker(cur.inEase, pick("inEase")),
+          ["up", "down", "left", "right", "drop"].includes(cur.in) && sl("Дистанция", "inDist", 0.05, 3, pct)]]
       : k === "out" ? [animTiles(ANIM_OUT, cur.out, pick("out"), "out"), cur.out !== "none" && [sl("Длительность", "outDur", 0.05, 1.5, sec), ...easePicker(cur.outEase, pick("outEase"))]]
       : k === "loop" ? [animTiles(ANIM_LOOP, cur.loop, pick("loop"), "loop"), h("p.hint", {}, "Движение, которое идёт всё время, пока строка на экране.")]
       : [h("p.hint", {}, "Как выделяется слово, которое сейчас звучит."), animTiles(HL, cur.hl, pick("hl"), "hl"),
         cur.hl !== "none" && [h("div.sl-top", {}, "Цвет звучащего слова"), picker("hlColor")],
         toggle("Слова появляются по одному", "reveal"), toggle("Ещё не сказанные — бледные", "dim"),
+        h("div.sl-top", {}, "Каждое слово появляется, когда звучит"), seg(WORD_IN, cur.wordIn, pick("wordIn")),
+        cur.wordIn !== "none" && [sl("Длительность появления слова", "wordInDur", 0.05, 1.5, sec), ["up", "down", "left", "right"].includes(cur.wordIn) && sl("Дистанция", "wordInDist", 0.05, 2, pct)],
         h("div.sl-top", {}, "Цвет ключевых слов"), h("p.hint", {}, "Ключевое слово отмечается так: вкладка «Текст» → нажать на строку → нажать на слово."), picker("emColor")]];
   }
   const TABS = ["Стили", "Текст", "Шрифт", "Цвет", "Анимация"];
-  const allowed = api.kind === "text" ? [0, 2, 3, 4] : wordMode ? [2, 3] : [0, 1, 2, 3, 4];
+  const allowed = api.kind === "text" ? [0, 2, 3, 4] : wordMode ? [2, 3] : rowMode ? [0, 2, 3, 4] : [0, 1, 2, 3, 4];
   if (!allowed.includes(tab)) { tab = allowed[0]; return subsPanel(api); }
   // ——— что меняем: все субтитры, выбранные или одно слово
   const sel = api.selLines(), one = sel.length === 1 ? sel[0] : null;
   const own = sel.some((l) => l.style || l.words.some((w) => w.style));
   const cut = (x) => (x.length > 26 ? x.slice(0, 25) + "…" : x);
-  const info = !sel.length ? "Нажмите на субтитр на дорожке внизу" : wordMode ? `Слово: «${cut(P.words[api.word.key][api.word.idx].text)}»` : one ? `Выбрано: «${cut(one.raw)}»` : `Выбрано субтитров: ${sel.length}`;
+  const rowInfo = () => { const r = api.row, src = P.words[r.key]; const ws = []; for (let k = r.idx; k < src.length; k++) { ws.push(src[k].text); if (src[k].rb) break; } return ws.join(" "); };
+  const info = !sel.length ? "Нажмите на субтитр на дорожке внизу" : rowMode ? `Ряд: «${cut(rowInfo())}»` : wordMode ? `Слово: «${cut(P.words[api.word.key][api.word.idx].text)}»` : one ? `Выбрано: «${cut(one.raw)}»` : `Выбрано субтитров: ${sel.length}`;
   const scopeBox = h("div.scope", {},
     // что меняем — одним рядом: все субтитры / выбранные на дорожке / одно слово (вместо галочки и ссылки внутри)
     h("div.seg.scope-seg", {}, [["all", "Все"], ["sel", "Выбранные"], ["word", "Одно слово"]].map(([k, n]) =>
@@ -229,11 +240,18 @@ export function subsPanel(api) {
     !api.all && wordsOpen && !one ? h("p.hint", {}, "Нажмите на строку субтитров на дорожке — появятся её слова.") : null,
     !api.all && h("div.scope-info", {}, h("span", {}, info), own && h("button.link", { onclick: () => change(() => api.resetOwn()) }, "Вернуть общий вид")),
     !api.all && sel.length > 0 && !wordMode && h("div.layers", {}, h("small.muted", {}, "Слой"),
-      [0, 1, 2, 3].map((n) => h("button" + ((sel[0].layer | 0) === n ? ".on" : ""), { onclick: () => change(() => api.setLayer(n)), "aria-label": "Слой " + (n + 1) }, n + 1)),
+      [0, 1, 2, 3, 4, 5, 6, 7].map((n) => h("button" + ((sel[0].layer | 0) === n ? ".on" : ""), { onclick: () => change(() => api.setLayer(n)), "aria-label": "Слой " + (n + 1) }, n + 1)),
       h("small.muted", {}, sel[0].layer ? "поверх" : "основной")),
-    !api.all && one && (wordsOpen || wordMode
-      ? h("div.wrow", {}, P.words[one.key].slice(one.i0, one.i1 + 1).map((w, k) => h("button.wchip.sm" + (api.word && api.word.idx === one.i0 + k ? ".on" : ""), { onclick: () => api.setWord(api.word && api.word.idx === one.i0 + k ? null : one.i0 + k) }, w.text)))
-      : null));
+    !api.all && one && (wordsOpen || wordMode || rowMode
+      ? h("div.wrow", {}, P.words[one.key].slice(one.i0, one.i1 + 1).map((w, k) => [h("button.wchip.sm" + (api.word && api.word.idx === one.i0 + k ? ".on" : ""), { onclick: () => api.setWord(api.word && api.word.idx === one.i0 + k ? null : one.i0 + k) }, w.text),
+          w.rb && k < one.i1 - one.i0 ? h("span.rowbr", { title: "Новый ряд" }, "↵") : null]))
+      : null),
+    // ряды внутри одного субтитра (строка сверху мелко + ключевое слово крупно снизу): с выбранного слова — новый ряд со своим стилем
+    !api.all && one && api.word && api.word.idx > one.i0 && api.word.key === one.key && h("div.row-btns", {},
+      h("button.btn.sm" + (P.words[one.key][api.word.idx - 1].rb ? ".primary" : ""), { "data-rowbreak": "1", onclick: () => api.toggleRowBreak(one.key, api.word.idx) },
+        P.words[one.key][api.word.idx - 1].rb ? "✓ С этого слова — новый ряд" : "С этого слова — новый ряд"),
+      P.words[one.key][api.word.idx - 1].rb && h("button.btn.sm", { "data-rowstyle": "1", onclick: () => api.setRow({ key: one.key, idx: api.word.idx }) }, "Стиль этого ряда")),
+    rowMode && h("p.hint", {}, "Шрифт, размер, цвет и анимация этого ряда — свои; остальное как у всего субтитра."));
   // у текста разделы выбираются кнопками строки внизу (Стиль, Шрифт, Цвет, Анимация) — без вкладок внутри
   if (api.kind === "text") return [head("Текст · " + (tab === 0 ? "Стиль" : TABS[tab])), ...(api.top || []),
     h("div.sliders", {}, body), ...(api.bottom || [])];
@@ -252,7 +270,7 @@ export function openLine(api, index) {
     const l = api.lines()[index];
     if (!l) return s && s.close();
     const src = P.words[l.key], n = l.i1 - l.i0 + 1, next = api.lines()[index + 1];
-    const canJoin = next && next.key === l.key && next.i0 === l.i1 + 1;
+    const canJoin = next && ((next.key === l.key && next.i0 === l.i1 + 1) || next.key !== l.key);   // другой клип — строка продолжится через склейку
     const inp = h("textarea.field.area", { value: l.raw, rows: 3, "aria-label": "Текст строки", autocapitalize: "off" });
     const applyText = () => applyLineText(api, l, inp.value);
     const nudge = (which, d) => change(() => { const w = which ? src[l.i1] : src[l.i0]; if (which) w.end = Math.max(w.start + 0.05, w.end + d); else w.start = Math.max(0, Math.min(w.end - 0.05, w.start + d)); });

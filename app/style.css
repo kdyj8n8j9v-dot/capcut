@@ -407,3 +407,4 @@ input[type=range].kb-on::-moz-range-thumb { background: #0a84ff; }
 .mbar[hidden] { display: none; }
 .mbar button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 7px; background: var(--s3); font-size: 12px; }
 .mbar button[data-msel=delete] { color: #ff453a; }
+.rowbr { align-self: center; color: var(--accent); font-weight: 700; margin: 0 2px; }

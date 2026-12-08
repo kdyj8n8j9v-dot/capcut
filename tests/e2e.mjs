@@ -503,6 +503,21 @@ async function run(label, viewport, scale) {
   ok(await page.evaluate((wi) => { const l = window.__ed.lines[wi]; return l.words[0].style?.color === "#ff00aa" && !l.words[1]?.style && l.style?.color !== "#ff00aa" && window.__ed.P.subs.style.color !== "#ff00aa"; }, wi), "цвет сменился только у одного слова");
   await page.evaluate((wi) => window.__ed.seek(window.__ed.lines[wi].words[0].start + 0.2), wi); await page.waitForTimeout(300);
   await shot("7g-word");
+  // ряды внутри субтитра: со второго слова — новый ряд со своим стилем (размер, цвет)
+  await page.evaluate((wi) => window.__ed.subApi.setWord(window.__ed.lines[wi].words.length > 1 ? window.__ed.subApi.selLines()[0].i0 + 1 : null), wi);
+  await page.click("[data-rowbreak]");
+  const rb = await page.evaluate((wi) => { const l = window.__ed.lines[wi]; return { rb: !!l.words[0].rb, n: l.words.length }; }, wi);
+  ok(rb.rb && rb.n >= 2, "«С этого слова — новый ряд»: субтитр тот же, слова в два ряда");
+  await page.evaluate((wi) => window.__ed.subApi.setWord(window.__ed.subApi.selLines()[0].i0 + 1), wi);
+  await page.click("[data-rowstyle]");
+  ok(await ed(() => window.__ed.subApi.scope()) === "row", "«Стиль этого ряда» — правка ряда");
+  await ed(() => { window.__ed.subApi.st().size = 0.13; window.__ed.subApi.st().color = "#00ff88"; window.__ed.subApi.live(); });
+  ok(await page.evaluate((wi) => { const l = window.__ed.lines[wi]; return l.words[1].rs?.size === 0.13 && l.words[1].rs?.color === "#00ff88" && !l.words[0].rs && window.__ed.job().subs.lines.some((x) => x.words.some((w) => w.rs?.size === 0.13)); }, wi), "у ряда свой размер и цвет, они уходят сборщику");
+  await page.evaluate((wi) => window.__ed.seek(window.__ed.lines[wi].words[1].start + 0.4), wi); await page.waitForTimeout(300);
+  await shot("7g1-rows");
+  await page.evaluate((wi) => window.__ed.subApi.setWord(window.__ed.subApi.selLines()[0].i0 + 1), wi);
+  await page.click("[data-rowbreak]");   // убрать ряд — как было
+  ok(await page.evaluate((wi) => !window.__ed.lines[wi].words[0].rb && !window.__ed.lines[wi].words[1].rs, wi), "ряд убирается той же кнопкой");
   // слои: субтитр уходит на второй этаж и двигается по времени
   await ed(() => window.__ed.subApi.setWord(null));
   await page.click('.layers [aria-label="Слой 2"]');
