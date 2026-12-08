@@ -11,11 +11,12 @@ import { FONTS as SUB_FONTS } from "./subs.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
-import { EFFECTS, FX_GROUPS, FX_LEN, fxName, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT, FADE_FX } from "./effects.mjs";
+import { EFFECTS, FX_GROUPS, FX_LEN, fxName, FX_VARIANTS, fxSplit, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT, FADE_FX } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
 import { openExport, buildJob } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
-import { favStar, favSort, easePicker, mine } from "./fav.js";
+import { favStar, favSort, easePicker, mine, favList, recentList, useRecent } from "./fav.js";
+import { askPilot, pilotKey, setPilotKey, PANELS } from "./pilot.mjs";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
 import { openFast, Stream } from "./fastplay.mjs";
@@ -75,7 +76,7 @@ export async function openEditor(P, onExit) {
   let shown = null;
 
   // ——— история и сохранение
-  const snap = () => JSON.stringify({ clips: P.clips, grade: P.grade, format: P.format, volume: P.volume, subs: P.subs || null, words: P.words, clouds: P.clouds, overlays: P.overlays, images: P.images, sounds: P.sounds, audios: P.audios, texts: P.texts, voice: P.voice, effects: P.effects });
+  const snap = () => JSON.stringify({ clips: P.clips, grade: P.grade, format: P.format, volume: P.volume, subs: P.subs || null, words: P.words, clouds: P.clouds, overlays: P.overlays, images: P.images, sounds: P.sounds, audios: P.audios, texts: P.texts, voice: P.voice, effects: P.effects, masks: P.masks, look: P.look ?? null, cam: P.cam ?? null, fps: P.fps ?? null });
   let saveT;
   function save() {
     clearTimeout(saveT);
@@ -105,7 +106,8 @@ export async function openEditor(P, onExit) {
     } catch {}
   }
   const remoteTimer = setInterval(checkRemote, 25000);
-  function begin() { const s = snap(); if (undo[undo.length - 1] !== s) undo.push(s); if (undo.length > 100) undo.shift(); redo.length = 0; syncBar(); }
+  let oneStep = false;   // помощник: много действий — один шаг отмены
+  function begin() { if (oneStep === 2) return; if (oneStep === 1) oneStep = 2; const s = snap(); if (undo[undo.length - 1] !== s) undo.push(s); if (undo.length > 100) undo.shift(); redo.length = 0; syncBar(); }
   function restore(from, to) {
     if (!from.length) return;
     to.push(snap());
@@ -163,7 +165,7 @@ export async function openEditor(P, onExit) {
   const tool = (id, ic, label, fn) => h("button.tool", { "data-tool": id, onclick: fn }, icon(ic), h("span", {}, label));
   // нижняя строка как в CapCut: без выбора — что добавить в ролик; выбран клип — всё, что можно сделать с ним
   const tools = h("nav.tools", {},
-    tool("quick", "magic", "Быстро", () => openPanel("quick")), tool("media", "plus", "Медиа", addMedia), tool("clip", "crop", "Клип", pickClip),
+    tool("pilot", "spark", "Помощник", () => openPanel("pilot")), tool("quick", "magic", "Быстро", () => openPanel("quick")), tool("media", "plus", "Медиа", addMedia), tool("clip", "crop", "Клип", pickClip),
     // одно касание — сразу дело: «Текст» ставит текст здесь, «Наложение» — выбор файла; править старое — нажать на него на дорожке
     tool("text", "type", "Текст", addText), tool("subs", "text", "Субтитры", () => openPanel("subs")), tool("sound", "sound", "Звук", () => openPanel("sound")),
     tool("overlay", "layers", "Наложение", pickOverlay), tool("fx", "fx", "Эффекты", () => { const back = panel === "fx" && fxSel; fxSel = null; layoutFx(); if (back) { renderPanel(); syncBar(); } else openPanel("fx"); }),
@@ -745,6 +747,7 @@ export async function openEditor(P, onExit) {
     const one = !subAll && subSel.length === 1 ? subSel[0] : null, nLayers = Math.max(1, ...lines.map((l) => (l.layer | 0) + 1));
     const chip = (l, i) => h("button.sub" + (isSel(l) ? ".sel" : "") + (lineId(l) === one ? ".one" : "") + (l.style || l.words.some((w) => w.style) ? ".own" : ""), { "data-i": i,
       style: { left: l.start * pps + "px", width: Math.max(4, (l.end - l.start) * pps - 2) + "px" } }, l.words.map((w) => w.text).join(" "), ...animBars(l),
+      ...(l.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })),
       h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }));
     requestAnimationFrame(autoTl);
     subRow.replaceChildren(...Array.from({ length: nLayers }, (_, n) => h("div.srow", {}, lines.map((l, i) => ((l.layer | 0) === n ? chip(l, i) : null)))));
@@ -1115,10 +1118,11 @@ export async function openEditor(P, onExit) {
   function removeCloud() { begin(); P.clouds = P.clouds.filter((c) => c.id !== cloudSel); cloudSel = null; layoutClouds(); draw(); renderPanel(); syncBar(); save(); }
   // ——— эффекты: своя дорожка (вспышка, затемнение, зерно, блик, тряска…)
   let fxSel = null;
-  const layoutFx = spanRow(fxRow, () => P.effects, () => fxSel, (id) => { clearObjSel("fx"); fxSel = id; objView = "f-edit"; fxReplace = false; }, "fx", (f) => fxName(f.kind), "fx");
-  function addFx(kind) {
+  const layoutFx = spanRow(fxRow, () => P.effects, () => fxSel, (id) => { clearObjSel("fx"); fxSel = id; objView = "f-edit"; fxReplace = false; }, "fx", (f) => fxName(f.kind, f.v), "fx");
+  function addFx(id) {
     begin(); pause();
-    const tot = total(), d = FX_LEN[kind] || 3, start = Math.max(0, Math.min(t, tot - 0.3)), f = { id: uid(), kind, start, end: Math.min(tot, start + d), amount: 1 };
+    const [kind, pr] = fxSplit(id);
+    const tot = total(), d = FX_LEN[kind] || 3, start = Math.max(0, Math.min(t, tot - 0.3)), f = { id: uid(), kind, start, end: Math.min(tot, start + d), amount: 1, ...pr, ...(id !== kind ? { v: id } : {}) };
     clearObjSel("fx"); P.effects.push(f); fxSel = f.id; objView = "f-edit"; fxReplace = false;
     if (panel !== "fx") { panel = "fx"; requestAnimationFrame(fit); }
     layoutFx(); draw(); renderPanel(); syncBar(); save();
@@ -1185,6 +1189,7 @@ export async function openEditor(P, onExit) {
   }
   const POS = ["x", "y", "rot", "shift"];
   // куда записываются изменения: общий стиль, свои настройки выбранных строк (у первого слова строки) или одного слова
+  const lineOfLs = (o) => lines.find((l) => P.words[l.key]?.[l.i0]?.ls === o) || null;
   const targets = () => {
     if (subAll || !P.subs) return [P.subs.style ||= {}];
     if (subRowSel) return [(P.words[subRowSel.key][subRowSel.idx].rs ||= {})];
@@ -1245,6 +1250,65 @@ export async function openEditor(P, onExit) {
     P.clips = outClips;
     return removed / (P.clips[0]?.speed || 1);
   }
+  // ——— «Помощник»: сводка проекта для модели и выполнение её действий (один шаг отмены)
+  let pilotLog = [], pilotBusy = false, pilotDraft = "";
+  const r2 = (v) => Math.round(v * 100) / 100;
+  function pilotSummary() {
+    const o = out(), ls = (P.subs?.on ? lines : []).slice(0, 60);
+    return JSON.stringify({
+      длина: r2(total()), кадр: o.w + "×" + o.h, линия: r2(t),
+      клипы: P.clips.map((c, i) => ({ n: i + 1, начало: r2(startOf(i)), длина: r2(len(c)), ...(c.speed ? { скорость: c.speed } : {}), ...(c.tr ? { переход: c.tr.kind } : {}), ...(c.volume != null ? { громкость: c.volume } : {}) })),
+      субтитры: P.subs?.on ? ls.map((l) => [r2(l.start), r2(l.end), l.words.map((w) => w.text).join(" ")]) : "нет",
+      титры: P.texts.map((x) => [r2(x.start), r2(x.end), x.text]), эффекты: P.effects.map((f) => [r2(f.start), r2(f.end), f.v || f.kind]),
+      маски: P.masks.map((m) => [r2(m.start), r2(m.end), m.shape]), цвет: P.look?.id || "нет", наезд: (P.cam || []).length ? "есть" : "нет",
+    });
+  }
+  const pilotLists = () => ({ effects: EFFECTS.map(([k, n]) => [k, n]), variants: FX_VARIANTS.map((v) => v[0]), looks: LOOKS.map(([k, n]) => [k, n]),
+    transitions: TRANSITIONS, subs: PRESETS.map((x) => x[0]), masks: MASK_SHAPES.filter(([k]) => k !== "none") });
+  async function runPilot(acts) {
+    const tot = () => total(), cl = (v, d) => clamp(v ?? d, 0, tot()), done = [], bad = [];
+    const clip = (a) => P.clips[(a.index | 0) - 1];
+    pause(); begin(); oneStep = 2;
+    try {
+      for (const a of acts) {
+        const s0 = cl(a.start, t), e0 = Math.max(s0 + 0.1, cl(a.end, s0 + 2));
+        switch (a.op) {
+          case "seek": seek(s0); break;
+          case "effect": { const [kind, pr] = fxSplit(a.name || ""); if (!EFFECTS.some((x) => x[0] === kind)) { bad.push(a.name); break; }
+            P.effects.push({ id: uid(), kind, start: s0, end: a.end != null ? e0 : Math.min(tot(), s0 + (FX_LEN[kind] || 3)), amount: 1, ...pr, ...(a.name !== kind ? { v: a.name } : {}) }); done.push(fxName(kind, a.name)); break; }
+          case "text": { const x = { id: uid(), text: a.text || "Текст", start: s0, end: e0, style: { ...TEXT_DEFAULT } }; x.layer = freeTxtLayer(x.start, x.end); P.texts.push(x); loadFont(TEXT_DEFAULT.font); done.push("титр"); break; }
+          case "look": { const L = LOOKS.find((x) => x[0] === a.name); if (!L) { bad.push(a.name); break; } const k = clamp(a.value ?? 1, 0, 1.5); P.look = { id: L[0], k }; P.grade = scaleLook(L[2], k); done.push("цвет «" + L[1] + "»"); break; }
+          case "subs_style": { const pr = PRESETS.find((x) => x[0] === a.name); if (!pr || !P.subs) { bad.push(a.name || "субтитры"); break; } P.subs.style = { ...(P.subs.style || {}), ...pr[1] }; done.push("стиль «" + pr[0] + "»"); break; }
+          case "cut_pauses": case "subtitles": {   // как «Быстро»: распознавание речи может занять время
+            const keep = { ...Q }; Object.assign(Q, { cut: a.op === "cut_pauses", subs: a.op === "subtitles", voice: false, look: "none", ...(a.op === "subtitles" && PRESETS.some((x) => x[0] === a.name) ? { style: a.name } : {}) });
+            oneStep = 0; try { await quickEdit(); } finally { Object.assign(Q, keep); oneStep = 2; }
+            done.push(a.op === "cut_pauses" ? "паузы убраны" : "субтитры"); break; }
+          case "speed": { const c = clip(a); if (!c || !(a.value > 0)) { bad.push("скорость"); break; } delete c.curve; c.speed = clamp(a.value, 0.1, 10); if (c.speed === 1) delete c.speed; done.push("скорость клипа " + a.index); break; }
+          case "transition": { const c = clip(a); if (!c || !TRANSITIONS.some(([k]) => k === a.name)) { bad.push("переход"); break; } if (a.name === "none") delete c.tr; else c.tr = { kind: a.name, dur: 0.6 }; done.push("переход"); break; }
+          case "split": seek(s0); split(); done.push("разрез"); break;
+          case "delete_clip": { const c = clip(a); if (!c || P.clips.length < 2) { bad.push("удаление"); break; } P.clips = P.clips.filter((x) => x !== c); done.push("клип удалён"); break; }
+          case "volume": { const c = clip(a); if (!c || a.value == null) { bad.push("громкость"); break; } c.volume = clamp(a.value, 0, 2); done.push("громкость"); break; }
+          case "mask": { if (!MASK_SHAPES.some(([k]) => k === a.name && k !== "none")) { bad.push(a.name); break; } P.masks.push({ id: uid(), start: s0, end: e0, ...MASK_DEFAULT, shape: a.name }); done.push("маска"); break; }
+          case "zoom": { const z = clamp(a.value ?? 1.2, 1, 3); P.cam = [...(P.cam || []).filter((k) => k.t < s0 - 0.05 || k.t > e0 + 0.05), { t: r2(s0), scale: 1, x: 0, y: 0, rot: 0 }, { t: r2(e0), scale: z, x: 0, y: 0, rot: 0 }].sort((p, q) => p.t - q.t); done.push("наезд"); break; }
+        }
+      }
+    } finally { oneStep = 0; }
+    layout(); layoutFx(); layoutTexts(); layoutMasks(); relines(); draw(); save(); syncBar();
+    return { done, bad };
+  }
+  async function sendPilot(text) {
+    if (pilotBusy || !text.trim()) return;
+    pilotLog.push({ role: "user", content: text.trim() }); pilotDraft = ""; pilotBusy = true; renderPanel();
+    try {
+      const hist = pilotLog.filter((m) => !m.err).slice(-12).map((m) => ({ role: m.role, content: m.role === "assistant" ? JSON.stringify({ say: m.content, actions: m.acts || [] }) : m.content }));
+      const r = await askPilot(hist, pilotSummary(), pilotLists());
+      const work = r.actions.filter((a) => a.op !== "open"), opens = r.actions.filter((a) => a.op === "open" && PANELS.includes(a.name)).map((a) => a.name);
+      const res = work.length ? await runPilot(work) : { done: [], bad: [] };
+      pilotLog.push({ role: "assistant", content: r.say, acts: r.actions, done: res.done, bad: res.bad, opens, undo: work.length > 0 });
+    } catch (e) { pilotLog.push({ role: "assistant", content: e.message || String(e), err: true }); }
+    pilotBusy = false; if (panel === "pilot") renderPanel();
+  }
+
   async function quickEdit() {
     if (quickBusy) return;
     settings.set("quick", Q);
@@ -1582,6 +1646,7 @@ export async function openEditor(P, onExit) {
     } catch (e) { toast(e.message, 5000); if (alive) renderPanel(); }
   }
   let demoGl = null; const demoCv = document.createElement("canvas");
+  let fxTab = "all", fxQuery = "";
   function fxTiles(list, cur, pick) {
     const o = out(), W = 120, H = Math.round(W * Math.min(1.25, o.h / o.w));
     const bg = newCv(240, Math.max(2, Math.round(240 * o.h / o.w))), bx = bg.getContext("2d");
@@ -1591,11 +1656,26 @@ export async function openEditor(P, onExit) {
     demoCv.width = W; demoCv.height = H; try { demoGl ||= createRenderer(demoCv); } catch { demoGl = null; }
     loadFont("Montserrat");
     const cvs = [], t0 = performance.now();
-    const tileOf = ([k, n]) => { const cv = h("canvas", { width: W, height: H }); cvs.push([cv, k]); return h("button" + (cur === k ? ".on" : ""), { "data-fx": k, "aria-label": n, onclick: () => pick(k) }, cv, h("span", {}, n)); };
-    const groups = FX_GROUPS.map(([g, gn]) => [gn, list.filter((x) => (x[2] || "fade") === g)]).filter(([, l]) => l.length);
-    const extra = list.filter((x) => !x[2]);   // облако
-    const box = h("div.fx-groups", {}, ...groups.flatMap(([gn, l]) => [h("div.sl-top.fx-gname", {}, gn), h("div.tiles.anim.fx-tiles", {}, l.map(tileOf))]),
-      extra.length ? h("div.sl-top.fx-gname", {}, "Под текст") : null, extra.length ? h("div.tiles.anim.fx-tiles", {}, extra.map(tileOf)) : null);
+    // библиотека: вкладки-группы (как в CapCut), поиск, «★ Избранное», «Недавние»; у каждого эффекта — варианты (сила, частота)
+    const full = [...list, ...FX_VARIANTS], byId = new Map(full.map((x) => [x[0], x]));
+    const choose = (k) => { useRecent("fx", k); pick(k); };
+    const tileOf = ([k, n]) => { const cv = h("canvas", { width: W, height: H }); cvs.push([cv, k]); return h("button" + (cur === k ? ".on" : ""), { "data-fx": k, "aria-label": n, onclick: () => choose(k) }, cv, h("span", {}, n), favStar("fx", k, () => renderPanel())); };
+    const favs = favList("fx").filter((k) => byId.has(k)), recent = recentList("fx").filter((k) => byId.has(k)).slice(0, 8);
+    const tabs = [["all", "Все"], ...(favs.length ? [["fav", "★ Избранное"]] : []), ...(recent.length ? [["recent", "Недавние"]] : []), ...FX_GROUPS.filter(([g]) => full.some((x) => x[2] === g)), ...(full.some((x) => !x[2]) ? [["under", "Под текст"]] : [])];
+    if (!tabs.some(([g]) => g === fxTab)) fxTab = "all";
+    const q = fxQuery.trim().toLowerCase();
+    const shown = () => {
+      if (q) return [["Найдено", full.filter((x) => x[1].toLowerCase().includes(q))]];
+      if (fxTab === "fav") return [["★ Избранное", favs.map((k) => byId.get(k))]];
+      if (fxTab === "recent") return [["Недавние", recent.map((k) => byId.get(k))]];
+      if (fxTab === "under") return [["Под текст", full.filter((x) => !x[2])]];
+      if (fxTab !== "all") return [[FX_GROUPS.find(([g]) => g === fxTab)[1], full.filter((x) => x[2] === fxTab)]];
+      return [...(favs.length ? [["★ Избранное", favs.map((k) => byId.get(k))]] : []), ...(recent.length ? [["Недавние", recent.map((k) => byId.get(k))]] : []),
+        ...FX_GROUPS.map(([g, gn]) => [gn, list.filter((x) => x[2] === g)]), ["Под текст", list.filter((x) => !x[2])]];   // «Все» — основные, варианты — во вкладке группы
+    };
+    const search = h("input.fx-search", { type: "search", placeholder: "Поиск эффекта (" + full.length + ")", value: fxQuery, oninput: (e) => { fxQuery = e.target.value; const p = e.target.selectionStart; renderPanel(); const i = side.querySelector(".fx-search"); if (i) { i.focus(); i.setSelectionRange(p, p); } } });
+    const chips = h("div.fx-tabs", {}, tabs.map(([g, gn]) => h("button.chip" + (fxTab === g && !q ? ".on" : ""), { "data-fxtab": g, onclick: () => { fxTab = g; fxQuery = ""; renderPanel(); } }, gn)));
+    const box = h("div.fx-groups", {}, search, chips, ...shown().filter(([, l]) => l.length).flatMap(([gn, l]) => [h("div.sl-top.fx-gname", {}, gn + " · " + l.length), h("div.tiles.anim.fx-tiles", {}, l.map(tileOf))]));
     const cloud0 = [{ ...CLOUD_DEFAULT, start: 0, end: 1e9, y: 0.72 }];
     let odd = false;
     const frame = (now) => {
@@ -1653,16 +1733,23 @@ export async function openEditor(P, onExit) {
     if (panel === "mask" && maskSel) { const m = P.masks.find((x) => x.id === maskSel); return m && t >= m.start && t < m.end ? { kind: "mk", obj: m, tau: t - m.start } : null; }
     if (panel === "cloud" && cloudSel) { const c = P.clouds.find((x) => x.id === cloudSel); return c && t >= c.start && t < c.end ? { kind: "cl", obj: c, tau: t - c.start } : null; }
     if (panel === "sound" && sndSel) { const x = P.sounds.find((y) => y.id === sndSel); return x && t >= x.start && t < x.end ? { kind: "sn", obj: x, tau: t - x.start } : null; }
+    if (panel === "subs" && P.subs && !subAll && !subWord && !subRowSel && selLines().length === 1) {   // одна строка субтитров: ключи места и размера
+      const l = selLines()[0]; if (!(t >= l.start && t < l.end)) return null;
+      return { kind: "sub", obj: (P.words[l.key][l.i0].ls ||= {}), tau: t - l.start };
+    }
     if (panel === "text" && txtSel) { const x = P.texts.find((y) => y.id === txtSel); return x && t >= x.start && t < x.end ? { kind: "txt", obj: x, tau: t - x.start } : null; }
     const c = target(); if (!c) return null;
     const i = P.clips.indexOf(c), local = t - startOf(i);
     if (local < -0.01 || local > len(c) + 0.01) return null;   // выбранный клип не под линией — не трогаем
     return { c, local: clamp(local, 0, len(c)) };
   }
+  let hereKey = null;
   function syncKeys() {
     const k = keySpot(), add = acts.querySelector('[data-tool="key-add"]'), del = acts.querySelector('[data-tool="key-del"]');
+    const here = k ? (k.obj ? objKeyAt(k.obj, k.tau) : keyAt(k.c, k.local)) : null;
+    if (here !== hereKey) { const was = hereKey; hereKey = here; if (!playing && panel && (was || here)) renderPanel(); }   // линия встала на ◆ или ушла с него — панель показывает настройку ключа
     if (!add) return;
-    add.disabled = !k; del.disabled = !(k && (k.obj ? objKeyAt(k.obj, k.tau) : keyAt(k.c, k.local)));
+    add.disabled = !k; del.disabled = !here;
   }
   function keyHere(on) {
     const k = keySpot(); if (!k) return toast(panel === "overlay" || panel === "text" ? "Поставьте линию на это наложение или текст" : "Поставьте линию на клип");
@@ -1676,11 +1763,12 @@ export async function openEditor(P, onExit) {
         else if (k.kind === "cl") addObjKey(k.obj, k.tau, CLOUD_KEYS, clNow(k.obj));
         else if (k.kind === "mk") addObjKey(k.obj, k.tau, MASKT_KEYS, mkNow(k.obj));
         else if (k.kind === "sn") addObjKey(k.obj, k.tau, SND_KEYS, { volume: sndVol(k.obj) });
+        else if (k.kind === "sub") addObjKey(k.obj, k.tau, TXT_KEYS, normStyle({ ...(P.subs.style || {}), ...k.obj }));
         else addObjKey(k.obj, k.tau, TXT_KEYS, txBase(k.obj));
         toast(k.kind === "sn" ? "Ключ громкости поставлен. Переставьте линию и поменяйте громкость — появится второй" : "Ключ поставлен. Переставьте линию и подвиньте — появится второй");
       }
       else { k.obj.keys = k.obj.keys.filter((x) => x !== have); if (!k.obj.keys.length) delete k.obj.keys; }
-      if (k.kind === "ov") layoutOvs(); else if (k.kind === "cl") layoutClouds(); else if (k.kind === "mk") layoutMasks(); else if (k.kind === "sn") { layoutSnds(); syncSnd(); } else { layoutTexts(); relines(); }
+      if (k.kind === "ov") layoutOvs(); else if (k.kind === "cl") layoutClouds(); else if (k.kind === "mk") layoutMasks(); else if (k.kind === "sn") { layoutSnds(); syncSnd(); } else if (k.kind === "sub") relines(); else { layoutTexts(); relines(); }
       renderPanel(); draw(); save(); syncKeys();
       return;
     }
@@ -1829,8 +1917,20 @@ export async function openEditor(P, onExit) {
         csl("Ролик: поворот", "rot", { min: -45, max: 45, step: 0.5, show: (v) => Math.round(v) + "°" }), curveRow(here, cam)] : [])];
   }
   // кривая от ключа k до следующего (последнему ключу не нужна): «Плавно» — одна кривая через все ключи, «Ровно», «Скачком»
-  const curveRow = (k, keys) => k && keys && keys.indexOf(k) < keys.length - 1 ? h("div", {}, h("div.sl-top", {}, "Движение до следующего ключа"),
-    h("div.seg.curve", {}, KEY_CURVES.map(([id, n]) => h("button" + ((k.curve || "smooth") === id ? ".on" : ""), { "data-curve": id, onclick: () => { begin(); if (id === "smooth") delete k.curve; else k.curve = id; draw(); renderPanel(); save(); } }, n)))) : null;
+  // настройка ключа под линией: кривая до следующего, торможение к ключу (ein) и разгон от него (eout) — 0…100 %
+  const curveRow = (k, keys) => {
+    const i = k && keys ? keys.indexOf(k) : -1;
+    if (i < 0) return null;
+    const first = i === 0, last = i === keys.length - 1;
+    if (first && last) return h("p.hint", {}, "◆ Ключ поставлен. Переставьте линию и поменяйте вид — появится второй, и между ними пойдёт движение.");
+    const pc = (v) => Math.round(v * 100) + " %", put = (f) => (v) => { if (v > 0) k[f] = +v.toFixed(2); else delete k[f]; };
+    return h("div.keybox", {}, h("div.sl-top.strong", {}, "◆ Ключ " + (i + 1) + " из " + keys.length),
+      !last ? h("div", {}, h("div.sl-top", {}, "Движение до следующего ключа"),
+        h("div.seg.curve", {}, KEY_CURVES.map(([id, n]) => h("button" + ((k.curve || "smooth") === id ? ".on" : ""), { "data-curve": id, onclick: () => { begin(); if (id === "smooth") delete k.curve; else k.curve = id; draw(); renderPanel(); save(); } }, n)))) : null,
+      !first && (keys[i - 1].curve || "") !== "hold" ? h("div", { "data-ease": "in" }, slider("Торможение к ключу", () => k.ein || 0, put("ein"), { min: 0, max: 1, step: 0.05, def: 0, show: pc })) : null,
+      !last && (k.curve || "") !== "hold" ? h("div", { "data-ease": "out" }, slider("Разгон от ключа", () => k.eout || 0, put("eout"), { min: 0, max: 1, step: 0.05, def: 0, show: pc })) : null,
+      h("p.hint", {}, "Разгон и торможение: 0 % — движение сразу, 100 % — очень мягко трогается и мягко встаёт."));
+  };
   function renderPanel() {
     syncPick();
     try { renderPanel0(); }
@@ -1902,7 +2002,7 @@ export async function openEditor(P, onExit) {
       if (colorTab === 0) {
         const lk = look && LOOKS.find((x) => x[0] === look.id);
         const apply = (id, k) => { const L = LOOKS.find((x) => x[0] === id); S.look = { id, k }; S.grade = scaleLook(L[2], k); if (own) layout(); draw(); };
-        body = [h("div.looks", {}, favSort("look", LOOKS).map(([id, name]) => h("button" + (look?.id === id || (!look && id === "natural") ? ".on" : ""), { "data-look": id, onclick: () => { begin(); apply(id, look?.k ?? 1); renderPanel(); save(); } },
+        body = [h("div.looks", {}, favSort("look", LOOKS).map(([id, name]) => h("button" + (look?.id === id || (!look && id === "natural") ? ".on" : ""), { "data-look": id, onclick: () => { begin(); useRecent("look", id); apply(id, look?.k ?? 1); renderPanel(); save(); } },
             h("img", { alt: "" }), h("span", {}, name), id !== "natural" && favStar("look", id, renderPanel)))),
           lk && lk[0] !== "natural" ? slider("Сила пресета", () => (S.look || look).k ?? 1, (v) => apply((S.look || look).id, v), { min: 0, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }) : null,
           h("p.hint", {}, "Пресет ставит ползунки во вкладках «Свет», «Цвет», «Детали» — их можно подправить после.")].filter(Boolean);
@@ -1927,6 +2027,33 @@ export async function openEditor(P, onExit) {
       }
       subApi.slider = slider; subApi.head = head;
       side.replaceChildren(...subsPanel(subApi).flat(9).filter(Boolean));
+      const sk = keySpot();   // одна строка выбрана — её ключи (место и размер во времени)
+      if (sk && sk.kind === "sub" && sk.obj.keys?.length) side.querySelector(".panel-head")?.after(curveRow(objKeyAt(sk.obj, sk.tau), sk.obj.keys) || h("p.hint", {}, "◆ У строки есть ключи — поставьте линию на ◆, чтобы настроить движение."));
+    } else if (panel === "pilot") {
+      const NAMES = { quick: "Быстро", subs: "Субтитры", text: "Текст", sound: "Звук", fx: "Эффекты", mask: "Маска", color: "Цвет", speed: "Скорость", frame: "Кадр", stab: "Стабилизация", cvol: "Громкость", overlay: "Наложение" };
+      if (!pilotKey()) {
+        const inp = h("input.pilot-key", { type: "password", placeholder: "sk-ant-…", autocomplete: "off" });
+        return side.replaceChildren(head("Помощник"),
+          h("p.hint", {}, "Напишите словами, что сделать, — помощник сделает это в монтаже сам или подскажет, где что нажать. Работает через Claude (Anthropic): нужен ваш ключ API."),
+          h("p.hint", {}, "Ключ создаётся на platform.claude.com → API keys. Он хранится только на этом устройстве: в проект, MEGA и GitHub не попадает."),
+          inp, h("button.btn.primary.wide", { "data-pilot-key": "save", onclick: () => { if (!inp.value.trim().startsWith("sk-")) return toast("Ключ начинается с «sk-»"); setPilotKey(inp.value); renderPanel(); } }, "Сохранить ключ"));
+      }
+      const ta = h("textarea.pilot-in", { rows: 2, placeholder: "Например: добавь тряску на 3-й секунде и сделай ролик тёплым", value: pilotDraft,
+        oninput: (e) => { pilotDraft = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendPilot(ta.value); } } });
+      const ex = ["Убери паузы и сделай субтитры", "Добавь вспышку в начале", "Сделай ролик тёплым", "Как поставить ключи на текст?"];
+      const bubble = (m, i) => h("div.pmsg." + m.role + (m.err ? ".err" : ""), {}, h("div", {}, m.content),
+        m.done && m.done.length ? h("div.pdone", {}, "✓ " + m.done.join(", ")) : null,
+        m.bad && m.bad.length ? h("div.pdone.warn", {}, "Не получилось: " + m.bad.join(", ")) : null,
+        h("div.prow", {}, ...(m.opens || []).map((p) => h("button.chip", { onclick: () => openPanel(p) }, "Открыть «" + (NAMES[p] || p) + "»")),
+          m.undo && i === pilotLog.length - 1 ? h("button.chip", { "data-pilot-undo": "1", onclick: () => { restore(undo, redo); m.undo = false; m.done = []; m.content += " (отменено)"; openPanel("pilot"); } }, "Отменить") : null));
+      side.replaceChildren(head("Помощник"),
+        h("div.plog", {}, pilotLog.length ? pilotLog.map(bubble) : h("p.hint", {}, "Напишите, что сделать с роликом, или спросите, как что-то сделать. Всё сделанное отменяется одной кнопкой.")),
+        pilotBusy ? h("p.hint", {}, "Думаю…") : "",
+        h("div.pform", {}, ta, h("button.btn.primary", { "data-pilot-send": "1", disabled: pilotBusy, onclick: () => sendPilot(ta.value) }, "Сделать")),
+        !pilotLog.length ? h("div.prow", {}, ex.map((x) => h("button.chip", { onclick: () => sendPilot(x) }, x))) : "",
+        h("div.prow", {}, pilotLog.length ? h("button.link", { onclick: () => { pilotLog = []; renderPanel(); } }, "Новый разговор") : null,
+          h("button.link", { onclick: () => { setPilotKey(null); renderPanel(); } }, "Сменить ключ")));
+      requestAnimationFrame(() => { const lg = side.querySelector(".plog"); if (lg) lg.scrollTop = lg.scrollHeight; });
     } else if (panel === "quick") {
       const tog = (k, label, sub) => h("button.check" + (Q[k] ? ".on" : ""), { onclick: () => { Q[k] = !Q[k]; settings.set("quick", Q); renderPanel(); } }, h("i", {}, Q[k] ? icon("check", 14) : null), h("span", {}, label, sub ? h("small.muted", {}, " " + sub) : null));
       side.replaceChildren(head("Быстрый монтаж"),
@@ -1948,8 +2075,8 @@ export async function openEditor(P, onExit) {
         fxTiles(all, null, (k) => (k === "cloud" ? addCloud() : addFx(k))),
         h("p.hint", {}, "Облако — мягкое затемнение под текстом, чтобы он читался на любом фоне."));
       const ch = (fn) => { begin(); fn(); layoutFx(); draw(); renderPanel(); save(); };
-      side.replaceChildren(head(fxName(f.kind)),
-        h("div.sliders", {}, slider("Сила", () => f.amount ?? 1, (v) => { f.amount = v; }, { min: 0.1, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }),
+      side.replaceChildren(head(fxName(f.kind, f.v)),
+        h("div.sliders", {}, slider("Сила", () => f.amount ?? 1, (v) => { f.amount = v; delete f.v; }, { min: 0.1, max: 1.5, def: 1, show: (v) => Math.round(v * 100) + " %" }),
           // «Частота»: разовый эффект повторяется N раз за свою длину, у эффекта с ритмом ритм быстрее или медленнее
           ONE_SHOT.has(f.kind) ? slider("Частота (повторов)", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 1, max: 8, step: 1, def: 1, show: (v) => "×" + v })
             : slider("Частота", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") }),
@@ -1962,7 +2089,7 @@ export async function openEditor(P, onExit) {
         h("button.btn.wide", { onclick: () => { const s0 = f.start; pause(); seek(Math.max(0, s0 - 0.3)); stopAt = f.end + 0.2; play(); } }, icon("play", 16), "Посмотреть"),
         // замена — по кнопке, чтобы ползунки «Сила» и «Частота» всегда были на виду
         fxReplace ? h("div.sl-top", {}, "Заменить на") : h("button.btn.wide", { "data-fx-replace": "1", onclick: () => { fxReplace = true; renderPanel(); } }, "Заменить эффект…"),
-        ...(fxReplace ? [fxTiles(EFFECTS, f.kind, (k) => ch(() => { f.kind = k; fxReplace = false; }))] : []));
+        ...(fxReplace ? [fxTiles(EFFECTS, f.v || f.kind, (k) => ch(() => { const [kind, pr] = fxSplit(k); f.kind = kind; f.amount = 1; delete f.rate; delete f.v; Object.assign(f, pr); if (k !== kind) f.v = k; fxReplace = false; }))] : []));
     } else if (panel === "stab") {
       const c = target(); shown = c?.id;
       if (!c) return side.replaceChildren(head("Стабилизация"), h("p.muted", {}, "Добавьте видео."));
@@ -2040,7 +2167,7 @@ export async function openEditor(P, onExit) {
       const preview = () => { const s0 = startOf(i + 1); pause(); seek(Math.max(0, s0 - (c.tr?.dur || 0.6) / 2 - 0.4)); stopAt = Math.min(total(), s0 + (c.tr?.dur || 0.6) / 2 + 0.4); play(); };
       side.replaceChildren(head("Переход"),
         h("p.hint", {}, tr.kind === "dissolve" ? `Между клипами ${i + 1} и ${i + 2}. Наплыв — клипы накладываются и плавно перетекают, как в CapCut; ролик короче на длину наплыва.` : `Между клипами ${i + 1} и ${i + 2}. Переход закрывает кадр и открывает следующий; текст и субтитры остаются поверх.`),
-        h("div.tiles", {}, favSort("transition", TRANSITIONS).map(([k, n]) => h("button" + (tr.kind === k ? ".on" : ""), { onclick: () => ch(() => { if (k === "none") delete c.tr; else c.tr = { ...tr, kind: k }; }) }, n, k !== "none" && favStar("transition", k, renderPanel)))),
+        h("div.tiles", {}, favSort("transition", TRANSITIONS).map(([k, n]) => h("button" + (tr.kind === k ? ".on" : ""), { onclick: () => ch(() => { useRecent("transition", k); if (k === "none") delete c.tr; else c.tr = { ...tr, kind: k }; }) }, n, k !== "none" && favStar("transition", k, renderPanel)))),
         tr.kind !== "none" ? slider("Длительность", () => c.tr.dur || 0.6, (v) => { c.tr.dur = v; draw(); }, { min: 0.2, max: 2, def: 0.6, show: (v) => v.toFixed(1).replace(".", ",") + " с" }) : null,
         tr.kind !== "none" ? h("div.row-btns", {}, h("button.btn.sm", { onclick: preview }, "Показать"),
           h("button.btn.sm", { onclick: () => ch(() => { P.clips.forEach((x, k) => { if (k < P.clips.length - 1) x.tr = { ...c.tr }; }); }) }, "Применить ко всем стыкам")) : null);
@@ -2100,7 +2227,7 @@ export async function openEditor(P, onExit) {
         const mine = settings.get("myCurves") || [];
         const preset = CURVES.find(([, , pts]) => same(pts, c.curve)) || mine.find(([, , pts]) => same(pts, c.curve));
         const pick = (pts) => { begin(); delete c.speed; c.curve = pts.map((p) => [...p]); curveSel = -1; done(); };
-        const tile = (k, n, pts, extra) => h("button" + ((k === "custom" ? c.curve && !preset : preset && preset[0] === k) ? ".on" : ""), { "data-curve": k, onclick: () => pick(pts) }, curveIcon(pts), h("span", {}, n), extra);
+        const tile = (k, n, pts, extra) => h("button" + ((k === "custom" ? c.curve && !preset : preset && preset[0] === k) ? ".on" : ""), { "data-curve": k, onclick: () => { if (k !== "custom") useRecent("curve", k); pick(pts); } }, curveIcon(pts), h("span", {}, n), extra);
         const graph = c.curve ? curveEditor(c, done, live) : null;
         const saveMine = async () => {
           const name = await askText("Название шаблона", "Мой " + (mine.length + 1));
@@ -2162,7 +2289,7 @@ export async function openEditor(P, onExit) {
         ? slider(label, () => ovNow(o)[key], (v) => { const had = !!objKeyAt(o, t - o.start); ovEdit(o)[key] = v; if (o.keys?.length && !had) layoutOvs(); }, { min, max, step, def: OV_DEFAULT[key], show })   // с ключами — правка в этом месте
         : slider(label, () => o[key] ?? OV_DEFAULT[key], (v) => { o[key] = v; }, { min, max, step, def: OV_DEFAULT[key], show });
       const pct = (v) => Math.round(v * 100), sec = (v) => v.toFixed(2).replace(".", ",") + " с";
-      const tiles = (list, on, pick, fav) => h("div.tiles", {}, (fav ? favSort(fav, list) : list).map(([k, n]) => h("button" + (on === k ? ".on" : ""), { onclick: () => pick(k) }, n, fav && k !== "none" && favStar(fav, k, renderPanel))));
+      const tiles = (list, on, pick, fav) => h("div.tiles", {}, (fav ? favSort(fav, list) : list).map(([k, n]) => h("button" + (on === k ? ".on" : ""), { onclick: () => { if (fav) useRecent(fav, k); pick(k); } }, n, fav && k !== "none" && favStar(fav, k, renderPanel))));
       const sz = ovSize(o) || { w: 1, h: 1 }, fr = out(), cover = Math.max(1, (fr.h / fr.w) * (sz.w / sz.h));
       const maxL = Math.max(0, ...P.overlays.map((x) => x.layer | 0));
       const m = o.mask && o.mask.shape !== "none" ? o.mask : null;
@@ -2428,7 +2555,12 @@ export async function openEditor(P, onExit) {
     else if (mode === "cloud") { const now = clNow(cl); g0 = { mode, cl: objEdit(cl, CLOUD_KEYS, now), s0: { x: now.x, y: now.y, w: now.w, h: now.h }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; if (cl.keys?.length) layoutClouds(); }
     else {   // у каждой выбранной строки — своё место и размер: двигаем все вместе, не собирая в одну точку
       const st = subApi.cur(), base = P.subs?.style || {};
-      const each = targets().map((o) => { const v = normStyle({ ...base, ...o }); return { o, x: v.x, y: v.y, size: v.size }; });
+      const each = targets().map((o) => {
+        const v = normStyle({ ...base, ...o }), l = o.keys?.length && lineOfLs(o);
+        if (!l) return { o, x: v.x, y: v.y, size: v.size };
+        const tau = clamp(t - l.start, 0, l.end - l.start), kv = { ...v, ...keyedAt(o.keys, tau, TXT_KEYS, v) };   // строка с ключами: правим ключ в этот миг
+        return { o: null, lazy: () => addObjKey(o, tau, TXT_KEYS, v), x: kv.x, y: kv.y, size: kv.size };
+      });
       g0 = { mode, s0: { x: st.x, y: st.y, size: st.size }, each, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false };
     }
   });
@@ -2459,7 +2591,8 @@ export async function openEditor(P, onExit) {
       else { const x = clamp(g0.s0.x + dx, 0, 1); c.x = Math.abs(x - 0.5) < 0.02 ? 0.5 : x; c.y = clamp(g0.s0.y + dy, 0, 1); }
     } else {
       if (!g0.moved) { if (!k && Math.hypot(dx * r.width, dy * r.height) < 5) return; g0.moved = true; pause(); begin(); }
-      if (g0.each && g0.each.length > 1) {   // группа: каждая строка сдвигается и растёт от своего места
+      if (g0.each) for (const e of g0.each) if (e.lazy) { e.o = e.lazy(); e.lazy = null; relines(); }
+      if (g0.each && (g0.each.length > 1 || g0.each[0].o.t != null)) {   // группа (или строка с ключами): каждая строка сдвигается и растёт от своего места
         for (const e of g0.each) { if (k) e.o.size = clamp(e.size * k, 0.025, 0.2); else if (subApi.scope() !== "word") { e.o.x = clamp(e.x + dx, 0.02, 0.98); e.o.y = clamp(e.y + dy, 0.02, 0.98); } }
       } else {
         const st = subApi.st();

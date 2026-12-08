@@ -4,6 +4,7 @@
 // Смешивание: наложение или эффект-свет рисуются на отдельном холсте, залитом «нейтральным» цветом режима
 // (на нём режим ничего не меняет), и этот холст смешивается с видео: в превью — CSS mix-blend-mode, у сборщика — ffmpeg blend.
 
+const ONE_SHOT_K = new Set(["flash", "shot", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"]);
 // группы — в таком порядке в панели; внутри группы — от самых ходовых
 export const FX_GROUPS = [["cam", "Камера"], ["light", "Вспышки и свет"], ["fade", "Затемнения"], ["blur", "Размытие"], ["glitch", "Глитч"],
   ["color", "Цвет и тон"], ["style", "Стиль"], ["retro", "Ретро и плёнка"], ["frame", "Рамки"], ["mirror", "Зеркало и копии"], ["part", "Частицы"]];
@@ -22,7 +23,16 @@ export const EFFECTS = [
   ["confetti", "Конфетти", "part"], ["hearts", "Сердечки", "part"], ["snow", "Снег", "part"], ["rain", "Дождь", "part"], ["fireworks", "Салют", "part"]];
 export const FX_LEN = { backdrop: 3, dim: 3, flash: 0.5, shot: 0.35, strobe: 1, out: 1, in: 1, zoom: 0.6, zshake: 0.6, shake: 1, pulse: 2, bflash: 0.3, glitch: 1, rgb: 1, spin: 0.6, lightning: 1.5, iris: 1, open: 1.2, tvoff: 0.6, mblur: 0.6, chroma: 1,
   photo: 0.8, flash2: 0.6, cflash: 1.5, sweep: 1, lpulse: 2, flicker: 1.5 };   // длина по умолчанию, с; остальные — 3 с
-export const fxName = (k) => (EFFECTS.find((x) => x[0] === k) || [, "Эффект"])[1];
+// Варианты (как готовые пресеты в CapCut): тот же эффект с другой силой или частотой — «kind.суффикс» → { kind, amount?, rate? }.
+// Рисуются тем же кодом (превью и сборщик), в проекте у эффекта остаётся kind и параметры, а f.v — какой вариант выбран.
+const STATIC_G = new Set(["color", "style", "frame", "mirror"]), STATIC_K = new Set(["backdrop", "dim", "blur", "dreamy"]);
+export const FX_VARIANTS = EFFECTS.flatMap(([k, n, g]) => g === "mirror" || k === "shot" || k === "neg" ? [] : ONE_SHOT_K.has(k)
+  ? [[k + ".x2", n + " ×2", g, { rate: 2 }], [k + ".soft", n + " мягко", g, { amount: 0.5 }]]
+  : STATIC_G.has(g) || STATIC_K.has(k) ? [[k + ".lo", n + " слабо", g, { amount: 0.45 }], [k + ".hi", n + " сильно", g, { amount: 1.4 }]]
+  : [[k + ".hi", n + " сильно", g, { amount: 1.4 }], [k + ".fast", n + " быстро", g, { rate: 2 }]]);
+// id плитки (эффект или вариант) → [kind, параметры]
+export const fxSplit = (id) => { const v = FX_VARIANTS.find((x) => x[0] === id); return v ? [id.split(".")[0], v[3]] : [id, {}]; };
+export const fxName = (k, v) => ((v && FX_VARIANTS.find((x) => x[0] === v)) || EFFECTS.find((x) => x[0] === k) || [, "Эффект"])[1];
 const UNDER = new Set(["vignette", "grain", "bars", "vhs", "old", "snow", "confetti", "sparkle", "hearts", "vf", "spot", "rain", "fireworks"]);   // под текстом; остальные рисующие — поверх всего
 export const FX_BLEND = { backdrop: "multiply", dim: "multiply", leak: "screen", bokeh: "screen", flare: "screen", rays: "screen", sweep: "screen", lpulse: "screen", old: "multiply", warm: "overlay", cold: "overlay" };   // свет и тон — смешиванием
 
@@ -37,7 +47,7 @@ const ss = (u) => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
 const on = (f, t) => t >= f.start && t < f.end;
 // «Частота» (f.rate): у эффектов с ритмом время идёт быстрее/медленнее; разовые (вспышка, рывок, затемнение) повторяются rate раз
 // за свою длину. Возвращает [эффект, время] для расчёта — так считают все функции ниже (и render.py fx_time).
-export const ONE_SHOT = new Set(["flash", "shot", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"]);
+export const ONE_SHOT = ONE_SHOT_K;
 export function fxTime(f, t) {
   const R = f.rate || 1;
   if (R === 1 || !(t >= f.start && t < f.end)) return [f, t];
@@ -409,9 +419,9 @@ export function drawBlend(ctx, W, H, t, mode, grp, drawOv) {
 
 // живой образец эффекта на плитке: кадр bg (картинка/холст) + эффект в момент t (эффект идёт с 0,2 с)
 let demoTmp = null;
-export function fxDemoLen(kind) { return (FX_LEN[kind] || 2) + 0.6; }
-export function drawDemo(ctx, W, H, bg, kind, t, make, gl) {
-  const f = { kind, start: 0.2, end: 0.2 + (FX_LEN[kind] || 2), amount: 1 }, d = fxFrame([f], t);
+export function fxDemoLen(id) { return (FX_LEN[fxSplit(id)[0]] || 2) + 0.6; }
+export function drawDemo(ctx, W, H, bg, id, t, make, gl) {
+  const [kind, pr] = fxSplit(id), f = { kind, start: 0.2, end: 0.2 + (FX_LEN[kind] || 2), amount: 1, ...pr }, d = fxFrame([f], t);
   if (PFX.includes(kind)) {   // по точкам кадра — тем же шейдером, что превью (gl — маленький рендерер)
     if (gl) { gl.draw(bg, bg.width, bg.height, { w: W, h: H }, null, null, null, null, pfxAt([f], t)); ctx.drawImage(gl.canvas, 0, 0, W, H); }
     return;

@@ -18,12 +18,13 @@ export function useRecent(kind, id) {
   r[kind] = [id, ...l].slice(0, 12); settings.set("recent", r);
 }
 // звёздочка в углу плитки; onChange — перерисовать список
-export const favStar = (kind, id, onChange) => h("span.star" + (isFav(kind, id) ? ".on" : ""), { role: "button", "aria-label": isFav(kind, id) ? "Убрать из избранного" : "В избранное",
+export const favStar = (kind, id, onChange) => h("span.star" + (isFav(kind, id) ? ".on" : recentList(kind).slice(0, 6).includes(id) ? ".rec" : ""), { role: "button", "aria-label": isFav(kind, id) ? "Убрать из избранного" : "В избранное",
   onclick: (e) => { e.stopPropagation(); e.preventDefault(); toggleFav(kind, id); onChange && onChange(); } }, isFav(kind, id) ? "★" : "☆");
-// избранные — в начало, остальные — как были
+// избранные — в начало, за ними недавние (до 6), остальные — как были
 export function favSort(kind, list, id = (x) => x[0]) {
-  const f = all()[kind] || [];
-  return [...list].sort((a, b) => { const ia = f.indexOf(id(a)), ib = f.indexOf(id(b)); return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); });
+  const f = all()[kind] || [], r = recentList(kind).filter((x) => !f.includes(x)).slice(0, 6);
+  const rank = (x) => { const i = f.indexOf(id(x)); if (i >= 0) return i; const j = r.indexOf(id(x)); return j >= 0 ? 1000 + j : 1e9; };
+  return [...list].sort((a, b) => rank(a) - rank(b));
 }
 // маленький график кривой движения
 export function easeIcon(name) {

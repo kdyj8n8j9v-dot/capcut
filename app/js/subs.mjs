@@ -110,7 +110,7 @@ export function buildLines(clips, words, style) {
         if (last.rb) chars = 0;   // новый ряд внутри того же субтитра — счёт букв ряда заново
         else if (last.br || (!last.nb && (w.ls || s - prev.end > GAP || chars + 1 + text.length > cur.eff.maxChars || /[.!?…]$/.test(last.text)))) close();
       }
-      if (!cur) { const eff = own(); text = show(w.text, eff); if (!text) return; cur = { start: s, end: e, key: c.media, i0: i, i1: i, words: [], eff, style: w.ls || null }; chars = 0; }
+      if (!cur) { const eff = own(); text = show(w.text, eff); if (!text) return; cur = { start: s, end: e, key: c.media, i0: i, i1: i, words: [], eff, style: w.ls ? noKeys(w.ls) : null, ...(w.ls && w.ls.keys && w.ls.keys.length ? { keys: w.ls.keys } : {}) }; chars = 0; }
       cur.words.push({ text, start: s, end: Math.max(e, s + 0.01), em: !!w.em, ...(w.ws ? { style: w.ws } : {}), ...(w.rb ? { rb: true } : {}), ...(w.rs ? { rs: w.rs } : {}) });
       if (cur.key === c.media) cur.i1 = i; else cur.cross = true;
       cur.lastW = w; cur.end = Math.max(e, s + 0.01); chars += (chars ? 1 : 0) + text.length;
@@ -138,6 +138,8 @@ export function buildLines(clips, words, style) {
   return lines;
 }
 
+// ключи строки субтитра (место и размер во времени, t — от начала строки) лежат в её настройках (ls.keys), но в стиль не идут
+const noKeys = (o) => { if (!o.keys) return o; const { keys, ...r } = o; return r; };
 // Титры: свой текст поверх видео, не привязанный к речи. Тот же движок и те же стили, что у субтитров.
 export const TEXT_DEFAULT = { font: "Montserrat", size: 0.08, y: 0.3, wrap: 0.85, maxChars: 99, hl: "none", in: "pop", inDur: 0.3, out: "fade", outDur: 0.25, shadow: 0.35, stroke: 0 };
 // texts: [{ id, text, start, end, layer, style }] → строки для drawSubs (у каждой свой полный стиль). Слова раскладываются

@@ -441,3 +441,21 @@ ul.miss { margin: 4px 0 10px; padding-left: 20px; color: var(--muted); font-size
   .mk:not(.sel) .g { display: block; width: 8px; background: transparent; z-index: 3; cursor: ew-resize; }
   .mk:not(.sel) .g.l { left: 0; } .mk:not(.sel) .g.r { right: 0; } .mk .g:hover { background: rgba(255,255,255,.45); } .mk { cursor: grab; }
 }
+.sub .kf { width: 7px; height: 7px; margin-left: -3.5px; bottom: 2px; }
+.keybox { margin: 6px 0 10px; padding: 8px 10px; border-radius: 10px; background: rgba(255,214,10,.08); border: 1px solid rgba(255,214,10,.25); }
+.fx-search { width: 100%; box-sizing: border-box; margin: 2px 0 8px; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.06); color: inherit; font-size: 15px; }
+.fx-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.fx-tabs .chip { flex: none; }
+.fx-tabs .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.fx-tiles button { position: relative; }
+.star.rec::before { content: "↺"; position: absolute; right: 18px; top: 3px; font-size: 11px; color: rgba(255,255,255,.55); }
+.plog { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; margin: 4px 0 10px; }
+.pmsg { padding: 8px 11px; border-radius: 12px; font-size: 14px; line-height: 1.35; white-space: pre-wrap; max-width: 92%; }
+.pmsg.user { align-self: flex-end; background: var(--accent); color: #fff; }
+.pmsg.assistant { align-self: flex-start; background: rgba(255,255,255,.08); }
+.pmsg.err { background: rgba(255,69,58,.15); }
+.pdone { margin-top: 5px; font-size: 12px; color: #30d158; } .pdone.warn { color: #ff9f0a; }
+.prow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pform { display: flex; gap: 8px; align-items: flex-end; }
+.pform textarea { flex: 1; min-height: 44px; resize: vertical; padding: 9px 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: inherit; font: inherit; font-size: 15px; }
+.pilot-key { width: 100%; box-sizing: border-box; margin: 6px 0 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: inherit; font-size: 15px; }

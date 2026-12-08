@@ -80,7 +80,7 @@ export function subsPanel(api) {
   // плитки анимаций: на каждой кнопке анимация играет сама
   const animTiles = (list, on, pick, kind) => {
     const cvs = [], t0 = performance.now();
-    const box = h("div.tiles.anim", {}, favSort("anim-" + kind, list).map(([k, n]) => { const cv = h("canvas", { width: 180, height: 76 }); cvs.push([cv, k]); return h("button" + (on === k ? ".on" : ""), { onclick: () => pick(k), "aria-label": n }, cv, k !== "none" && favStar("anim-" + kind, k, rerender), h("span", {}, n)); }));
+    const box = h("div.tiles.anim", {}, favSort("anim-" + kind, list).map(([k, n]) => { const cv = h("canvas", { width: 180, height: 76 }); cvs.push([cv, k]); return h("button" + (on === k ? ".on" : ""), { onclick: () => { useRecent("anim-" + kind, k); pick(k); }, "aria-label": n }, cv, k !== "none" && favStar("anim-" + kind, k, rerender), h("span", {}, n)); }));
     const base = { font: "Montserrat", size: 0.2, x: 0.5, y: 0.5, color: "#ffffff", stroke: 0, shadow: 0, hl: "none", in: "none", out: "none", loop: "none", maxChars: 99, hlColor: "#ffd60a" };
     const one = (a, b) => [{ start: a, end: b, words: [{ text: "Текст", start: a, end: b }] }];
     const three = [{ start: -1, end: 9, words: ["Раз", "два", "три"].map((x, i) => ({ text: x, start: 0.15 + i * 0.6, end: 0.7 + i * 0.6 })) }];
@@ -111,7 +111,7 @@ export function subsPanel(api) {
       const cv = h("canvas", { width: 320, height: 120 });
       const paint = () => { const c = cv.getContext("2d"); c.clearRect(0, 0, 320, 120); drawSubs(c, 320, 120, 0.3, [{ start: 0, end: 9, words: [{ text: name.split(" ")[0], start: 0, end: 0.2 }, ...(name.includes(" ") ? [{ text: name.split(" ").slice(1).join(" "), start: 0.2, end: 9 }] : [])] }], { ...v, size: Math.min(0.15, 1.5 / Math.max(6, name.length)), x: 0.5, y: 0.5, rot: 0, in: "none", out: "none", loop: "none", reveal: false, maxChars: 99 }); };
       paint(); useFont(v.font).then(paint).catch(() => {});
-      return h("button" + (same(v) ? ".on" : ""), { onclick: () => apply(v), "aria-label": name }, cv, !del && favStar("style", name, rerender), del && h("span.x", { onclick: (e) => { e.stopPropagation(); del(); } }, icon("close", 12)));
+      return h("button" + (same(v) ? ".on" : ""), { onclick: () => { if (!del) useRecent("style", name); apply(v); }, "aria-label": name }, cv, !del && favStar("style", name, rerender), del && h("span.x", { onclick: (e) => { e.stopPropagation(); del(); } }, icon("close", 12)));
     };
     body = [h("div.presets", {}, favSort("style", PRESETS).map(([name, v]) => tile(name, v))),
       h("div.sec", {}, h("span", {}, "Мои стили"), h("button.link", { onclick: async () => {

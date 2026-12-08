@@ -183,6 +183,57 @@ await ed(() => window.__ed.seek(5)); await page.waitForTimeout(200);
 await page.locator('.panel input[aria-label="Наезд ролика"]').fill("1.6").catch(() => {});
 const cam = await ed(() => ({ n: (window.__ed.P.cam || []).length, j: (window.__ed.job().cam || []).length, s: window.__ed.P.cam?.[1]?.scale }));
 ok(cam.n === 2 && cam.j === 2 && Math.abs(cam.s - 1.6) < 0.01, "движение всего ролика: два ключа по времени ролика, уходят сборщику");
+// разгон/торможение у ключа: линия на ◆ — в панели ползунки, значение уходит сборщику
+await ed(() => window.__ed.seek(1)); await page.waitForTimeout(300);
+await page.locator('[data-ease=out] input').fill("0.8").catch(() => {});
+await ed(() => window.__ed.seek(5)); await page.waitForTimeout(300);
+await page.locator('[data-ease=in] input').fill("0.5").catch(() => {});
+const ease = await ed(() => ({ o: window.__ed.P.cam?.[0]?.eout, i: window.__ed.P.cam?.[1]?.ein, j: window.__ed.job().cam?.[0] }));
+ok(ease.o === 0.8 && ease.i === 0.5 && ease.j && ease.j.length === 8 && ease.j[7] === 0.8, "ключ: «Разгон от ключа» и «Торможение к ключу» в панели, уходят сборщику " + JSON.stringify(ease));
+await page.screenshot({ path: "tests/shots/mouse-ease.png" });
+// ключи на строке субтитров: ◆ ставится, перетаскивание в другом месте — второй ключ, строка едет, уходит сборщику
+await page.keyboard.press("Escape").catch(() => {});
+await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([hidden]) [data-tool=back]").first().click().catch(() => {});
+{
+  const L = await ed(() => { const ls = window.__ed.lines, l = ls.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a), ls[0]); return l && { s: l.start, e: l.end, i: window.__ed.lines.indexOf(l) }; });
+  await ed((L) => window.__ed.seek(L.s + 0.1), L);
+  await page.locator(`.sub[data-i="${L.i}"]`).dispatchEvent("click"); await page.waitForTimeout(250);
+  await page.click('.transport [data-tool="key-add"], [data-tool="key-add"]').catch(() => {});
+  await ed((L) => window.__ed.seek(L.e - 0.15), L); await page.waitForTimeout(300);
+  const vb = await page.locator(".view canvas").first().boundingBox();
+  const y0 = await ed(() => { const st = window.__ed.P.subs.style; return st.y ?? 0.72; });
+  await page.mouse.move(vb.x + vb.width * 0.5, vb.y + vb.height * y0); await page.mouse.down();
+  await page.mouse.move(vb.x + vb.width * 0.5, vb.y + vb.height * (y0 - 0.3), { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200);
+  const sk = await ed((L) => { const l = window.__ed.lines[L.i], w = window.__ed.P.words[l.key][l.i0], jl = (window.__ed.job().subs?.lines || []).find((x) => x.keys); return { n: w.ls?.keys?.length, y: w.ls?.keys?.map((k) => +(k.y ?? -1).toFixed(2)), job: !!jl, kf: document.querySelectorAll(".sub .kf").length }; }, L);
+  ok(sk.n === 2 && sk.y[1] < sk.y[0] - 0.1 && sk.job && sk.kf === 2, "строка субтитров по ключам: два ◆, едет вверх, уходит сборщику " + JSON.stringify(sk));
+  await page.screenshot({ path: "tests/shots/mouse-subkeys.png" });
+}
+// «Помощник»: ключ только на устройстве; просьба → действия в проекте одним шагом отмены, инструкция, кнопка «Открыть»
+{
+  let sent = null;
+  await page.route("https://api.anthropic.com/**", async (route) => {
+    sent = { body: JSON.parse(route.request().postData() || "{}"), key: route.request().headers()["authorization"], hs: Object.keys(route.request().headers()).join(",") };
+    const N = { start: null, end: null, value: null, name: null, text: null, index: null };
+    const out = { say: "Добавил сильную тряску и тёплый цвет. Ключи ставятся кнопкой ◆+ у ▶.", actions: [{ ...N, op: "effect", name: "shake.hi", start: 1, end: 2.5 }, { ...N, op: "look", name: "warm", value: 1 }, { ...N, op: "text", text: "Привет", start: 0.5, end: 2 }, { ...N, op: "open", name: "fx" }] };
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "msg_test", type: "message", role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: JSON.stringify(out) }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 } }) });
+  });
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([hidden]) [data-tool=back]").first().click().catch(() => {});
+  await page.click("nav.tools:not([hidden]) [data-tool=pilot]");
+  await page.fill(".pilot-key", "sk-ant-test-key"); await page.click("[data-pilot-key=save]");
+  const n0 = await ed(() => ({ fx: window.__ed.P.effects.length, tx: window.__ed.P.texts.length, look: window.__ed.P.look?.id || null }));
+  await page.fill(".pilot-in", "Добавь сильную тряску на первой секунде, сделай тёплым и напиши Привет");
+  await page.click("[data-pilot-send]");
+  await page.waitForSelector(".pmsg.assistant", { timeout: 20000 }).catch(() => {});
+  const r = await ed(() => { const P = window.__ed.P, f = P.effects.at(-1); return { fx: P.effects.length, tx: P.texts.length, v: f?.v, a: f?.amount, look: P.look?.id, inProj: JSON.stringify(P).includes("sk-ant"), open: !!document.querySelector(".pmsg.assistant .chip"), txt: document.querySelector(".pmsg.assistant")?.innerText || "" }; });
+  ok(sent && sent.key === "Bearer sk-ant-test-key" && sent.body.model === "claude-opus-5-5" && sent.body.output_config?.format?.type === "json_schema" && /Проект сейчас/.test(JSON.stringify(sent.body.messages)) && r.fx === n0.fx + 1 && r.v === "shake.hi" && r.a === 1.4 && r.look === "warm" && r.tx === n0.tx + 1 && !r.inProj && r.open && /◆/.test(r.txt),
+    "помощник: просьба → эффект, цвет, титр в проекте; подсказка и «Открыть»; ключ не в проекте " + JSON.stringify({ ...r, n0, txt: r.txt.slice(0, 80), key: sent?.key, hs: sent?.hs, model: sent?.body?.model, oc: sent?.body?.output_config?.format?.type, pr: /Проект сейчас/.test(JSON.stringify(sent?.body?.messages)) }));
+  await page.screenshot({ path: "tests/shots/mouse-pilot.png" });
+  await page.click("[data-pilot-undo]"); await page.waitForTimeout(300);
+  const u = await ed(() => ({ fx: window.__ed.P.effects.length, tx: window.__ed.P.texts.length, look: window.__ed.P.look?.id || null }));
+  ok(u.fx === n0.fx && u.tx === n0.tx && u.look === n0.look, "помощник: «Отменить» убирает всё сделанное одним шагом " + JSON.stringify({ u, n0 }));
+  await page.unroute("https://api.anthropic.com/**");
+}
 await page.click(".panel-head >> text=Готово").catch(() => {});
 // курсор «⟷» на краю
 const cur = await ed(() => getComputedStyle(document.querySelector(".clip .grip.r")).cursor);

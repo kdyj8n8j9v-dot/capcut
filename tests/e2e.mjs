@@ -646,11 +646,30 @@ async function run(label, viewport, scale) {
   await page.click('.panel-head >> text=Готово');
   await ed(() => { window.__ed.pause(); window.__ed.seek(1); });
   await tool("fx"); await page.waitForTimeout(400);
+  await page.locator(".fx-tiles [data-fx=zoom]").first().scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
   const demo = await page.evaluate(() => { const cs = [...document.querySelectorAll(".fx-tiles canvas")], px = (c) => [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data].reduce((a, v) => a + v, 0);
     const v = cs.find((c) => c.closest("[data-fx=zoom]")), a = px(v); return { n: cs.length, a, g: document.querySelectorAll(".fx-gname").length }; });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(700);
   const demo2 = await page.evaluate(() => { const c = document.querySelector(".fx-tiles [data-fx=zoom] canvas"); return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data].reduce((a, v) => a + v, 0); });
   ok(demo.n >= 41 && demo.g >= 10 && demo.a > 0 && demo2 !== demo.a, `40 эффектов и облако по ${demo.g} группам, на плитках живые образцы (играют)`);
+  // библиотека: вкладка группы — с вариантами; поиск; ★ — вкладка «Избранное»
+  {
+    await page.click('[data-fxtab=cam]'); await page.waitForTimeout(200);
+    const nCam = await page.locator(".fx-tiles [data-fx]").count();
+    await page.fill(".fx-search", "тряска"); await page.waitForTimeout(250);
+    const nQ = await page.locator(".fx-tiles [data-fx]").count();
+    await page.fill(".fx-search", ""); await page.waitForTimeout(200);
+    await page.click('[data-fxtab=all]'); await page.waitForTimeout(200);
+    await page.locator('.fx-tiles [data-fx="shake"] .star').click(); await page.waitForTimeout(200);
+    const favTab = await page.locator('[data-fxtab=fav]').count(), total = await page.evaluate(() => (document.querySelector(".fx-search").placeholder.match(/\d+/) || [0])[0]);
+    ok(nCam > 10 && nQ >= 3 && favTab === 1 && +total >= 190, `библиотека эффектов: ${total} шт., вкладки групп с вариантами (${nCam} в «Камера»), поиск (${nQ}), ★ — своя вкладка`);
+    await page.click('[data-fxtab=cam]'); await page.waitForTimeout(200);
+    await page.locator('.fx-tiles [data-fx="shake.hi"]').click(); await page.waitForTimeout(300);
+    const fv = await ed(() => { const f = window.__ed.P.effects.at(-1); return { k: f.kind, v: f.v, a: f.amount, j: (window.__ed.job().effects || window.__ed.job().subs?.effects || []).length }; });
+    ok(fv.k === "shake" && fv.v === "shake.hi" && fv.a === 1.4, "вариант «Тряска сильно»: тот же эффект с силой 140 % " + JSON.stringify(fv));
+    await page.click('[aria-label="Отменить"]'); await page.waitForTimeout(200);
+    await shot("7m2-fxlib");
+  }
   await shot("7m0-fxlist");
   await page.evaluate(() => { const p = document.querySelector(".panel"); p.scrollTop = p.scrollHeight; });   // список пролистан вниз, как у владельца
   await page.click('.fx-tiles [data-fx="flash"]');

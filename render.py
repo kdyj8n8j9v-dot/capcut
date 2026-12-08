@@ -460,7 +460,12 @@ def mix_sounds(voice, sounds, T, out_wav):
         fi, fo = min(float(x.get("fadeIn") or 0), d), min(float(x.get("fadeOut") or 0), d)
         ks = x.get("keys") or []
         if ks and not x.get("mute"):   # громкость по ключам (app/js/keys.mjs SND_KEYS): та же кривая, что в превью
-            e = curve_expr([float(k["t"]) for k in ks], [float(k.get("volume", vol)) for k in ks], [k.get("curve") or "smooth" for k in ks])
+            kx, ky, km = [float(k["t"]) for k in ks], [float(k.get("volume", vol)) for k in ks], [k.get("curve") or "smooth" for k in ks]
+            ke = key_eases(ks, lambda k, n: k.get(n))
+            if ke:   # разгон/торможение у ключей: та же кривая, записанная частыми ровными отрезками
+                fx = [kx[0]] + [kx[j] + (kx[j + 1] - kx[j]) * q / 16 for j in range(len(kx) - 1) for q in range(1, 17)]
+                kx, ky, km = fx, [curve_at(kx, ky, v, km, ke) for v in fx], ["linear"] * len(fx)
+            e = curve_expr(kx, ky, km)
             chain = f"[{i}:a]{fmt},volume=eval=frame:volume='{e}'"
         else:
             chain = f"[{i}:a]{fmt},volume={vol:.4f}"
@@ -489,7 +494,28 @@ def output_size(project, info):
     return 2160, 3840  # landscape source → 9:16 at 4K height
 
 
-def curve_at(xs, ys, x, modes=None):
+def ease_u(u, eo, ei):
+    """app/js/keys.mjs easeU: время отрезка по кривой Безье (eo, 0)–(1 − ei, 1) — разгон от ключа и торможение к ключу"""
+    x1, x2 = eo, 1 - ei
+    lo, hi, s = 0.0, 1.0, u
+    for _ in range(40):
+        s = (lo + hi) / 2
+        bx = 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s
+        if bx < u:
+            lo = s
+        else:
+            hi = s
+    return 3 * (1 - s) * s * s + s * s * s
+
+
+def key_eases(keys, get):
+    """app/js/keys.mjs keyEases: [eout ключа i, ein ключа i+1]; get(k, "ein") — значение ключа"""
+    if not any((get(k, "ein") or 0) or (get(k, "eout") or 0) for k in keys):
+        return None
+    return [[float(get(k, "eout") or 0), float(get(keys[i + 1], "ein") or 0) if i + 1 < len(keys) else 0.0] for i, k in enumerate(keys)]
+
+
+def curve_at(xs, ys, x, modes=None, eases=None):
     """app/js/keys.mjs curveAt: монотонный кубический сплайн Эрмита через все ключи (pchip, наклон 0 на концах и где
     движение меняет направление); modes[i] — кривая отрезка i→i+1: smooth / linear / hold"""
     n = len(xs)
@@ -509,6 +535,9 @@ def curve_at(xs, ys, x, modes=None):
         return a
     if m == "linear":
         return a + (b - a) * u
+    e = eases[i] if eases else None
+    if e and (e[0] > 0 or e[1] > 0):
+        return a + (b - a) * ease_u(u, e[0], e[1])
 
     def d(k):
         return (ys[k + 1] - ys[k]) / max(1e-6, xs[k + 1] - xs[k])
@@ -571,7 +600,8 @@ def key_frame(keys, t):
     names = ("scale", "x", "y", "rot")
     xs = [k[0] for k in keys]
     modes = [k[5] if len(k) > 5 else "smooth" for k in keys]
-    return {n: curve_at(xs, [k[i + 1] for k in keys], t, modes) for i, n in enumerate(names)}
+    eases = key_eases(keys, lambda k, n: (k[6] if n == "ein" else k[7]) if len(k) > 7 else 0)
+    return {n: curve_at(xs, [k[i + 1] for k in keys], t, modes, eases) for i, n in enumerate(names)}
 
 
 ONE_SHOT = {"flash", "shot", "bflash", "out", "in", "zoom", "zshake", "kin", "kout", "spin", "iris", "open", "tvoff", "photo", "flash2", "sweep"}
