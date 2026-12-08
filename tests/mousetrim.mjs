@@ -76,6 +76,11 @@ await page.click(".panel .tabs >> text=Шрифт"); await page.click("[data-cas
 const up = await ed(() => window.__ed.P.subs.style.case === "upper" && window.__ed.lines[0].words[0].text === window.__ed.lines[0].words[0].text.toUpperCase());
 await page.click("[data-case=upper]"); await page.waitForTimeout(150);
 ok(up && await ed(() => window.__ed.P.subs.style.case) === "none", "галочка «ЗАГЛАВНЫЕ БУКВЫ»: ставится — заглавные, снимается — обычные");
+await ed(() => { const P = window.__ed.P, st = { ...P.subs.style }; P.subs.styles = [{ name: "Основной", style: { ...st, font: "Montserrat" } }]; P.subs.style = { ...st, font: "Montserrat" }; window.__ed.subApi.rerender(); });
+await page.click(".panel .tabs >> text=Стили"); await page.waitForTimeout(200);
+const sum = await page.locator("[data-summary]").innerText().catch(() => "");
+ok(/Основной/.test(sum) && /Montserrat/.test(sum) && await page.locator(".presets button.on[aria-label=Основной]").count() >= 1, "стиль проекта виден и подсвечен, сводка «что стоит»: " + sum.replace(/\s+/g, " "));
+await page.screenshot({ path: "tests/shots/mouse-substyle.png" });
 await page.click(".panel-head >> text=Готово").catch(() => {});
 // Ctrl + колесо — приблизить/отдалить дорожку
 {

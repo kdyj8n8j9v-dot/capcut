@@ -119,7 +119,15 @@ export function subsPanel(api) {
         if (name) { const v = { ...cur }; for (const k of ["x", "y", "rot", "shift"]) delete v[k]; settings.set("subStyles", [...mine, { name, style: v }]); rerender(); toast("Стиль сохранён"); }
       } }, "Сохранить текущий")),
       mine.length ? h("div.presets", {}, mine.map((m, i) => tile(m.name, m.style, async () => { if (await ask("Удалить стиль?", `«${m.name}»`)) { settings.set("subStyles", mine.filter((_, k) => k !== i)); rerender(); } })))
-        : h("p.hint", {}, "Настройте вид как нравится и сохраните — стиль появится здесь и в других проектах.")];
+        : h("p.hint", {}, "Настройте вид как нравится и сохраните — стиль появится здесь и в других проектах."),
+      // стили, записанные в самом проекте (P.subs.styles — их кладёт и чат «Монтаж»): видно, какой стоит на субтитре
+      api.kind !== "text" && [h("div.sec", {}, h("span", {}, "Стили этого проекта"), h("button.link", { "data-projstyle": "save", onclick: async () => {
+        const list = (P.subs.styles ||= []);
+        const name = await askText("Название стиля в проекте", "Стиль " + (list.length + 1));
+        if (name) { const v = { ...cur }; for (const k of ["x", "y", "rot", "shift"]) delete v[k]; change(() => { P.subs.styles = [...list.filter((x) => x.name !== name), { name, style: v }]; }); toast("Стиль сохранён в проект"); }
+      } }, "Сохранить текущий")),
+        (P.subs?.styles || []).length ? h("div.presets", {}, P.subs.styles.map((m, i) => tile(m.name, m.style, async () => { if (await ask("Убрать стиль из проекта?", `«${m.name}»`)) change(() => { P.subs.styles = P.subs.styles.filter((_, k) => k !== i); }); })))
+          : h("p.hint", {}, "Стили, сохранённые здесь, лежат в самом проекте — их видно на любом устройстве и в чате «Монтаж».")]];
   } else if (tab === 1) {     // ——— текст
     // правка прямо в списке: Enter — слова после курсора уходят в новый субтитр ниже; стирание в начале строки склеивает с верхней
     const focusLine = (k, pos) => requestAnimationFrame(() => { const el = document.querySelector(`.panel .line-edit[data-i="${k}"]`); if (el) { el.focus(); const p = pos < 0 ? el.value.length : pos; el.setSelectionRange(p, p); } });
@@ -252,10 +260,18 @@ export function subsPanel(api) {
         P.words[one.key][api.word.idx - 1].rb ? "✓ С этого слова — новый ряд" : "С этого слова — новый ряд"),
       P.words[one.key][api.word.idx - 1].rb && h("button.btn.sm", { "data-rowstyle": "1", onclick: () => api.setRow({ key: one.key, idx: api.word.idx }) }, "Стиль этого ряда")),
     rowMode && h("p.hint", {}, "Шрифт, размер, цвет и анимация этого ряда — свои; остальное как у всего субтитра."));
+  // сводка «что стоит» одной строкой: стиль (если совпадает с известным), шрифт, размер, цвет, появление/исчезание, слой
+  const known = [...(P.subs?.styles || []).map((m) => [m.name, m.style]), ...(settings.get("subStyles") || []).map((m) => [m.name, m.style]), ...PRESETS];
+  const styleName = (known.find(([, v]) => Object.keys(v).every((k) => ["x", "y", "rot", "shift"].includes(k) || JSON.stringify(cur[k]) === JSON.stringify(v[k]))) || [])[0];
+  const an = (list, k, d) => (k === "none" ? "нет" : ((list.find(([x]) => x === k) || [, k])[1] + " " + String(d).replace(".", ",") + " с"));
+  const summary = api.kind !== "text" && h("div.sub-sum", { "data-summary": "1" },
+    styleName && h("b", {}, styleName), h("span", {}, cur.font), h("span", {}, Math.round(cur.size * 1000)),
+    h("i.sw", { style: { background: cur.color } }), h("span", {}, "↑ " + an(ANIM_IN, cur.in, cur.inDur)), h("span", {}, "↓ " + an(ANIM_OUT, cur.out, cur.outDur)),
+    !api.all && sel.length ? h("span", {}, "слой " + ((sel[0].layer | 0) + 1)) : null, cur.wordIn !== "none" ? h("span", {}, "слова по речи") : null);
   // у текста разделы выбираются кнопками строки внизу (Стиль, Шрифт, Цвет, Анимация) — без вкладок внутри
   if (api.kind === "text") return [head("Текст · " + (tab === 0 ? "Стиль" : TABS[tab])), ...(api.top || []),
     h("div.sliders", {}, body), ...(api.bottom || [])];
-  return [head("Субтитры"), scopeBox,
+  return [head("Субтитры"), summary, scopeBox,
     h("div.seg.scroll.tabs", {}, TABS.map((n, i) => allowed.includes(i) && h("button" + (i === tab ? ".on" : ""), { onclick: () => { tab = i; rerender(); } }, n))),
     h("div.sliders", {}, body),
     api.all && h("button.btn.wide", { onclick: () => change(() => P.subs.on = !P.subs.on) }, P.subs.on ? "Скрыть субтитры" : "Показать субтитры")];
