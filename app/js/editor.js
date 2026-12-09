@@ -496,7 +496,8 @@ export async function openEditor(P, onExit) {
     const a1 = q();
     const c2 = over.getContext("2d");
     c2.clearRect(0, 0, over.width, over.height);
-    { const ms = masksAt(P.masks, t); if (ms.length) for (const m of ms) drawMaskCached(c2, over.width, over.height, m, newCv); else drawMaskCached(c2, over.width, over.height, loc && loc.clip.mask, newCv); }   // все маски в этот миг: видно только там, где видно в каждой   // маска ролика: своя дорожка, ключи
+    { const ms = masksAt(P.masks, t, maskXf), io = (m) => (m.fillImg ? ovImgs.get(m.fillImg)?.img || (loadMaskImg(m.fillImg), null) : null);
+      if (ms.length) for (const m of ms) drawMaskCached(c2, over.width, over.height, m, newCv, io); else drawMaskCached(c2, over.width, over.height, loc && loc.clip.mask, newCv); }   // все маски в этот миг: видно только там, где видно в каждой   // маска ролика: своя дорожка, ключи
     poolN = 0;
     // смешивание: свой холст на режим (залит нейтральным цветом), CSS mix-blend-mode — как ffmpeg blend у сборщика
     const groups = blendGroups(t, P.overlays, P.effects);
@@ -818,6 +819,7 @@ export async function openEditor(P, onExit) {
     if (o.kind === "video") { const r = ovVids.get(o.id); return r && r.ok ? { img: r.v, w: r.w, h: r.h } : null; }
     const r = ovImgs.get(o.image); return r && r.img ? r : null;
   }
+  function loadMaskImg(k) { if (k && !ovImgs.has(k)) loadOv({ kind: "image", image: k }); }
   async function loadOv(o) {
     if (o.kind === "shape") return;   // фигура рисуется сама
     if (o.kind === "video") {
@@ -990,6 +992,7 @@ export async function openEditor(P, onExit) {
     if (Math.abs(delta) < 0.001) return;
     const cut = at + Math.min(0, delta), tot = total();
     for (const l of [P.texts, P.overlays, P.sounds, P.effects, P.clouds, P.masks]) for (const o of l || []) {
+      if (o.clip) continue;   // маска клипа едет с клипом сама (syncMaskClips)
       if (o.start >= at - 0.001) { o.start += delta; o.end += delta; }
       else if (delta < 0 && o.start >= cut) { const ln = o.end - o.start; o.start = cut; o.end = cut + ln; }
       o.start = Math.max(0, o.start); o.end = Math.min(Math.max(o.start + 0.1, o.end), Math.max(tot, o.start + 0.1));
@@ -1265,9 +1268,28 @@ export async function openEditor(P, onExit) {
     begin(); pause();
     const loc = locate(t), i = loc ? loc.i : -1, s0 = i >= 0 ? startOf(i) : t, e0 = i >= 0 ? s0 + len(P.clips[i]) : Math.min(total(), t + 3);
     const m = { id: uid(), start: Math.max(0, Math.min(s0, total() - 0.2)), end: Math.max(s0 + 0.2, e0), ...MASK_DEFAULT, shape };
+    if (i >= 0) { m.clip = P.clips[i].id; m.cs = startOf(i); }   // как в CapCut Pro: маска клипа едет и растёт вместе с ним
     clearObjSel("mask"); P.masks.push(m); maskSel = m.id; objView = "mk-edit";
     if (panel !== "mask") { panel = "mask"; requestAnimationFrame(fit); }
     layoutMasks(); draw(); renderPanel(); syncBar(); save();
+  }
+  // маски, привязанные к клипу: клип переехал на дорожке (перестановка, удаление соседа, обрезка) — маска вместе с ним
+  function syncMaskClips() {
+    for (const m of P.masks || []) {
+      if (!m.clip) continue;
+      const i = P.clips.findIndex((c) => c.id === m.clip);
+      if (i < 0) { delete m.clip; delete m.cs; continue; }   // клип удалён — маска остаётся сама по себе
+      const s0 = startOf(i);
+      if (m.cs != null && Math.abs(s0 - m.cs) > 1e-6) { const d = s0 - m.cs; m.start = Math.max(0, m.start + d); m.end += d; }
+      m.cs = s0;
+    }
+  }
+  // кадр клипа маски в момент t (место, размер, поворот клипа с ключами и движением всего ролика)
+  function maskXf(m, tt) {
+    if (!m.clip) return null;
+    const i = P.clips.findIndex((c) => c.id === m.clip); if (i < 0) return null;
+    const c = P.clips[i], fr = withCam(frameAt(c, clamp(tt - startOf(i), 0, len(c))), P.cam, tt);
+    return { x: fr.x || 0, y: fr.y || 0, s: fr.scale ?? 1, rot: fr.rot || 0 };
   }
   function removeMask() { begin(); P.masks = P.masks.filter((m) => m.id !== maskSel); maskSel = null; layoutMasks(); draw(); renderPanel(); syncBar(); save(); }
   // старые маски клипов («впечатанные») — на дорожку масок, с тем же местом и временем
@@ -1544,6 +1566,7 @@ export async function openEditor(P, onExit) {
 
   // ——— таймлайн
   function layout() {
+    syncMaskClips();
     const tot = total();
     track.replaceChildren(...P.clips.map((c) => {
       const el = h("div.clip" + (c.id === sel ? ".sel" : "") + (vids.has(c.media) ? "" : ".missing"), { "data-id": c.id, style: { width: len(c) * pps + "px", marginRight: -ovl(P.clips.indexOf(c)) * pps + "px" } },
@@ -2448,8 +2471,19 @@ export async function openEditor(P, onExit) {
           ksl("Поворот", "rot", -180, 180, (v) => Math.round(v) + "°", 1), ksl("Растушёвка края", "feather", 0, 0.5),
           mk.shape === "rect" ? slider("Скругление углов", () => mk.round ?? MASK_DEFAULT.round, (v) => { mk.round = v; }, { min: 0, max: 1, def: MASK_DEFAULT.round }) : null),
         h("button.check" + (mk.invert ? ".on" : ""), { onclick: () => ch(() => { mk.invert = !mk.invert; }) }, h("i", {}, mk.invert ? icon("check", 14) : null), "Наоборот: закрыть то, что внутри"),
-        // цвет за маской: один цвет или градиент сверху вниз (fill → fill2)
-        h("div.sl-top", {}, "Цвет за маской"),
+        // как в CapCut Pro: маска клипа едет по дорожке и повторяет его кадр (место, размер, поворот, ключи)
+        h("button.check" + (mk.clip ? ".on" : ""), { "data-mask-clip": "1", onclick: () => ch(() => {
+          if (mk.clip) { delete mk.clip; delete mk.cs; return; }
+          const loc = locate(clamp(t, mk.start, mk.end - 0.01)); if (!loc) return toast("Под маской нет клипа");
+          mk.clip = loc.clip.id; mk.cs = startOf(loc.i);
+        }) }, h("i", {}, mk.clip ? icon("check", 14) : null), "Вместе с клипом (двигается и растёт с ним)"),
+        // фон за маской: картинка (как в CapCut Pro), цвет или градиент сверху вниз (fill → fill2)
+        h("div.sl-top", {}, "Фон за маской"),
+        h("div.row-btns.mfill", {},
+          h("button.btn.sm", { "data-mask-img": "1", onclick: () => { pause(); openOverlayPicker({ onImage: (rec) => { begin(); P.images[rec.key] = { name: rec.name, w: rec.w, h: rec.h, path: rec.path }; mk.fillImg = rec.key; loadMaskImg(rec.key); draw(); renderPanel(); save(); }, onVideo: () => toast("Фоном маски может быть картинка — видео ставьте наложением под маску") }); } }, icon("photo", 16), mk.fillImg ? "Другая картинка" : "Картинка"),
+          mk.fillImg ? h("span.muted", {}, P.images[mk.fillImg]?.name || "картинка") : null,
+          mk.fillImg ? h("button.link", { onclick: () => ch(() => { delete mk.fillImg; }) }, "Убрать картинку") : null),
+        mk.fillImg ? null : h("div.sl-top", {}, "Цвет за маской"),
         h("div.row-btns.mfill", {},
           h("input", { type: "color", "data-mask-fill": "1", value: mk.fill || "#000000", "aria-label": "Цвет за маской", oninput: (e) => { begin(); if (e.target.value === "#000000" && !mk.fill2) delete mk.fill; else mk.fill = e.target.value; layoutMasks(); draw(); save(); } }),
           h("button.check" + (mk.fill2 ? ".on" : ""), { "data-mask-grad": "1", onclick: () => ch(() => { if (mk.fill2) delete mk.fill2; else { mk.fill ||= "#c47868"; mk.fill2 = "#28161c"; } }) }, h("i", {}, mk.fill2 ? icon("check", 14) : null), "Градиент сверху вниз"),
@@ -2736,8 +2770,9 @@ export async function openEditor(P, onExit) {
     const cr = canvas.getBoundingClientRect(), vr = view.getBoundingClientRect();
     if (panel === "mask" && maskSel) {
       const o = P.masks.find((x) => x.id === maskSel && t >= x.start && t < x.end); if (!o) return null;
+      const xf = maskXf(o, t) || { x: 0, y: 0, s: 1, rot: 0 }, fw = cr.width * xf.s, fh = cr.height * xf.s;   // маска клипа — в кадре клипа
       return { m: mkNow(o), set: (k, v) => { const had = o.keys?.length && objKeyAt(o, t - o.start); objEdit(o, MASKT_KEYS, mkNow(o))[k] = v; if (o.keys?.length && !had) layoutMasks(); },
-        frame: { l: cr.left - vr.left, t: cr.top - vr.top, w: cr.width, h: cr.height, rot: 0 } };
+        frame: { l: cr.left - vr.left + cr.width / 2 + xf.x * cr.width - fw / 2, t: cr.top - vr.top + cr.height / 2 + xf.y * cr.height - fh / 2, w: fw, h: fh, rot: xf.rot } };
     }
     if (panel === "overlay" && ovTab === 2 && ovSel) {
       const o = P.overlays.find((x) => x.id === ovSel && t >= x.start && t < x.end); if (!o || !o.mask || !o.mask.shape || o.mask.shape === "none") return null;
@@ -2812,7 +2847,7 @@ export async function openEditor(P, onExit) {
     const ov = ok === "overlay" && P.overlays.find((x) => x.id === ovSel && t >= x.start && t < x.end);
     const clipFree = !panel && !ok && !!sel && !target()?.keys?.length;   // (с ключами кадр правится в «Кадре»)   // выбран клип, панели нет — его кадр двигается пальцем, касание без движения — пуск
     const om = ov && panel === "overlay" && ovTab === 2 && ov.mask && ov.mask.shape && ov.mask.shape !== "none";   // вкладка «Маска» наложения: тянем маску, а не наложение
-    const mode = panel === "frame" || clipFree ? "frame" : tx ? "txt" : om ? "omask" : ov ? "ov" : mk ? "mask" : cl ? "cloud" : panel === "subs" && P.subs?.on && lines.length ? "subs" : null;
+    const mode = panel === "frame" || clipFree ? "frame" : tx ? "txt" : om ? "omask" : ov ? "ov" : mk ? (mkObj.clip ? "omask" : "mask") : cl ? "cloud" : panel === "subs" && P.subs?.on && lines.length ? "subs" : null;
     if (!mode) { if (ptrs.size === 0) toggle(); return; }
     const c = mode === "frame" ? target() : null; if (mode === "frame" && !c) return;
     canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e);

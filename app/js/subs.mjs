@@ -213,16 +213,20 @@ export function maskPath(ctx, shape, w, h) {
   }
   ctx.closePath();
 }
-export function drawMask(ctx, W, H, m0) {
+// m.xf = { x, y, s, rot } — кадр клипа, к которому привязана маска (как в CapCut Pro: маска едет и растёт вместе с клипом):
+// фигура ставится в координатах кадра клипа; заливка вокруг — по всему кадру ролика. img — картинка-фон за маской (cover).
+export function drawMask(ctx, W, H, m0, img) {
   if (!m0 || !m0.shape || m0.shape === "none") return false;
-  const m = { ...MASK_DEFAULT, ...m0 }, S = Math.max(W, H), f = m.feather * Math.min(W, H) * 0.5, w = m.w * W, h = m.h * H, OFF = S * 4;
+  const m = { ...MASK_DEFAULT, ...m0 }, xf = m.xf, S = Math.max(W, H) * (xf ? Math.max(1, xf.s || 1) : 1), f = m.feather * Math.min(W, H) * 0.5 * (xf ? xf.s || 1 : 1), w = m.w * W, h = m.h * H, OFF = S * 4;
   ctx.save();
   ctx.fillStyle = "#000000";
   if (!m.invert) { ctx.fillRect(0, 0, W, H); ctx.globalCompositeOperation = "destination-out"; }
   // растушёвка: сама фигура рисуется далеко за кадром, в кадр попадает только её размытая «тень»
   const soft = f > 0.5;
   if (soft) { ctx.shadowColor = "#000000"; ctx.shadowBlur = f * 2; ctx.shadowOffsetX = -OFF; }
-  ctx.translate(m.x * W + (soft ? OFF : 0), m.y * H); ctx.rotate(m.rot * Math.PI / 180);
+  if (soft) ctx.translate(OFF, 0);
+  if (xf) { ctx.translate(W / 2 + (xf.x || 0) * W, H / 2 + (xf.y || 0) * H); ctx.rotate((xf.rot || 0) * Math.PI / 180); ctx.scale(xf.s || 1, xf.s || 1); ctx.translate(-W / 2, -H / 2); }
+  ctx.translate(m.x * W, m.y * H); ctx.rotate(m.rot * Math.PI / 180);
   ctx.beginPath();
   if (m.shape === "ellipse") ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
   else if (m.shape === "band") ctx.rect(-3 * S, -h / 2, 6 * S, h);
@@ -232,8 +236,12 @@ export function drawMask(ctx, W, H, m0) {
   else ctx.rect(-w / 2, -h / 2, w, h);
   ctx.fill();
   ctx.restore();
-  // цвет за маской (fill, по умолчанию чёрный) или вертикальный градиент сверху вниз fill → fill2
-  if ((m.fill && m.fill !== "#000000") || m.fill2) {
+  // за маской: картинка (как фон в CapCut Pro), цвет (fill, по умолчанию чёрный) или градиент сверху вниз fill → fill2
+  if (img && img.width) {
+    ctx.save(); ctx.globalCompositeOperation = "source-in";
+    const k = Math.max(W / img.width, H / img.height), iw = img.width * k, ih = img.height * k;
+    ctx.drawImage(img, (W - iw) / 2, (H - ih) / 2, iw, ih); ctx.restore();
+  } else if ((m.fill && m.fill !== "#000000") || m.fill2) {
     ctx.save(); ctx.globalCompositeOperation = "source-in";
     if (m.fill2) { const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, m.fill || "#000000"); g.addColorStop(1, m.fill2); ctx.fillStyle = g; }
     else ctx.fillStyle = m.fill;
@@ -253,18 +261,29 @@ export function maskAt(masks, t) {
   const { id, start, end, keys, ...rest } = m;
   return keys && keys.length ? { ...rest, ...keyedAt(keys, t - start, MASKT_KEYS, { ...MASK_DEFAULT, ...rest }) } : rest;
 }
-export function masksAt(masks, t) {
+// xfOf(m, t) — кадр клипа маски в превью; в задании сборщику — m.xf (постоянный) или m.xfk [[t, x, y, s, rot], …] (по ролику)
+export function xfAt(m, t) {
+  const K = m.xfk; if (!K || !K.length) return m.xf || null;
+  if (t <= K[0][0]) return { x: K[0][1], y: K[0][2], s: K[0][3], rot: K[0][4] };
+  let i = 0; while (i < K.length - 2 && t > K[i + 1][0]) i++;
+  const a = K[i], b = K[Math.min(i + 1, K.length - 1)], u = b[0] > a[0] ? Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0]))) : 0, L = (j) => a[j] + (b[j] - a[j]) * u;
+  return { x: L(1), y: L(2), s: L(3), rot: L(4) };
+}
+export function masksAt(masks, t, xfOf) {
   return (masks || []).filter((x) => t >= x.start && t < x.end && x.shape && x.shape !== "none").map((m) => {
-    const { id, start, end, keys, ...rest } = m;
-    return keys && keys.length ? { ...rest, ...keyedAt(keys, t - start, MASKT_KEYS, { ...MASK_DEFAULT, ...rest }) } : rest;
+    const { id, start, end, keys, xfk, clip, cs, ...rest } = m, xf = xfOf ? xfOf(m, t) : xfAt(m, t);
+    const r = keys && keys.length ? { ...rest, ...keyedAt(keys, t - start, MASKT_KEYS, { ...MASK_DEFAULT, ...rest }) } : rest;
+    if (xf) r.xf = { x: +xf.x.toFixed(5), y: +xf.y.toFixed(5), s: +xf.s.toFixed(5), rot: +xf.rot.toFixed(3) }; else delete r.xf;
+    return r;
   });
 }
-export function drawMaskCached(ctx, W, H, m, make) {
+export function drawMaskCached(ctx, W, H, m, make, imgOf) {
   if (!m || !m.shape || m.shape === "none") return false;
-  const key = W + "x" + H + JSON.stringify(m);
+  const img = imgOf ? imgOf(m) : null;   // картинка-фон за маской: imgOf(маска) → загруженная картинка или null
+  const key = W + "x" + H + JSON.stringify(m) + (img ? ":i" : "");
   let c = maskCache.get(key);
   if (!c) {
-    c = make(W, H); drawMask(c.getContext("2d"), W, H, m);
+    c = make(W, H); drawMask(c.getContext("2d"), W, H, m, img);
     maskCache.set(key, c);
     if (maskCache.size > 12) maskCache.delete(maskCache.keys().next().value);
   }

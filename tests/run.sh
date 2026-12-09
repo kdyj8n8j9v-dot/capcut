@@ -8,4 +8,5 @@ r=$?
 bash tests/parity.sh || r=1   # превью = готовое видео
 NODE_PATH=$(npm root -g) node tests/mousetrim.mjs || r=1   # мышь: края объектов тянутся сразу
 python3 tests/slicetest.py 9 || r=1   # сборка по частям из кусков = из целых файлов
+node tests/masktest.mjs || r=1   # маски у сборщика: кадр клипа, градиент, картинка
 exit $r

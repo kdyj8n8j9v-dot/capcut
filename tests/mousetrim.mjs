@@ -342,6 +342,15 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   await page.click("[data-mask-grad]"); await page.waitForTimeout(150);
   const fl = await ed(() => { const m = window.__ed.P.masks.at(-1), j = (window.__ed.job().subs?.masks || []).at(-1); return { f: m.fill, f2: m.fill2, j: j && j.fill2 }; });
   ok(fl.f === "#c47868" && fl.f2 === "#28161c" && fl.j === "#28161c", "цвет за маской: градиент сверху вниз, уходит сборщику " + JSON.stringify(fl));
+  // маска клипа (CapCut Pro): привязана к клипу под линией; клип меньше и сдвинут — маска в его кадре; уходит сборщику кадром клипа
+  const mc = await ed(() => { const E = window.__ed, P = E.P, m = P.masks.at(-1), c = P.clips.find((x) => x.id === m.clip); if (!c) return { clip: false };
+    c.frame = { scale: 0.5, x: 0.2, y: 0, rot: 0 }; E.layout();
+    const j = (E.job().subs?.masks || []).find((x) => x.shape === m.shape && (x.xf || x.xfk)); const k = j && (j.xf ? [0, j.xf.x, j.xf.y, j.xf.s] : j.xfk[0]); return { clip: true, xf: k && { x: k[1], s: k[3] } }; });
+  await page.waitForTimeout(200);
+  const gz = await page.evaluate(() => { const b = document.querySelector(".mgz").getBoundingClientRect(), c = document.querySelector(".view canvas").getBoundingClientRect(); return { w: b.width / c.width, cx: (b.left + b.width / 2 - c.left) / c.width }; });
+  ok(mc.clip && mc.xf && Math.abs(mc.xf.s - 0.5) < 0.05 && Math.abs(mc.xf.x - 0.2) < 0.05 && Math.abs(gz.w - 0.5) < 0.02 && Math.abs(gz.cx - 0.7) < 0.03, "маска клипа: привязана к клипу, следует за его кадром (рамка и сборщик) " + JSON.stringify({ mc, gz }));
+  await page.screenshot({ path: "tests/shots/mouse-maskclip.png" });
+  await ed(() => { const c = window.__ed.P.clips.find((x) => x.id === window.__ed.P.masks.at(-1).clip); if (c) delete c.frame; window.__ed.layout(); });
 }
 // «Помощник»: ключ только на устройстве; просьба → действия в проекте одним шагом отмены, инструкция, кнопка «Открыть»
 {

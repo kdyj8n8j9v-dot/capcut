@@ -14,6 +14,9 @@ const S0 = +(Ss || 0), W = +Ws, H = +Hs, N = +Ns, [fn, fd] = fpsS.split("/").map
 const { style, lines = [], fonts, clouds = [], masks = [], overlays = [], transitions = [], effects = [] } = JSON.parse(fs.readFileSync(proj, "utf8")).subs;
 for (const f of fonts || []) if (f.file && fs.existsSync(f.file)) GlobalFonts.registerFromPath(f.file, f.name);   // свой шрифт владельца из MEGA
 for (const [name, file] of Object.entries(FONTS)) GlobalFonts.registerFromPath(fileURLToPath(new URL("../app/fonts/" + file, import.meta.url)), name);
+// картинки-фоны за масками (run.sh скачивает их в work/mk и пишет путь в fillFile)
+const maskImgs = new Map();
+for (const m of masks) if (m.fillFile && fs.existsSync(m.fillFile) && !maskImgs.has(m.fillFile)) { try { maskImgs.set(m.fillFile, await loadImage(fs.readFileSync(m.fillFile))); } catch {} }
 const b = masks.length || overlays.length || transitions.length || effects.length ? { y: 0, h: H } : band(W, H, style, lines, clouds);   // маска и наложения — весь кадр
 const cv = createCanvas(W, b.h), ctx = cv.getContext("2d");
 const ff = spawn("ffmpeg", ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${b.h}`, "-r", fpsS, "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", out], { stdio: ["pipe", "inherit", "inherit"] });
@@ -69,7 +72,8 @@ for (let n0 = 0; n0 < N; n0++) {
   const n = n0 + S0;   // номер кадра в ролике
   ctx.clearRect(0, 0, W, b.h);
   ctx.save(); ctx.translate(0, -b.y);
-  const tm = n / fps; let c0 = false;   // то же время, что у наложений и видео (иначе на быстром движении щель в полкадра) for (const m of masksAt(masks, tm)) c0 = drawMaskCached(ctx, W, H, m, make) || c0;   // маска ролика (своя дорожка, ключи)
+  const tm = n / fps;   // то же время, что у наложений и видео (иначе на быстром движении щель в полкадра)
+  let c0 = false; for (const m of masksAt(masks, tm)) c0 = drawMaskCached(ctx, W, H, m, make, (x) => (x.fillFile ? maskImgs.get(x.fillFile) || null : null)) || c0;   // маски ролика (своя дорожка, ключи, кадр клипа)
   for (const o of overlays) {
     if (o.kind !== "video" || !o.src || !o.w) continue;
     const on = n / fps >= o.start && n / fps < o.end;

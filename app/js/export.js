@@ -16,11 +16,12 @@ function retimeJob(c, P) {
 }
 import { buildLines, normStyle, textLines, FONTS } from "./subs.mjs";
 import { clipLen, curveMap, clipStarts, overlapAfter } from "./speed.mjs";
-import { keysForJob, easeTail } from "./keys.mjs";
+import { keysForJob, easeTail, frameAt, withCam } from "./keys.mjs";
 import { packFont } from "./fonts.js";
 
 const safe = (n) => (n || "Ролик").replace(/[\/\\:*?"<>|]/g, "-").trim() || "Ролик";
 const r3 = (x) => Math.round(x * 1000) / 1000;
+const r5 = (x) => Math.round(x * 1e5) / 1e5;
 export function buildJob(P, out, req) {
   const { starts, total: dur } = clipStarts(P.clips);   // с учётом наплывов
   const ovs = (P.overlays || []).filter((o) => o.start < dur);
@@ -29,7 +30,18 @@ export function buildJob(P, out, req) {
   const clouds = (P.clouds || []).filter((c) => c.start < dur).map(({ id, ...c }) => ({ ...c, start: r3(c.start), end: r3(Math.min(c.end, dur)) }));
   const effects = (P.effects || []).filter((f) => f.start < dur).map(({ id, ...f }) => ({ ...f, start: r3(f.start), end: r3(Math.min(f.end, dur)) }));
   // маски — свои объекты на дорожке (P.masks, с ключами); старые маски клипов — тем же видом
-  const masks = (P.masks || []).filter((m) => m.start < dur && m.shape && m.shape !== "none").map(({ id, ...m }) => ({ ...m, start: r3(m.start), end: r3(Math.min(m.end, dur)) }));
+  // маска клипа (как в CapCut Pro) едет за кадром клипа: постоянный кадр — xf, меняется (ключи, движение ролика) — xfk по 1/15 с
+  const xfOf = (m, tt) => { const i = P.clips.findIndex((c) => c.id === m.clip); if (i < 0) return null; const c = P.clips[i], fr = withCam(frameAt(c, Math.max(0, Math.min(clipLen(c), tt - starts[i]))), P.cam, tt); return [r5(fr.x || 0), r5(fr.y || 0), r5(fr.scale ?? 1), r5(fr.rot || 0)]; };
+  const masks = (P.masks || []).filter((m) => m.start < dur && m.shape && m.shape !== "none").map(({ id, clip, cs, fillImg, ...m }) => {
+    const r = { ...m, start: r3(m.start), end: r3(Math.min(m.end, dur)) };
+    if (fillImg && P.images?.[fillImg]?.path) r.fillPath = P.images[fillImg].path;   // картинка-фон за маской (сборщик берёт из MEGA)
+    if (clip && P.clips.some((c) => c.id === clip)) {
+      const mm = { clip }, ci = P.clips.findIndex((c) => c.id === clip), moving = (P.clips[ci].keys || []).length || (P.cam || []).length;
+      if (!moving) { const x = xfOf(mm, r.start); r.xf = { x: x[0], y: x[1], s: x[2], rot: x[3] }; }
+      else { r.xfk = []; for (let tt = r.start; tt < r.end + 1 / 15; tt += 1 / 15) r.xfk.push([r3(Math.min(tt, r.end)), ...xfOf(mm, Math.min(tt, r.end))]); }
+    }
+    return r;
+  });
   P.clips.forEach((c, i) => { if (c.mask && c.mask.shape && c.mask.shape !== "none") masks.push({ ...c.mask, start: r3(starts[i]), end: r3(starts[i] + clipLen(c)) }); });
   // переходы-рисунки поверх видео; наплыв — смешение самих клипов: его собирает render.py (xfade у клипа)
   const trs = []; P.clips.forEach((c, i) => { if (c.tr && c.tr.kind !== "none" && c.tr.kind !== "dissolve" && i < P.clips.length - 1) trs.push({ at: r3(starts[i + 1]), kind: c.tr.kind, dur: c.tr.dur || 0.5 }); });
