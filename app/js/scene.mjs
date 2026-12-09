@@ -564,3 +564,32 @@ export function addPreset(P, id, key, t, newId) {
   }
   return made;
 }
+
+// ── Упаковка элемента (с детьми и анимациями) без привязки к проекту: времена — секунды от его появления ──
+// Нужна для «Моих», копировать/вставить и библиотеки приёмов. При вставке все времена снова привязываются к опоре anchor(сек).
+export function packEls(P, id) {
+  const sc = P.scene, res = resolveScene(P), ids = new Set([id]);
+  for (let n = 0; n !== ids.size;) { n = ids.size; for (const e of sc.elements) if (e.parent && ids.has(e.parent)) ids.add(e.id); }
+  const r0 = res.els.get(id), t0 = r0 && r0.from != null ? r0.from : 0, rel = (x) => ({ t: +(x - t0).toFixed(3) });
+  const elements = sc.elements.filter((e) => ids.has(e.id)).map((e) => {
+    const c = JSON.parse(JSON.stringify(e)), r = res.els.get(e.id);
+    if (e.id === id) delete c.parent;
+    if (e.id === id || e.life) c.life = { from: rel(r.from), ...(r.to !== Infinity ? { to: rel(r.to) } : {}) };
+    return c;
+  });
+  const anims = res.anims.filter((a) => ids.has(a.target)).map(({ t0: a0, t1, ...a }) => ({ ...JSON.parse(JSON.stringify(a)), at: rel(a0) }));
+  return { elements, anims };
+}
+// вставить упакованное: anchor(сек от появления) → точка at; возвращает id корня
+export function unpackEls(sc, pack, anchor, newId) {
+  const map = new Map(pack.elements.map((e) => [e.id, newId()])), A = (at) => anchor((at && at.t) || 0);
+  for (const e of pack.elements) {
+    const c = JSON.parse(JSON.stringify(e));
+    c.id = map.get(e.id); if (c.parent) c.parent = map.get(c.parent);
+    if (c.life) c.life = { from: A(c.life.from), ...(c.life.to ? { to: A(c.life.to) } : {}) };
+    sc.elements.push(c);
+  }
+  sc.anims ||= [];
+  for (const a of pack.anims) sc.anims.push({ ...JSON.parse(JSON.stringify(a)), id: newId(), target: map.get(a.target), at: A(a.at) });
+  return map.get(pack.elements[0].id);
+}

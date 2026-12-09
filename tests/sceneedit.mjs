@@ -101,6 +101,25 @@ async function run(label, viewport, scale) {
   const pa = await ed(() => window.__ed.P.scene.anims.at(-1));
   ok(pa.prop === "scale" && pa.target === "a" && pa.from === 0 && Math.abs((pa.at.t ?? 0) + (pa.at.d || 0) - 1.6) < 0.05, "готовая «Прыжок» в месте линии " + JSON.stringify(pa.at));
   await page.screenshot({ path: `tests/shots/scene-anim-${label}.png` });
+  // 2.6: в «Мои», копировать/вставить клавишами, добавить новое из «Графики»
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.waitForTimeout(150);
+  await page.locator(".panel [data-sc-mine]").click(); await page.waitForTimeout(150);
+  const n0 = await ed(() => window.__ed.P.scene.elements.length);
+  await page.keyboard.press("Control+c"); await ed(() => window.__ed.seek(5)); await page.keyboard.press("Control+v"); await page.waitForTimeout(200);
+  const pv = await ed(() => ({ n: window.__ed.P.scene.elements.length, el: window.__ed.P.scene.elements.at(-1) }));
+  ok(pv.n === n0 + 1 && pv.el.life.from.c && Math.abs(pv.el.life.from.d - 5) < 0.05, "Ctrl+C / Ctrl+V: вставлено в месте линии, привязано к клипу " + JSON.stringify(pv.el.life.from));
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click(); await page.waitForTimeout(150);
+  await page.locator("nav.tools:not([hidden]) [data-tool=scene]").click(); await page.waitForTimeout(200);
+  ok(await page.locator(".panel [data-sc-mine-use]").count() === 1, "«Мои»: сохранённое видно в «Графике»");
+  await page.locator('.panel [data-sc-new="text"]').click(); await page.waitForTimeout(200);
+  const nt = await ed(() => window.__ed.P.scene.elements.at(-1));
+  ok(nt.kind === "text" && await ed(() => window.__ed.scSel) === nt.id, "«Текст» из «Графики»: добавлен и выбран");
+  await page.locator(".panel textarea.sc-text").fill("Привет"); await page.waitForTimeout(150);
+  ok(await ed(() => window.__ed.P.scene.elements.at(-1).style.text) === "Привет", "текст правится в панели");
+  await page.screenshot({ path: `tests/shots/scene-add-${label}.png` });
+  await page.locator(".panel textarea.sc-text").evaluate((e) => e.blur()); await page.keyboard.press("Delete"); await page.waitForTimeout(150);
+  ok(await ed(() => window.__ed.P.scene.elements.length) === n0 + 1, "Delete удаляет выбранный элемент");
+  await tap(0.35, 0.4);
   // касание мимо — выбор снят
   await tap(0.5, 0.9);
   ok(await ed(() => window.__ed.scSel) === null, "касание мимо снимает выбор");

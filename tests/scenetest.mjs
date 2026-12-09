@@ -1,5 +1,5 @@
 // Сцена: расчёт времени at (слово / клип / метка / сек) — node tests/scenetest.mjs
-import { timeOf, resolveScene, srcToTime, animate, baseProps, sceneGeo, sceneHit, sceneQuad } from "../app/js/scene.mjs";
+import { timeOf, resolveScene, srcToTime, animate, baseProps, sceneGeo, sceneHit, sceneQuad, packEls, unpackEls } from "../app/js/scene.mjs";
 let bad = 0;
 const eq = (name, got, want) => { const ok = want === null ? got === null : got != null && Math.abs(got - want) < 1e-3; if (!ok) bad++; console.log((ok ? "ok  " : "FAIL") + " " + name + ": " + got + (ok ? "" : " (ждали " + want + ")")); };
 const words = { A: [{ text: "раз", start: 1, end: 1.4 }, { text: "два", start: 2, end: 2.5 }, { text: "три", start: 6, end: 6.6 }, { text: "четыре", start: 8, end: 8.5 }] };
@@ -77,5 +77,17 @@ eq("повёрнутая фигура: попадание по повёрнут�
 eq("повёрнутая фигура: мимо", id(sceneHit(geo, 90, 20, null)), null);
 eq("текст без высоты — по строке", id(sceneHit(geo, 50, 90, null)), 4);
 eq("угол рамки ребёнка на кадре", sceneQuad(geo, "a")[0][0], 25);
+// упаковка и вставка (Мои, копировать/вставить)
+const K = { clips: [{ id: "c1", media: "A", in: 0, out: 10 }], words, scene: { elements: [{ id: "g", kind: "group", life: { from: { w: ["A", 2] }, to: { w: ["A", 6] } } }, { id: "k", parent: "g", kind: "text", life: { from: { w: ["A", 2], d: 0.5 } } }],
+  anims: [{ id: "x", target: "k", prop: "opacity", from: 0, to: 1, dur: 0.3 }] } };
+const pk = packEls(K, "g");
+eq("упаковка: конец группы от её начала", pk.elements[0].life.to.t, 4);
+eq("упаковка: анимация ребёнка", pk.anims[0].at.t, 0.5);
+let nn = 0; const K2 = { clips: [{ id: "z", media: "B", in: 0, out: 9 }], scene: { elements: [], anims: [] } };
+unpackEls(K2.scene, pk, (s) => ({ c: "z", d: 3 + s }), () => "n" + nn++);
+const r2 = resolveScene(K2);
+eq("вставка: группа с 3 с", r2.els.get("n0").from, 3);
+eq("вставка: ребёнок с 3,5 с", r2.els.get("n1").from, 3.5);
+eq("вставка: анимация с 3,5 с", r2.anims[0].t0, 3.5);
 console.log(bad ? "сцена: ошибок " + bad : "сцена: всё верно");
 process.exit(bad ? 1 : 0);
