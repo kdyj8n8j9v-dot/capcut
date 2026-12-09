@@ -26,6 +26,6 @@ with contextlib.redirect_stderr(err):
     render.build_audio({"clips": {"a": {"file": str(d / "c.mp4")}}, "timeline": [{"clip": "a", "in": 0, "out": 4}],
                         "audio": {"volume": 1, "rumble": 0.6, "denoise": 0.5, "comp": 0.6, "lufs": -14, "dfn": True, "preset": "montage"}}, d / "m.wav")
 I, tp = render.loudness(d / "m.wav")
-ok(abs(I + 14) <= 0.6 and tp <= -1.0 and ("DeepFilterNet" in err.getvalue() or __import__("shutil").which("deepFilter")), f"пресет «Монтаж»: {I:.1f} LUFS, пик {tp:.2f} dBTP, пометка о шумодаве")
+ok(abs(I + 14) <= 0.6 and tp <= -1.0 and ("DeepFilterNet" in err.getvalue() or __import__("shutil").which("deep-filter") or __import__("shutil").which("deepFilter")), f"пресет «Монтаж»: {I:.1f} LUFS, пик {tp:.2f} dBTP, пометка о шумодаве")
 print("громкость: ошибок " + str(bad) if bad else "громкость: всё верно")
 sys.exit(1 if bad else 0)
