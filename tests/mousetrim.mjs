@@ -364,6 +364,7 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   await page.keyboard.press("Escape").catch(() => {});
   await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([hidden]) [data-tool=back]").first().click().catch(() => {});
   await page.click("nav.tools:not([hidden]) [data-tool=pilot]");
+  await page.click("[data-ai=claude]"); await page.waitForTimeout(100);
   await page.fill(".pilot-key", "sk-ant-test-key"); await page.click("[data-pilot-key=save]");
   const n0 = await ed(() => ({ fx: window.__ed.P.effects.length, tx: window.__ed.P.texts.length, look: window.__ed.P.look?.id || null }));
   await page.fill(".pilot-in", "Добавь сильную тряску на первой секунде, сделай тёплым и напиши Привет");
@@ -377,6 +378,22 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   const u = await ed(() => ({ fx: window.__ed.P.effects.length, tx: window.__ed.P.texts.length, look: window.__ed.P.look?.id || null }));
   ok(u.fx === n0.fx && u.tx === n0.tx && u.look === n0.look, "помощник: «Отменить» убирает всё сделанное одним шагом " + JSON.stringify({ u, n0 }));
   await page.unroute("https://api.anthropic.com/**");
+  // бесплатный Groq: тот же ответ в формате OpenAI, ключ свой
+  let gsent = null;
+  await page.route("https://api.groq.com/**", async (route) => {
+    gsent = { body: JSON.parse(route.request().postData() || "{}"), key: route.request().headers()["authorization"] };
+    const N = { start: null, end: null, value: null, name: null, text: null, index: null };
+    await route.fulfill({ status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify({ choices: [{ message: { content: JSON.stringify({ say: "Сделал вспышку.", actions: [{ ...N, op: "effect", name: "flash", start: 0.5, end: 1 }] }) } }] }) });
+  });
+  await page.click("[data-ai=groq]"); await page.waitForTimeout(100);
+  await page.fill(".pilot-key", "gsk_test"); await page.click("[data-pilot-key=save]");
+  const f0 = await ed(() => window.__ed.P.effects.length);
+  await page.fill(".pilot-in", "вспышку в начале"); await page.click("[data-pilot-send]");
+  await page.waitForFunction((f0) => window.__ed.P.effects.length > f0, f0, { timeout: 15000 }).catch(() => {});
+  const gr = await ed(() => ({ fx: window.__ed.P.effects.at(-1)?.kind, ks: JSON.stringify(window.__ed.P).includes("gsk_") }));
+  ok(gsent && gsent.key === "Bearer gsk_test" && gsent.body.model === "openai/gpt-oss-120b" && gsent.body.response_format?.type === "json_schema" && gr.fx === "flash" && !gr.ks, "помощник бесплатно через Groq: вспышка поставлена, ключ не в проекте " + JSON.stringify(gr));
+  await page.screenshot({ path: "tests/shots/mouse-pilot-groq.png" });
+  await page.unroute("https://api.groq.com/**");
 }
 await page.click(".panel-head >> text=Готово").catch(() => {});
 // курсор «⟷» на краю

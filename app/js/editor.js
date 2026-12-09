@@ -16,7 +16,7 @@ import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
 import { openExport, buildJob } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
 import { favStar, favSort, easePicker, mine, favList, recentList, useRecent } from "./fav.js";
-import { askPilot, pilotKey, setPilotKey, PANELS } from "./pilot.mjs";
+import { askPilot, pilotKey, setPilotKey, PANELS, PROVIDERS, pilotProvider, setPilotProvider } from "./pilot.mjs";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
 import { openFast, Stream } from "./fastplay.mjs";
@@ -2239,12 +2239,15 @@ export async function openEditor(P, onExit) {
       if (sk && sk.kind === "sub" && sk.obj.keys?.length) side.querySelector(".panel-head")?.after(curveRow(objKeyAt(sk.obj, sk.tau), sk.obj.keys) || h("p.hint", {}, "◆ У строки есть ключи — поставьте линию на ◆, чтобы настроить движение."));
     } else if (panel === "pilot") {
       const NAMES = { quick: "Быстро", subs: "Субтитры", text: "Текст", sound: "Звук", fx: "Эффекты", mask: "Маска", color: "Цвет", speed: "Скорость", frame: "Кадр", stab: "Стабилизация", cvol: "Громкость", overlay: "Наложение" };
+      const prov = PROVIDERS.find((x) => x[0] === pilotProvider()) || PROVIDERS[0];
+      const provSeg = h("div.seg.pilot-prov", {}, PROVIDERS.map(([id, n]) => h("button" + (id === prov[0] ? ".on" : ""), { "data-ai": id, onclick: () => { setPilotProvider(id); renderPanel(); } }, n)));
       if (!pilotKey()) {
-        const inp = h("input.pilot-key", { type: "password", placeholder: "sk-ant-…", autocomplete: "off" });
+        const inp = h("input.pilot-key", { type: "password", placeholder: prov[3] + "…", autocomplete: "off" });
         return side.replaceChildren(head("Помощник"),
-          h("p.hint", {}, "Напишите словами, что сделать, — помощник сделает это в монтаже сам или подскажет, где что нажать. Работает через Claude (Anthropic): нужен ваш ключ API."),
-          h("p.hint", {}, "Ключ создаётся на platform.claude.com → API keys. Он хранится только на этом устройстве: в проект, MEGA и GitHub не попадает."),
-          inp, h("button.btn.primary.wide", { "data-pilot-key": "save", onclick: () => { if (!inp.value.trim().startsWith("sk-")) return toast("Ключ начинается с «sk-»"); setPilotKey(inp.value); renderPanel(); } }, "Сохранить ключ"));
+          h("p.hint", {}, "Напишите словами, что сделать, — помощник сделает это в монтаже сам или подскажет, где что нажать."),
+          h("div.sl-top", {}, "Кто отвечает"), provSeg,
+          h("p.hint", {}, "Ключ: " + prov[2] + ". Хранится только на этом устройстве: в проект, MEGA и GitHub не попадает."),
+          inp, h("button.btn.primary.wide", { "data-pilot-key": "save", onclick: () => { if (!inp.value.trim().startsWith(prov[3])) return toast("Ключ " + prov[1].split(" —")[0] + " начинается с «" + prov[3] + "»"); setPilotKey(inp.value); renderPanel(); } }, "Сохранить ключ"));
       }
       const ta = h("textarea.pilot-in", { rows: 2, placeholder: "Например: добавь тряску на 3-й секунде и сделай ролик тёплым", value: pilotDraft,
         oninput: (e) => { pilotDraft = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendPilot(ta.value); } } });
@@ -2253,14 +2256,16 @@ export async function openEditor(P, onExit) {
         m.done && m.done.length ? h("div.pdone", {}, "✓ " + m.done.join(", ")) : null,
         m.bad && m.bad.length ? h("div.pdone.warn", {}, "Не получилось: " + m.bad.join(", ")) : null,
         h("div.prow", {}, ...(m.opens || []).map((p) => h("button.chip", { onclick: () => openPanel(p) }, "Открыть «" + (NAMES[p] || p) + "»")),
-          m.undo && i === pilotLog.length - 1 ? h("button.chip", { "data-pilot-undo": "1", onclick: () => { restore(undo, redo); m.undo = false; m.done = []; m.content += " (отменено)"; openPanel("pilot"); } }, "Отменить") : null));
+          m.undo && i === pilotLog.length - 1 ? h("button.chip", { "data-pilot-undo": "1", onclick: () => { restore(undo, redo); m.undo = false; m.done = []; m.content += " (отменено)"; renderPanel(); } }, "Отменить") : null));
       side.replaceChildren(head("Помощник"),
         h("div.plog", {}, pilotLog.length ? pilotLog.map(bubble) : h("p.hint", {}, "Напишите, что сделать с роликом, или спросите, как что-то сделать. Всё сделанное отменяется одной кнопкой.")),
         pilotBusy ? h("p.hint", {}, "Думаю…") : "",
         h("div.pform", {}, ta, h("button.btn.primary", { "data-pilot-send": "1", disabled: pilotBusy, onclick: () => sendPilot(ta.value) }, "Сделать")),
         !pilotLog.length ? h("div.prow", {}, ex.map((x) => h("button.chip", { onclick: () => sendPilot(x) }, x))) : "",
         h("div.prow", {}, pilotLog.length ? h("button.link", { onclick: () => { pilotLog = []; renderPanel(); } }, "Новый разговор") : null,
-          h("button.link", { onclick: () => { setPilotKey(null); renderPanel(); } }, "Сменить ключ")));
+          h("button.link", { onclick: () => { setPilotKey(null); renderPanel(); } }, "Сменить ключ"),
+          h("small.muted", {}, "Отвечает: " + prov[1])),
+        h("div.pilot-prov-row", {}, provSeg));
       requestAnimationFrame(() => { const lg = side.querySelector(".plog"); if (lg) lg.scrollTop = lg.scrollHeight; });
     } else if (panel === "quick") {
       const tog = (k, label, sub) => h("button.check" + (Q[k] ? ".on" : ""), { onclick: () => { Q[k] = !Q[k]; settings.set("quick", Q); renderPanel(); } }, h("i", {}, Q[k] ? icon("check", 14) : null), h("span", {}, label, sub ? h("small.muted", {}, " " + sub) : null));
