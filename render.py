@@ -322,6 +322,55 @@ def noise_floor(wav):
     return float(np.clip(20 * np.log10(np.percentile(r, 10)), -80, -20))
 
 
+def analyze_voice(wav):
+    """Замер записи голоса (как звукорежиссёр слушает исходник): уровень шума в паузах, отношение речь/шум, гул сети 50/60 Гц,
+    низкий гул (< 80 Гц), бубнение (200–400 Гц), шипящие (5–9 кГц), разборчивость (2–5 кГц), разброс громкости фраз.
+    Только числа — без текста и самих звуков."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(wav), "-f", "f32le", "-ac", "1", "-ar", "48000", "-"], capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, np.float32)
+    W = 2400   # окна по 50 мс
+    n = len(x) // W
+    if n < 8:
+        return None
+    fr = x[: n * W].reshape(n, W)
+    db = 20 * np.log10(np.sqrt(np.mean(fr ** 2, axis=1)) + 1e-9)
+    floor = float(np.percentile(db, 10))
+    sp = db > max(floor + 12, np.percentile(db, 60) - 6)   # речь: заметно выше шума
+    qu = db < floor + 4                                       # паузы
+    if sp.sum() < 4:
+        return None
+    win = np.hanning(W)
+    spec = lambda m: np.mean(np.abs(np.fft.rfft(fr[m][:400] * win, axis=1)) ** 2, axis=0) + 1e-12
+    f = np.fft.rfftfreq(W, 1 / 48000)
+    S, Q = spec(sp), spec(qu) if qu.sum() >= 4 else spec(sp)
+    band = lambda P, lo, hi: 10 * np.log10(P[(f >= lo) & (f < hi)].mean())
+    L = 48000   # гул сети: спектр с шагом 1 Гц по всей записи (гул идёт непрерывно)
+    k = len(x) // L
+    H = np.mean(np.abs(np.fft.rfft(x[: k * L].reshape(k, L) * np.hanning(L), axis=1)) ** 2, axis=0) + 1e-12 if k else None
+    fh = np.fft.rfftfreq(L, 1 / 48000)
+    def hum(hz):   # пик сети над соседними частотами, дБ
+        if H is None:
+            return 0.0
+        b = lambda lo, hi: 10 * np.log10(H[(fh >= lo) & (fh <= hi)].mean())
+        return float(b(hz - 1, hz + 1) - (b(hz - 10, hz - 4) + b(hz + 4, hz + 10)) / 2)
+    mid = band(S, 1000, 4000)
+    return {"floor": round(floor, 1), "speech": round(float(np.median(db[sp])), 1), "snr": round(float(np.median(db[sp]) - floor), 1),
+            "hum50": round(hum(50), 1), "hum60": round(hum(60), 1), "low": round(band(S, 20, 80) - mid, 1), "mud": round(band(S, 200, 400) - band(S, 500, 1000), 1),
+            "sib": round(band(S, 5000, 9000) - mid, 1), "pres": round(band(S, 2000, 5000) - band(S, 300, 1000), 1),
+            "spread": round(float(np.percentile(db[sp], 90) - np.percentile(db[sp], 10)), 1)}
+
+
+def auto_voice(m):
+    """Обработка голоса под эту запись (по замеру analyze_voice): чем хуже место — тем сильнее нужная чистка, лишнего не трогает."""
+    c = lambda v: round(float(min(1.0, max(0.0, v))), 2)
+    # точки отсчёта — средний спектр речи (LTASS): обычная речь ≈ low −10, mud +4, pres −16, sib −10 дБ; отклонение — пропорционально
+    p = {"rumble": c((m["low"] + 8) / 12), "denoise": c((35 - m["snr"]) / 15), "dehum": 50 if m["hum50"] > 10 else 60 if m["hum60"] > 10 else 0,
+         "mud": c((m["mud"] - 4) / 6), "deess": c((m["sib"] + 9) / 8), "pres": c((-18 - m["pres"]) / 10), "air": round(c((-18 - m["sib"]) / 10) * 0.6, 2),
+         "comp": c((m["spread"] - 6) / 10), "leveler": c((m["spread"] - 8) / 10)}
+    p["rumble"] = max(p["rumble"], 0.3)   # самый низ речи не нужен никогда — убираем всегда немного
+    return p
+
+
 def audio_params(a):
     """Sound settings with defaults; an old project's single «Улучшить голос» (voice) becomes the separate controls."""
     a = dict(a or {})
@@ -432,6 +481,15 @@ def build_audio(project, out_wav):
                     "-c:a", "pcm_f32le", "-ar", "48000", str(joined)], check=True)
     a = dict(project.get("audio") or {})
     ap = audio_params(a)
+    if a.get("preset") in ("auto", "montage"):   # «Авто» / «Монтаж»: обработка под эту запись; значения, записанные явно (чатом), главнее
+        m = analyze_voice(joined)
+        if m:
+            auto = auto_voice(m)
+            own = {k: a[k] for k in auto if k in (a.get("own") or []) and k in a}   # own — ключи, которые чат задал сам
+            a = {**a, **auto, **own}
+            ap = audio_params(a)
+            print("голос: замер " + json.dumps(m) + " → " + json.dumps(auto), file=sys.stderr)
+            Path(out_wav).with_suffix(".voice.json").write_text(json.dumps({"measure": m, "auto": auto, "own": sorted(own)}))
     if a.get("dfn") and ap["denoise"] > 0:   # пресет «Монтаж»: шумодав DeepFilterNet, если он есть у сборщика (иначе afftdn с пометкой)
         if deep_filter(joined):
             a["denoise"] = 0; ap["denoise"] = 0

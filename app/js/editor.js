@@ -2944,22 +2944,24 @@ export async function openEditor(P, onExit) {
   // обработка голоса: та же цепочка, что в «Студии 10 бит» (render.py audio_chain); слышна в готовом видео
   const VOICE_ON = { rumble: 0.5, denoise: 0.35, deess: 0.3, mud: 0.35, pres: 0.4, air: 0.2, comp: 0.5, leveler: 0.5, lufs: -14 };
   // пресеты голоса: «Мягко» — прежнее «Улучшить голос»; «Монтаж» — как у чата «Монтаж»: чистка сильнее, ровнее, нейросетевой шумодав у сборщика (dfn)
-  const VOICE_PRESETS = [["soft", "Мягко", VOICE_ON], ["montage", "Монтаж", { rumble: 0.6, denoise: 0.5, deess: 0.4, mud: 0.4, pres: 0.5, air: 0.25, comp: 0.6, leveler: 0.6, lufs: -14, dfn: true }]];
+  // «Авто» и «Монтаж» — без чисел: сборщик сам меряет запись (шум, гул, шипящие, низ, перепады) и подбирает обработку под этот ролик
+  // (render.py analyze_voice/auto_voice); «Монтаж» ещё и нейросетевой шумодав. Что подвинуто руками — в own, сборщик это не меняет.
+  const VOICE_PRESETS = [["soft", "Мягко", VOICE_ON], ["auto", "Авто", { lufs: -14 }], ["montage", "Монтаж", { lufs: -14, dfn: true }]];
   const VOICE = [["rumble", "Убрать гул и низкий шум"], ["denoise", "Убрать шум (фон, вентилятор)"], ["deess", "Смягчить «с» и «ш»"], ["mud", "Убрать бубнение"],
     ["body", "Плотность голоса", -1], ["pres", "Разборчивость", -1], ["air", "Воздух, звонкость", -1], ["comp", "Ровнее по громкости"], ["leveler", "Подтянуть тихие фразы"]];
   let voiceOpen = false;
   function voiceBox() {
-    const v = P.voice, on = Object.keys(VOICE_ON).some((k) => v[k]);
+    const v = P.voice, on = Object.keys(VOICE_ON).some((k) => v[k]) || !!v.preset;
     const ch = (fn) => { begin(); fn(); renderPanel(); save(); };
     return [
       h("div.row-btns", {}, h("button.btn.sm" + (on ? ".primary" : ""), { onclick: () => ch(() => { P.voice = on ? {} : { ...VOICE_ON }; }) }, on ? "Голос улучшен ✓" : "Улучшить голос"),
         ...VOICE_PRESETS.map(([k, n, val]) => h("button.btn.sm" + (v.preset === k ? ".primary" : ""), { "data-voice": k, onclick: () => ch(() => { P.voice = { ...val, preset: k }; }) }, n)),
         h("button.btn.sm", { onclick: () => { voiceOpen = !voiceOpen; renderPanel(); } }, voiceOpen ? "Скрыть настройку" : "Тонкая настройка")),
       voiceOpen ? [
-        ...VOICE.map(([k, label, min]) => slider(label, () => P.voice[k] || 0, (x) => { P.voice[k] = x; }, { min: min ?? 0, max: 1, def: 0, show: (x) => Math.round(x * 100) })),
+        ...VOICE.map(([k, label, min]) => slider(label, () => P.voice[k] || 0, (x) => { P.voice[k] = x; if (P.voice.preset === "auto" || P.voice.preset === "montage") P.voice.own = [...new Set([...(P.voice.own || []), k])]; }, { min: min ?? 0, max: 1, def: 0, show: (x) => Math.round(x * 100) })),
         h("button.check" + (v.dehum ? ".on" : ""), { onclick: () => ch(() => { v.dehum = v.dehum ? 0 : 50; }) }, h("i", {}, v.dehum ? icon("check", 14) : null), "Убрать гудение сети 50 Гц"),
         h("button.check" + (v.lufs ? ".on" : ""), { onclick: () => ch(() => { v.lufs = v.lufs ? 0 : -14; }) }, h("i", {}, v.lufs ? icon("check", 14) : null), "Громкость как в соцсетях (−14 LUFS)")] : null,
-      h("p.hint", {}, on ? "Обработка голоса слышна в готовом видео; в превью звучит исходник." : "Одна кнопка — убирает гул и шум, делает голос разборчивее и ровнее. Слышно в готовом видео.")].flat().filter(Boolean);
+      h("p.hint", {}, v.preset === "auto" || v.preset === "montage" ? "Сборщик сам послушает эту запись — шум, гул сети, шипящие, низ, перепады громкости — и подберёт обработку под неё" + (v.preset === "montage" ? " (шум убирает нейросеть DeepFilterNet)" : "") + ". Что подвинете в «Тонкой настройке» — останется вашим. Итог замера — рядом с заданием в MEGA (jobs/<номер>.voice.json)." : on ? "Обработка голоса слышна в готовом видео; в превью звучит исходник." : "Одна кнопка — убирает гул и шум, делает голос разборчивее и ровнее. Слышно в готовом видео.")].flat().filter(Boolean);
   }
   // ——— рамка маски на видео (как в CapCut): контур, ручки ширины ↔ и высоты ↕, поворот ⟳, растушёвка (стрелка вниз),
   // скругление углов (◇ у прямоугольника); тело маски тянется пальцем по видео, двумя пальцами — размер.

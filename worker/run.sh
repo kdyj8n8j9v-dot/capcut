@@ -237,6 +237,8 @@ PY
     if [ "$job" = export-prep ]; then
       if [ "$req" = selftest ]; then echo "Кодирование на настоящем видео (качество и скорость):"; bash tests/encbench.sh "originals/$first" 1 || true; fi
       python3 render.py work/project.json --audio work/audio.wav
+      # замер голоса («Авто»/«Монтаж»: что услышали в записи и какую обработку выбрали) — числа, без речи — рядом с заданием в MEGA
+      if [ -f work/audio.voice.json ] && [ "$req" != selftest ]; then cp work/audio.voice.json "work/$req.voice.json"; mega-rm -f "$STUDIO/jobs/$req.voice.json" >/dev/null 2>&1 || true; mega-put "work/$req.voice.json" "$STUDIO/jobs/" >/dev/null 2>&1 || true; fi
       # частей: примерно по 45 кадров на машину (≈20–30 с счёта), не больше 20 (столько машин GitHub даёт сразу бесплатно); пробная сборка — 3
       read -r frames fps < <(python3 -c 'import json,subprocess,sys;d=json.loads(subprocess.run([sys.executable,"render.py",sys.argv[1],"--plan"],capture_output=True,text=True,check=True).stdout);print(d["frames"],d["fps"])' work/project.json)
       k=$(( (frames + 44) / 45 )); [ "$k" -lt 1 ] && k=1; [ "$k" -gt 20 ] && k=20; [ "$req" = selftest ] && k=3
