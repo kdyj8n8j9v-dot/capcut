@@ -91,6 +91,18 @@ const g0s = await ed(() => window.__ed.subApi.selLines().map((l) => { const P = 
 const g1s = await ed(() => window.__ed.subApi.selLines().map((l) => { const P = window.__ed.P; return { x: P.words[l.key][l.i0].ls?.x, y: P.words[l.key][l.i0].ls?.y }; }));
 const dys = g1s.map((v, i) => +(v.y - g0s[i].y).toFixed(4)), ys = g1s.map((v) => v.y);
 ok(g0s.length >= 2 && new Set(ys.map((y) => y.toFixed(3))).size > 1 && dys.every((d) => Math.abs(d - dys[0]) < 1e-6 && Math.abs(d) > 0.01), `группа субтитров (${g0s.length}) двигается вместе, места не слипаются: y ${ys.map((y) => y.toFixed(2)).join(", ")}`);
+// направляющие центра: тянем строку к центру кадра — розовые линии и прилипание
+{ await page.locator(".sub").nth(4).click(); await page.waitForTimeout(150);
+  await ed(() => window.__ed.seek(window.__ed.lines[4].start + 0.1)); await page.waitForTimeout(150);
+  const p0 = await ed(() => { const P = window.__ed.P, l = window.__ed.lines[4], ls = P.words[l.key][l.i0].ls || {}; return { x: ls.x ?? 0.5, y: ls.y ?? P.subs.style.y ?? 0.72 }; });
+  const vb = await page.locator(".view canvas").first().boundingBox(), x = vb.x + vb.width * 0.3, y = vb.y + vb.height * 0.3;
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.mouse.move(x + (0.5 - p0.x) * vb.width + 3, y + (0.5 - p0.y) * vb.height - 3, { steps: 8 });
+  const vis = await ed(() => [...document.querySelectorAll(".guide-c")].filter((g) => !g.hidden).length);
+  await page.screenshot({ path: "tests/shots/mouse-guides.png" });
+  await page.mouse.up(); await page.waitForTimeout(150);
+  const p1 = await ed(() => { const P = window.__ed.P, l = window.__ed.lines[4], ls = P.words[l.key][l.i0].ls || {}; return { x: ls.x, y: ls.y, vis: [...document.querySelectorAll(".guide-c")].filter((g) => !g.hidden).length }; });
+  ok(vis === 2 && p1.x === 0.5 && p1.y === 0.5 && p1.vis === 0, "направляющие центра видны при перетаскивании, строка прилипает к центру " + JSON.stringify({ vis, p1 })); }
 await ed(() => { const P = window.__ed.P, st = { ...P.subs.style }; P.subs.styles = [{ name: "Основной", style: { ...st, font: "Montserrat" } }]; P.subs.style = { ...st, font: "Montserrat" }; window.__ed.subApi.rerender(); });
 await page.click(".panel .tabs >> text=Стили"); await page.waitForTimeout(200);
 const sum = await page.locator("[data-summary]").innerText().catch(() => "");

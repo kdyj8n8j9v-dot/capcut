@@ -2919,6 +2919,20 @@ export async function openEditor(P, onExit) {
   });
   const mgzEnd = (e) => { if (!mgzDrag || e.pointerId !== mgzDrag.id) return; mgzDrag = null; save(); renderPanel(); };
   mgz.addEventListener("pointerup", mgzEnd); mgz.addEventListener("pointercancel", mgzEnd);
+  // направляющие (как в CapCut Pro): центр объекта подошёл к центру кадра (8 точек экрана) — прилипает, видна розовая линия
+  const guideV = h("i.guide-c.v", { hidden: true }), guideH = h("i.guide-c.h", { hidden: true }), guideOn = { x: false, y: false };
+  view.append(guideV, guideH);
+  function snG(v, axis, r) {
+    if (Math.abs(v - 0.5) * (axis === "x" ? r.width : r.height) < 8) { guideOn[axis] = true; return 0.5; }
+    return v;
+  }
+  function showGuides() {
+    const cr = canvas.getBoundingClientRect(), vr = view.getBoundingClientRect();
+    guideV.hidden = !guideOn.x; guideH.hidden = !guideOn.y;
+    if (guideOn.x) Object.assign(guideV.style, { left: cr.left - vr.left + cr.width / 2 + "px", top: cr.top - vr.top + "px", height: cr.height + "px" });
+    if (guideOn.y) Object.assign(guideH.style, { top: cr.top - vr.top + cr.height / 2 + "px", left: cr.left - vr.left + "px", width: cr.width + "px" });
+  }
+  const hideGuides = () => { guideOn.x = guideOn.y = false; guideV.hidden = guideH.hidden = true; };
   // кадр пальцами на превью
   const ptrs = new Map(); let g0 = null;
   canvas.addEventListener("pointerdown", (e) => {
@@ -2974,20 +2988,21 @@ export async function openEditor(P, onExit) {
     ptrs.set(e.pointerId, e);
     const ps = [...ptrs.values()], r = canvas.getBoundingClientRect(), k = ps.length >= 2 && g0.d ? Math.hypot(ps[0].clientX - ps[1].clientX, ps[0].clientY - ps[1].clientY) / g0.d : 0;
     const dx = (ps[0].clientX - g0.x) / r.width, dy = (ps[0].clientY - g0.y) / r.height;
+    guideOn.x = guideOn.y = false;
     if (g0.mode === "frame") {
       const fr = g0.obj;
-      if (k) fr.scale = clamp(g0.fr.scale * k, 0.2, 4); else { fr.x = clamp(g0.fr.x + dx, -1, 1); fr.y = clamp(g0.fr.y + dy, -1, 1); }
+      if (k) fr.scale = clamp(g0.fr.scale * k, 0.2, 4); else { fr.x = snG(clamp(g0.fr.x + dx, -1, 1) + 0.5, "x", r) - 0.5; fr.y = snG(clamp(g0.fr.y + dy, -1, 1) + 0.5, "y", r) - 0.5; }
     } else if (g0.mode === "txt") {
       if (!g0.moved) { if (!k && Math.hypot(dx * r.width, dy * r.height) < 5) return; g0.moved = true; pause(); begin(); }
       if (!g0.w) { const had = g0.tx.keys?.length && objKeyAt(g0.tx, t - g0.tx.start); g0.w = txEdit(g0.tx); if (g0.tx.keys?.length && !had) layoutTexts(); }
       const st = g0.w;
       if (k) st.size = clamp(g0.s0.size * k, 0.02, 0.3);
-      else { const x = clamp(g0.s0.x + dx, 0.05, 0.95); st.x = Math.abs(x - 0.5) < 0.02 ? 0.5 : x; st.y = clamp(g0.s0.y + dy, 0.03, 0.97); }
+      else { st.x = snG(clamp(g0.s0.x + dx, 0.05, 0.95), "x", r); st.y = snG(clamp(g0.s0.y + dy, 0.03, 0.97), "y", r); }
     } else if (g0.mode === "ov") {
       if (!g0.moved) { if (!k && Math.hypot(dx * r.width, dy * r.height) < 5) return; g0.moved = true; pause(); begin(); const had = g0.o.keys?.length && objKeyAt(g0.o, t - g0.o.start); g0.w = ovEdit(g0.o); if (g0.o.keys?.length && !had) layoutOvs(); }
       const o = g0.w || g0.o;
       if (k) { o.scale = clamp(g0.s0.scale * k, 0.03, 4); const a = Math.atan2(ps[1].clientY - ps[0].clientY, ps[1].clientX - ps[0].clientX); let rot = g0.s0.rot + (a - g0.a) * 180 / Math.PI; rot = ((rot + 540) % 360) - 180; o.rot = Math.abs(rot) < 3 ? 0 : Math.round(rot); }
-      else { const x = clamp(g0.s0.x + dx, -0.5, 1.5), y = clamp(g0.s0.y + dy, -0.5, 1.5); o.x = Math.abs(x - 0.5) < 0.015 ? 0.5 : x; o.y = Math.abs(y - 0.5) < 0.015 ? 0.5 : y; }
+      else { o.x = snG(clamp(g0.s0.x + dx, -0.5, 1.5), "x", r); o.y = snG(clamp(g0.s0.y + dy, -0.5, 1.5), "y", r); }
     } else if (g0.mode === "omask") {   // маска наложения: сдвиг в осях наложения (с его поворотом и отражением)
       if (!g0.moved) { if (!k && Math.hypot(dx * r.width, dy * r.height) < 5) return; g0.moved = true; pause(); begin(); }
       if (k) { g0.T.set("w", clamp(g0.s0.w * k, 0.03, 3)); g0.T.set("h", clamp(g0.s0.h * k, 0.02, 3)); }
@@ -3001,7 +3016,7 @@ export async function openEditor(P, onExit) {
       if (!g0.moved) { if (!k && Math.hypot(dx * r.width, dy * r.height) < 5) return; g0.moved = true; pause(); begin(); }
       const c = g0.cl;
       if (k) { c.w = clamp(g0.s0.w * k, 0.1, 1.6); c.h = clamp(g0.s0.h * k, 0.03, 1.2); }
-      else { const x = clamp(g0.s0.x + dx, 0, 1); c.x = Math.abs(x - 0.5) < 0.02 ? 0.5 : x; c.y = clamp(g0.s0.y + dy, 0, 1); }
+      else { c.x = snG(clamp(g0.s0.x + dx, 0, 1), "x", r); c.y = snG(clamp(g0.s0.y + dy, 0, 1), "y", r); }
     } else {
       if (!g0.moved) { if (!k && Math.hypot(dx * r.width, dy * r.height) < 5) return; g0.moved = true; pause(); begin(); }
       if (g0.each) for (const e of g0.each) if (e.lazy) { e.o = e.lazy(); e.lazy = null; relines(); }
@@ -3010,13 +3025,15 @@ export async function openEditor(P, onExit) {
       } else {
         const st = subApi.st();
         if (k) st.size = clamp(g0.s0.size * k, 0.025, 0.2);
-        else if (subApi.scope() !== "word") { const x = clamp(g0.s0.x + dx, 0.05, 0.95); st.x = Math.abs(x - 0.5) < 0.02 ? 0.5 : x; st.y = clamp(g0.s0.y + dy, 0.05, 0.95); }
+        else if (subApi.scope() !== "word") { st.x = snG(clamp(g0.s0.x + dx, 0.05, 0.95), "x", r); st.y = snG(clamp(g0.s0.y + dy, 0.05, 0.95), "y", r); }
       }
     }
+    showGuides();
     draw();
   });
   const up = (e) => {
     if (!ptrs.delete(e.pointerId)) return;
+    hideGuides();
     const g = g0; if (!ptrs.size) g0 = null;
     if (ptrs.size) return;
     if ((g?.mode === "subs" || g?.mode === "cloud" || (g?.mode === "frame" && panel !== "frame")) && !g.moved) return toggle();
