@@ -393,3 +393,45 @@ export function animate(p, list, t) {
   }
   return out;
 }
+
+// ── Выбор на экране (ручная правка) ──
+// Геометрия всех живых элементов в момент t: Map id → { el, p, m, w, h, x0, y0, quad: 4 угла на кадре, parent, depth },
+// порядок Map — порядок рисования (сверху — последние). Текст без высоты получает высоту строк.
+export function sceneGeo(P, W, H, t, res) {
+  const sc = P.scene, out = new Map();
+  if (!sc || !sc.elements || !sc.elements.length) return out;
+  res = res || resolveScene(P);
+  const tree = treeOf(sc);
+  const live = (el) => { const r = res.els.get(el.id); return r && r.from != null && r.to != null && t >= r.from && t < r.to; };
+  const walk = (el, M, depth) => {
+    const p = animate(baseProps(el), res.byTarget.get(el.id), t);
+    if (el.kind === "text" && !p.h) { const rows = String(p.text ?? "").split("\n").length; p.h = (p.size * W * p.lh * rows) / H; }
+    const g = geom(p, W, H, M);
+    const quad = [[g.x0, g.y0], [g.x0 + g.w, g.y0], [g.x0 + g.w, g.y0 + g.h], [g.x0, g.y0 + g.h]].map(([x, y]) => apply(g.m, x, y));
+    out.set(el.id, { el, p, ...g, quad, parent: el.parent || null, depth });
+    const cm = mul(g.m, [1, 0, 0, 1, g.x0, g.y0]);
+    for (const k of tree.kids.get(el.id) || []) if (live(k)) walk(k, cm, depth + 1);
+  };
+  for (const el of tree.roots) if (live(el)) walk(el, ID, 0);
+  return out;
+}
+// точка внутри элемента (по его повёрнутой рамке, с запасом pad пикселей — палец толще курсора)
+function inside(g, x, y, pad) {
+  const [a, b, c, d, e, f] = g.m, det = a * d - b * c;
+  if (!det) return false;
+  const lx = (d * (x - e) - c * (y - f)) / det, ly = (-b * (x - e) + a * (y - f)) / det, k = Math.hypot(a, b) || 1;
+  const pp = pad / k;
+  return lx >= Math.min(g.x0, g.x0 + g.w) - pp && lx <= Math.max(g.x0, g.x0 + g.w) + pp && ly >= Math.min(g.y0, g.y0 + g.h) - pp && ly <= Math.max(g.y0, g.y0 + g.h) + pp;
+}
+// Касание в точке x, y (пиксели кадра): id элемента или null. Первое касание выбирает корневую группу,
+// повторное по уже выбранному — следующий уровень вглубь (как в Figma); выбранный самый глубокий остаётся.
+export function sceneHit(geo, x, y, selId, pad = 0) {
+  const list = [...geo.values()].reverse();
+  let hit = list.find((g) => g.el.kind !== "group" && inside(g, x, y, 0)) || list.find((g) => inside(g, x, y, pad));
+  if (!hit) return null;
+  const chain = [];
+  for (let g = hit; g; g = g.parent ? geo.get(g.parent) : null) chain.unshift(g.el.id);
+  const i = chain.indexOf(selId);
+  return i < 0 ? chain[0] : chain[Math.min(chain.length - 1, i + 1)];
+}
+export const sceneQuad = (geo, id) => (geo.get(id) || {}).quad || null;

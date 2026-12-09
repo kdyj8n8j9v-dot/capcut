@@ -1,5 +1,5 @@
 // Сцена: расчёт времени at (слово / клип / метка / сек) — node tests/scenetest.mjs
-import { timeOf, resolveScene, srcToTime, animate, baseProps } from "../app/js/scene.mjs";
+import { timeOf, resolveScene, srcToTime, animate, baseProps, sceneGeo, sceneHit, sceneQuad } from "../app/js/scene.mjs";
 let bad = 0;
 const eq = (name, got, want) => { const ok = want === null ? got === null : got != null && Math.abs(got - want) < 1e-3; if (!ok) bad++; console.log((ok ? "ok  " : "FAIL") + " " + name + ": " + got + (ok ? "" : " (ждали " + want + ")")); };
 const words = { A: [{ text: "раз", start: 1, end: 1.4 }, { text: "два", start: 2, end: 2.5 }, { text: "три", start: 6, end: 6.6 }, { text: "четыре", start: 8, end: 8.5 }] };
@@ -62,5 +62,20 @@ eq("yoyo: второй проход назад", pa(1.25).rot, 7.5);
 eq("repeat 3: после конца — в начале (чётное число)", pa(5).rot, 0);
 eq("текст скачком", pa(2).text === "Б" ? 1 : 0, 1);
 eq("текст до", pa(1.9).text === "А" ? 1 : 0, 1);
+// выбор касанием (2.1)
+const Q = { clips: [], scene: { elements: [
+  { id: "g", kind: "group", box: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } },
+  { id: "a", parent: "g", kind: "shape", box: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } },
+  { id: "b", kind: "shape", box: { x: 0.8, y: 0.2, w: 0.2, h: 0.1 }, style: { rot: 90 } },
+  { id: "t", kind: "text", box: { x: 0.5, y: 0.9, w: 0.8 }, style: { text: "А", size: 0.1 } }], anims: [] } };
+const geo = sceneGeo(Q, 100, 100, 0), id = (v) => (v === null ? null : { g: 1, a: 2, b: 3, t: 4 }[v]);
+eq("касание по ребёнку — сначала группа", id(sceneHit(geo, 35, 35, null)), 1);
+eq("повторное — сам ребёнок", id(sceneHit(geo, 35, 35, "g")), 2);
+eq("и дальше остаётся ребёнок", id(sceneHit(geo, 35, 35, "a")), 2);
+eq("пустое место группы — группа", id(sceneHit(geo, 60, 60, null)), 1);
+eq("повёрнутая фигура: попадание по повёрнутой рамке", id(sceneHit(geo, 80, 28, null)), 3);
+eq("повёрнутая фигура: мимо", id(sceneHit(geo, 90, 20, null)), null);
+eq("текст без высоты — по строке", id(sceneHit(geo, 50, 90, null)), 4);
+eq("угол рамки ребёнка на кадре", sceneQuad(geo, "a")[0][0], 25);
 console.log(bad ? "сцена: ошибок " + bad : "сцена: всё верно");
 process.exit(bad ? 1 : 0);
