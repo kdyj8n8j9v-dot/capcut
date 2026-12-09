@@ -162,6 +162,7 @@ export async function openEditor(P, onExit) {
   scroll.append(inner);
   const titleBtn = h("button.title", { onclick: rename }, P.name);
   const fmtBtn = h("button.chip", { onclick: pickFormat, "aria-label": "Формат" }, P.format);
+  const keysBtn = h("button.round.keys-btn", { onclick: () => showKeys(), title: "Клавиши (?)", "aria-label": "Клавиши" }, "⌨");
   const undoBtn = h("button.round", { onclick: () => restore(undo, redo), "aria-label": "Отменить", title: "Отменить (⌘Z)" }, icon("undo", 20));
   const redoBtn = h("button.round", { onclick: () => restore(redo, undo), "aria-label": "Вернуть" }, icon("redo", 20));
   const layoutBtn = h("button.round.layout-btn", { "aria-label": "Раскладка: картинка справа", title: "Раскладка: картинка справа, настройки и дорожка слева",
@@ -208,7 +209,7 @@ export async function openEditor(P, onExit) {
   const ed = h("div.ed", {},
     h("header.bar", {},
       h("button.link", { onclick: exit }, icon("back", 20), "Проекты"), titleBtn,
-      h("div.bar-right", {}, layoutBtn, undoBtn, redoBtn, fmtBtn, h("button.btn.primary", { onclick: doExport }, icon("share", 18), "Экспорт"))),
+      h("div.bar-right", {}, keysBtn, layoutBtn, undoBtn, redoBtn, fmtBtn, h("button.btn.primary", { onclick: doExport }, icon("share", 18), "Экспорт"))),
     h("div.stage", {}, view, side),
     h("div.transport", {}, h("div.times", {}, tNow, h("span.muted", {}, " / "), tAll), playBtn,
       h("div.zoom", {}, acts,
@@ -3180,7 +3181,8 @@ export async function openEditor(P, onExit) {
   inner.addEventListener("click", (e) => { if (mclick) { e.stopPropagation(); e.preventDefault(); } }, true);
   const onKey = (e) => {
     if (e.target.closest("input, textarea") || document.querySelector(".backdrop")) return;
-    if (e.code === "Space") { e.preventDefault(); toggle(); }
+    if (e.key === "?" || (e.key === "/" && e.shiftKey)) { e.preventDefault(); showKeys(); }
+    else if (e.code === "Space") { e.preventDefault(); toggle(); }
     else if (e.key === "Backspace" || e.key === "Delete") remove();
     else if (e.key === "Escape" && msel.size) { msel.clear(); markSel(); syncBar(); }
     else if ((e.metaKey || e.ctrlKey) && (e.key === "=" || e.key === "+")) { e.preventDefault(); zoom(1.25); }
@@ -3204,6 +3206,16 @@ export async function openEditor(P, onExit) {
     else if (e.key === "\\" && !e.repeat) { gradeCompare = true; draw(); const up = (ev) => { if (ev.key === "\\") { gradeCompare = false; draw(); document.removeEventListener("keyup", up); } }; document.addEventListener("keyup", up); }
     else if (e.key === "[" || e.key === "]") { const ms = (P.markers || []).map((m) => m.t), to = e.key === "[" ? [...ms].reverse().find((x) => x < t - 0.01) : ms.find((x) => x > t + 0.01); if (to != null) { pause(); seek(to); } }
   };
+  // окно «Клавиши» (как «Сочетания клавиш» в CapCut Pro): всё, что понимает onKey и мышь
+  const KEYS_HELP = [
+    ["Воспроизведение", [["Пробел", "Пуск / пауза"], ["J / K / L", "Назад на 1 с / стоп / пуск"], ["← →", "Кадр назад / вперёд"], ["Shift + ← →", "На секунду"], ["↑ ↓", "К предыдущей / следующей склейке"], ["Home / End", "В начало / в конец"]]],
+    ["Правка", [["⌘/Ctrl + B", "Разрезать в месте линии"], ["Delete", "Удалить выбранное"], ["⌘/Ctrl + Z", "Отменить"], ["⌘/Ctrl + Shift + Z", "Вернуть"], ["⌘/Ctrl + C / V", "Копировать / вставить в место линии"], ["⌘/Ctrl + D", "Копия рядом"], ["Esc", "Снять выбор"]]],
+    ["Метки и дорожка", [["M", "Метка ⚑ в месте линии"], ["[ ]", "К предыдущей / следующей метке"], ["⌘/Ctrl + = / −", "Крупнее / мельче дорожка"], ["⌘/Ctrl + колесо", "Масштаб дорожки"], ["Shift / ⌘ + щелчок", "Выбрать несколько"]]],
+    ["Цвет и вид", [["\\ (держать)", "До / после цвета"], ["?", "Это окно"]]]];
+  function showKeys() {
+    sheet("Клавиши", h("div.keys-help", {}, KEYS_HELP.map(([g, rows]) => h("div", {}, h("div.sl-top.strong", {}, g),
+      h("table", {}, rows.map(([k, d]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, d))))))));
+  }
   // копировать/вставить объект (текст, наложение, звук, эффект, облако, маска) — в место линии
   let clip0 = null;
   const LISTS = { text: () => P.texts, overlay: () => P.overlays, sound: () => P.sounds, fx: () => P.effects, cloud: () => P.clouds, mask: () => P.masks };

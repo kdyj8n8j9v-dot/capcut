@@ -446,6 +446,13 @@ await page.click(".panel-head >> text=Готово").catch(() => {});
   await page.click("[data-bg-all]").catch(() => {}); await page.waitForTimeout(150);
   const r = await ed(() => { const P = window.__ed.P, j = window.__ed.job(); return { bg: P.clips[0].bg?.kind, all: P.clips.every((c) => c.bg?.kind === "blur"), jb: j.timeline[0].bg }; });
   ok(r.bg === "blur" && r.all && r.jb?.kind === "blur" && px > 30, "фон клипа «Размытие»: поля не чёрные, у всех клипов, уходит сборщику " + JSON.stringify({ ...r, px })); }
+// окно «Клавиши»: «?» и кнопка ⌨ (только при мыши)
+{ await page.click(".panel-head >> text=Готово").catch(() => {}); await page.mouse.click(5, 400).catch(() => {});
+  await page.keyboard.press("Shift+Slash"); await page.waitForTimeout(300);
+  const k = await ed(() => ({ rows: document.querySelectorAll(".keys-help tr").length, btn: getComputedStyle(document.querySelector(".keys-btn")).display }));
+  await page.screenshot({ path: "tests/shots/mouse-keys.png" });
+  await page.keyboard.press("Escape"); await page.waitForTimeout(200);
+  ok(k.rows >= 15 && k.btn !== "none", "окно «Клавиши» по «?», кнопка ⌨ видна при мыши " + JSON.stringify(k)); }
 // курсор «⟷» на краю
 const cur = await ed(() => getComputedStyle(document.querySelector(".clip .grip.r")).cursor);
 ok(cur === "ew-resize", "на краю курсор «⟷»");

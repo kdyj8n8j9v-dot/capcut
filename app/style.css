@@ -512,3 +512,9 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 .mh-sz { left: 100%; top: 100%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 7px; cursor: nwse-resize; font-size: 15px; }
 .guide-c { position: absolute; z-index: 5; pointer-events: none; background: #ff375f; box-shadow: 0 0 3px rgba(255,55,95,.8); }
 .guide-c.v { width: 1px; margin-left: -0.5px; } .guide-c.h { height: 1px; margin-top: -0.5px; }
+.keys-btn { display: none; font-size: 18px; }
+@media (any-pointer: fine) { .keys-btn { display: inline-flex; } }
+.keys-help table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.keys-help td { padding: 5px 4px; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 14px; }
+.keys-help td:first-child { width: 44%; white-space: nowrap; }
+.keys-help kbd { font: 600 12px/1 ui-monospace, Menlo, monospace; background: #2c2c30; border: 1px solid #44444a; border-bottom-width: 2px; border-radius: 6px; padding: 4px 7px; color: #fff; }
