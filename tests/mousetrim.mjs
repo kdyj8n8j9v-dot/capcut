@@ -455,6 +455,11 @@ await page.click(".panel-head >> text=Готово").catch(() => {});
   await page.screenshot({ path: "tests/shots/mouse-keys.png" });
   await page.keyboard.press("Escape"); await page.waitForTimeout(200);
   ok(k.rows >= 15 && k.btn !== "none", "окно «Клавиши» по «?», кнопка ⌨ видна при мыши " + JSON.stringify(k)); }
+// гистограмма в «Цвете»: рисуется по кадру, пересвет отмечается
+{ await page.keyboard.press("Escape").catch(() => {}); await page.locator("[data-tool=color]:visible").first().click(); await page.waitForTimeout(400);
+  const hs = await page.evaluate(() => { const c = document.querySelector("canvas.histo"); if (!c) return null; const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 120) lit++; return { lit, clip: c.dataset.clip }; });
+  await page.screenshot({ path: "tests/shots/mouse-histo.png" });
+  ok(hs && hs.lit > 300, "гистограмма в «Цвете» рисуется " + JSON.stringify(hs)); }
 // курсор «⟷» на краю
 const cur = await ed(() => getComputedStyle(document.querySelector(".clip .grip.r")).cursor);
 ok(cur === "ew-resize", "на краю курсор «⟷»");

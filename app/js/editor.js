@@ -487,6 +487,29 @@ export async function openEditor(P, onExit) {
     if (alive) { draw(); renderPanel(); }
   }
 
+  // гистограмма (как «Гистограмма» в Resolve): R, G, B по кадру превью — видно пересвет справа и провалы слева
+  const histo = h("canvas.histo", { width: 256, height: 72, "aria-label": "Гистограмма" }), hsmall = document.createElement("canvas");
+  let histT = 0;
+  function updHisto() {
+    const W0 = 120, H0 = Math.max(2, Math.round(W0 * canvas.height / Math.max(1, canvas.width)));
+    hsmall.width = W0; hsmall.height = H0; const sg = hsmall.getContext("2d", { willReadFrequently: true });
+    try { sg.drawImage(canvas, 0, 0, W0, H0); } catch { return; }
+    const d = sg.getImageData(0, 0, W0, H0).data, N = 64, cnt = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+    for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) cnt[c][d[i + c] >> 2]++;
+    const g = histo.getContext("2d"), w = histo.width, hh = histo.height, mx = Math.sqrt(Math.max(1, ...cnt.flatMap((a) => [...a.slice(1, N - 1)]))) * 1.1;
+    g.globalCompositeOperation = "source-over"; g.fillStyle = "#111114"; g.fillRect(0, 0, w, hh);
+    g.strokeStyle = "rgba(255,255,255,.08)"; for (const q of [0.25, 0.5, 0.75]) { g.beginPath(); g.moveTo(q * w, 0); g.lineTo(q * w, hh); g.stroke(); }
+    g.globalCompositeOperation = "lighter";
+    ["rgba(255,60,60,.75)", "rgba(60,255,90,.7)", "rgba(70,120,255,.8)"].forEach((col, c) => {
+      g.fillStyle = col; g.beginPath(); g.moveTo(0, hh);
+      for (let i = 0; i < N; i++) { const y = hh - Math.min(1, Math.sqrt(cnt[c][i]) / mx) * (hh - 2); g.lineTo((i + 0.5) * w / N, y); }
+      g.lineTo(w, hh); g.closePath(); g.fill();
+    });
+    g.globalCompositeOperation = "source-over";
+    const tot = d.length / 4, lo = cnt.some((a) => a[0] / tot > 0.02), hi = cnt.some((a) => a[N - 1] / tot > 0.02);   // >2 % точек в крайнем — обрезано
+    g.fillStyle = "#ff453a"; if (lo) g.fillRect(0, 0, 3, hh); if (hi) g.fillRect(w - 3, 0, 3, hh);
+    histo.dataset.clip = (lo ? "lo" : "") + (hi ? "hi" : "");
+  }
   function draw() {
     if (!R || !alive) return;
     const loc = locate(t), rec = loc && vids.get(loc.clip.media);
@@ -507,6 +530,7 @@ export async function openEditor(P, onExit) {
     if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fz.timestamp, mix, px);
     else if (rec && rec.ok) R.draw(rec.v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), playing && rec.rvfc ? rec.v.__f : null, mix, px);
     else R.draw(null);
+    if (panel === "color" && histo.isConnected) { const n = performance.now(); if (!playing || n - histT > 250) { histT = n; updHisto(); } }
     const a1 = q();
     const c2 = over.getContext("2d");
     c2.clearRect(0, 0, over.width, over.height);
@@ -2333,11 +2357,13 @@ export async function openEditor(P, onExit) {
       // «Сбросить»: у ролика — без цвета; у клипа — снова как у ролика
       side.replaceChildren(head(own ? "Цвет · этот клип" : "Цвет", () => { begin(); if (own) { delete cc.grade; delete cc.look; layout(); } else { P.grade = {}; delete P.look; } renderPanel(); draw(); save(); }),
         ...(scope ? [scope] : []),
+        h("div.histo-box", {}, histo, h("small.muted", {}, "Тени · Середина · Света — красная черта у края: обрезано")),
         h("button.btn.wide.cmp-hold", { "data-grade-compare": "1", title: "Держите — видно без цвета; отпустите — с цветом (\\)",
           onpointerdown: (e) => { e.preventDefault(); gradeCompare = true; draw(); }, onpointerup: () => { gradeCompare = false; draw(); }, onpointerleave: () => { if (gradeCompare) { gradeCompare = false; draw(); } } }, "◐ Держите — до / отпустите — после"),
         h("div.seg.scroll", {}, tabs.map((n, i) => h("button" + (i === colorTab ? ".on" : ""), { onclick: () => { colorTab = i; renderPanel(); } }, n))),
         h("div.sliders", {}, body), h("p.hint", {}, own ? (cc.grade ? "У этого клипа свой цвет; остальные — по цвету ролика. «Сбросить» вернёт ему цвет ролика." : "Сейчас клип в цвете ролика. Любая правка здесь даст ему свой цвет.")
           : "Цвет всего ролика. У клипов со своим цветом (значок ◐ на дорожке) — их цвет. Нажмите на число, чтобы вернуть ноль."));
+      requestAnimationFrame(() => { if (histo.isConnected) updHisto(); });
     } else if (panel === "subs") {
       if (!P.subs) {
         return side.replaceChildren(head("Субтитры"),
