@@ -11,6 +11,7 @@ from rgb48 (16-bit) decode; the encoder gets rgb48 and writes yuv422p10le, Main 
 import argparse
 import json
 import math
+import re
 import subprocess
 import sys
 import time
@@ -446,6 +447,33 @@ def build_audio(project, out_wav):
     if sounds:
         mix_sounds(voice, sounds, total_len(segs), out_wav)
         voice.unlink(missing_ok=True)
+    if ap["lufs"] < 0:   # итоговая громкость — у всего микса, а не только у голоса (−14 LUFS, пик ≤ −1 dBTP)
+        finalize_loudness(out_wav, ap["lufs"], -1.0)
+
+
+def loudness(wav):
+    """Integrated loudness (LUFS) and true peak (dBTP) of a file — ffmpeg ebur128 (EBU R128 / ITU-R BS.1770)."""
+    r = subprocess.run(["ffmpeg", "-v", "info", "-nostats", "-i", str(wav), "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True)
+    tail = r.stderr[r.stderr.rfind("Summary:"):]
+    i = re.search(r"I:\s*(-?[\d.]+|-inf) LUFS", tail)
+    tp = re.search(r"Peak:\s*(-?[\d.]+|-inf) dBFS", tail)
+    f = lambda m: float(m.group(1)) if m and m.group(1) != "-inf" else -99.0
+    return f(i), f(tp)
+
+
+def finalize_loudness(wav, target=-14.0, tp=-1.0):
+    """Whole mix (voice + music + sounds) to the target loudness in two passes: measure, then one even gain (no pumping),
+    then a true-peak limiter at 4× sample rate (catches peaks between samples) so the peak stays ≤ tp dBTP."""
+    I, _ = loudness(wav)
+    if I < -70:   # silence: nothing to normalise
+        return
+    gain = target - I
+    lim = 10 ** ((tp - 0.3) / 20)
+    tmp = Path(wav).with_suffix(".loud.wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(wav), "-af",
+                    f"volume={gain:.3f}dB,aresample=192000,alimiter=limit={lim:.5f}:attack=0.5:release=60:level=false,aresample=48000",
+                    "-c:a", "pcm_s24le", "-ar", "48000", str(tmp)], check=True)
+    tmp.replace(wav)
 
 
 def mix_sounds(voice, sounds, T, out_wav):
