@@ -1,5 +1,5 @@
 // Сцена: расчёт времени at (слово / клип / метка / сек) — node tests/scenetest.mjs
-import { timeOf, resolveScene, srcToTime } from "../app/js/scene.mjs";
+import { timeOf, resolveScene, srcToTime, animate, baseProps } from "../app/js/scene.mjs";
 let bad = 0;
 const eq = (name, got, want) => { const ok = want === null ? got === null : got != null && Math.abs(got - want) < 1e-3; if (!ok) bad++; console.log((ok ? "ok  " : "FAIL") + " " + name + ": " + got + (ok ? "" : " (ждали " + want + ")")); };
 const words = { A: [{ text: "раз", start: 1, end: 1.4 }, { text: "два", start: 2, end: 2.5 }, { text: "три", start: 6, end: 6.6 }, { text: "четыре", start: 8, end: 8.5 }] };
@@ -43,5 +43,24 @@ P.clips = [{ id: "x", media: "A", in: 0, out: 4, tr: { kind: "dissolve", dur: 1 
 eq("наплыв", timeOf(P, { w: ["A", 6] }), 4);
 r = resolveScene({ ...P, scene: { elements: [{ id: "e", life: { from: { w: ["A", 4.5] } } }], anims: [] } });
 eq("потерянная опора → lost", r.lost.length, 1);
+// анимации свойств (1.4)
+const S = { clips: [], scene: { elements: [{ id: "e", kind: "shape", box: { x: 0.5 }, style: { fill: "#000000" } }], anims: [
+  { id: "1", target: "e", prop: "x", from: 0, to: 1, at: { t: 1 }, dur: 1, ease: "none" },
+  { id: "2", target: "e", prop: "x", to: 0.5, at: { t: 3 }, dur: 1, ease: "none" },
+  { id: "3", target: "e", prop: "fill", to: "#ffffff", at: { t: 0 }, dur: 1, ease: "none" },
+  { id: "4", target: "e", prop: "clip.l", from: 1, to: 0, at: { t: 0 }, dur: 2, ease: "power2.out" },
+  { id: "5", target: "e", prop: "rot", from: 0, to: 10, at: { t: 0 }, dur: 1, ease: "none", repeat: 3, yoyo: true },
+  { id: "6", target: "e", prop: "text", to: "Б", at: { t: 2 }, dur: 0 }] } };
+const R = resolveScene(S), pa = (t) => animate({ ...baseProps(S.scene.elements[0]), text: "А" }, R.byTarget.get("e"), t);
+eq("from держится до начала", pa(0.5).x, 0);
+eq("середина", pa(1.5).x, 0.5);
+eq("после конца", pa(2.5).x, 1);
+eq("следующая — с того места", pa(3.5).x, 0.75);
+eq("цвет: середина", +(pa(0.5).fill.match(/\d+/)[0]), 128);
+eq("clip.l power2.out", pa(1).clip.l, 1 - 0.875);
+eq("yoyo: второй проход назад", pa(1.25).rot, 7.5);
+eq("repeat 3: после конца — в начале (чётное число)", pa(5).rot, 0);
+eq("текст скачком", pa(2).text === "Б" ? 1 : 0, 1);
+eq("текст до", pa(1.9).text === "А" ? 1 : 0, 1);
 console.log(bad ? "сцена: ошибок " + bad : "сцена: всё верно");
 process.exit(bad ? 1 : 0);

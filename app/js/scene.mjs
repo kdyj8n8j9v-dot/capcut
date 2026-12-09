@@ -72,9 +72,13 @@ export function resolveScene(P) {
     const e = els.get(a.target);
     const t0 = a.at ? timeOf(P, a.at) : e ? e.from : null;
     if (t0 == null) { lost.push(a.id); continue; }
-    anims.push({ ...a, t0, t1: t0 + Math.max(0, a.dur ?? 0.5) });
+    const n = a.repeat < 0 ? Infinity : (a.repeat | 0) + 1, dur = Math.max(0, a.dur ?? 0.5);
+    anims.push({ ...a, t0, t1: t0 + (dur ? dur * n : 0) });
   }
-  return { els, anims, lost };
+  anims.sort((x, y) => x.t0 - y.t0);
+  const byTarget = new Map();
+  for (const a of anims) { if (!byTarget.has(a.target)) byTarget.set(a.target, []); byTarget.get(a.target).push(a); }
+  return { els, anims, lost, byTarget };
 }
 
 // ── Кривые: те же имена и формулы, что у GSAP 3 (своя реализация, без библиотеки) ──
@@ -245,13 +249,13 @@ export function boxBlur(data, w, h, sigma) {
 
 // Рисует сцену в момент t (секунды ролика) на ctx W×H.
 // env: { res — resolveScene(P) (пересчитывать при правке монтажа), img(key) — картинка или кадр видео,
-//        mk(w, h) — новый холст (OffscreenCanvas / createCanvas) для размытия и прозрачности групп, props(el, p, t) — анимации (1.4) }
+//        mk(w, h) — новый холст (OffscreenCanvas / createCanvas) для размытия и прозрачности групп }
 export function drawScene(ctx, W, H, t, P, env) {
   const sc = P.scene;
   if (!sc || !sc.elements || !sc.elements.length) return;
   const res = env.res || resolveScene(P), tree = treeOf(sc);
   const live = (el) => { const r = res.els.get(el.id); return r && r.from != null && r.to != null && t >= r.from && t < r.to; };
-  const propsOf = (el) => (env.props ? env.props(el, baseProps(el), t, res) : baseProps(el));
+  const propsOf = (el) => animate(baseProps(el), res.byTarget.get(el.id), t);
   // границы элемента с детьми на кадре (для слоя размытия)
   const bounds = (el, p, M, acc) => {
     const g = geom(p, W, H, M), pad = Math.max(p.stroke || 0, 0) * W + (p.shadow ? (Math.abs(p.shadow.x || 0) + Math.abs(p.shadow.y || 0) + 2 * (p.shadow.blur || 0)) * W : 0) + (p.size && el.kind === "text" ? p.size * W : 0);
@@ -298,4 +302,54 @@ export function drawScene(ctx, W, H, t, P, env) {
   ctx.save();
   for (const el of tree.roots) if (live(el)) drawEl(ctx, el, ID, 1, false);
   ctx.restore();
+}
+
+// ── Анимации: { target, prop, from?, to, at?, dur, ease, repeat?, yoyo? } ──
+// prop — любое свойство элемента: x y w h scale sx sy rot opacity blur, "clip.l" (t r b), size, ls, radius, stroke, iscale ix iy,
+// цвета (color, fill, strokeColor — "#rrggbb"/"#rgb"/rgb()/rgba()), "shadow.blur" и т.п.; не число и не цвет (text, font) —
+// меняется скачком в начале. Порядок как у GSAP: анимации одного свойства идут по времени, следующая начинается с того,
+// где остановилась прошлая; у первой с from значение from держится и до её начала (элемент «ждёт» своего выхода).
+// repeat — повторов (−1 — до конца жизни элемента), yoyo — каждый второй повтор назад.
+function parseColor(c) {
+  if (typeof c !== "string") return null;
+  let m = c.match(/^#([0-9a-f]{3,8})$/i);
+  if (m) { let h = m[1]; if (h.length <= 4) h = [...h].map((x) => x + x).join(""); const n = (i) => parseInt(h.slice(i, i + 2), 16); return [n(0), n(2), n(4), h.length >= 8 ? n(6) / 255 : 1]; }
+  m = c.match(/^rgba?\(([^)]+)\)$/i);
+  if (m) { const v = m[1].split(/[\s,/]+/).filter(Boolean).map(Number); return [v[0], v[1], v[2], v[3] ?? 1]; }
+  return null;
+}
+const mix = (a, b, k) => {
+  if (typeof a === "number" && typeof b === "number") return a + (b - a) * k;
+  const ca = parseColor(a), cb = parseColor(b);
+  if (ca && cb) { const v = ca.map((x, i) => x + (cb[i] - x) * k); return `rgba(${Math.round(v[0])},${Math.round(v[1])},${Math.round(v[2])},${+v[3].toFixed(4)})`; }
+  return k > 0 ? b : a;   // не число и не цвет — скачком
+};
+const getP = (o, path) => path.split(".").reduce((x, k) => (x == null ? x : x[k]), o);
+function setP(o, path, v) {
+  const ks = path.split("."), last = ks.pop();
+  let x = o;
+  for (const k of ks) { x[k] = x[k] && typeof x[k] === "object" ? { ...x[k] } : {}; x = x[k]; }
+  x[last] = v;
+}
+// прогресс 0…1 анимации в момент t (с повторами и yoyo); null — ещё не началась
+export function animProgress(a, t) {
+  if (t < a.t0) return null;
+  const dur = Math.max(0, a.dur ?? 0.5), f = easeFn(a.ease);
+  if (dur <= 0 || t >= a.t1) { const n = a.repeat < 0 ? 0 : (a.repeat | 0) + 1, back = a.yoyo && n % 2 === 0; return a.t1 === Infinity ? f(1) : back ? f(0) : f(1); }
+  const k = (t - a.t0) / dur, i = Math.floor(k), u = k - i;
+  return f(a.yoyo && i % 2 === 1 ? 1 - u : u);
+}
+export function animate(p, list, t) {
+  if (!list || !list.length) return p;
+  // копия: вложенные clip/shadow пересобираются в setP, корень — здесь
+  const out = { ...p }, seen = new Set();
+  for (const a of list) {
+    const first = !seen.has(a.prop);
+    seen.add(a.prop);
+    const k = animProgress(a, t);
+    if (k == null) { if (first && a.from !== undefined) setP(out, a.prop, a.from); continue; }
+    const from = a.from !== undefined ? a.from : getP(out, a.prop);
+    setP(out, a.prop, mix(from, a.to, k));
+  }
+  return out;
 }
