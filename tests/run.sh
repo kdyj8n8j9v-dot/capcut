@@ -13,4 +13,5 @@ node tests/masktest.mjs || r=1   # маски у сборщика: кадр кл
 node tests/scenetest.mjs || r=1   # сцена: время от слов, клипов, меток
 node tests/easetest.mjs || r=1   # кривые сцены = GSAP
 node tests/scenedraw.mjs || r=1   # рисование сцены в node
+NODE_PATH=$(npm root -g) node tests/scenepreview.mjs || r=1   # сцена в превью приложения
 exit $r

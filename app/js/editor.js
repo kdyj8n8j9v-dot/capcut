@@ -5,9 +5,10 @@ import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js
 import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice } from "./media.js";
 import { CHROMA_DEFAULT, drawOverlays, ovAt, ovPose, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt, masksAt } from "./subs.mjs";
-import { useFont, packFonts } from "./fonts.js";
+import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
+import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE } from "./scene.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
@@ -550,12 +551,15 @@ export async function openEditor(P, onExit) {
     drawTransitions(c2, over.width, over.height, t, trList());
     if (P.effects.length && !hiddenT("fx")) drawEffects(c2, over.width, over.height, t, P.effects, newCv, true);
     if (!hiddenT("cl")) drawClouds(c2, over.width, over.height, t, P.clouds);
+    const sc = P.scene?.elements?.length && !hiddenT("sc") ? sceneEnv() : null;   // графика сцены: над облаками, под субтитрами (top — над титрами)
+    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, top: false });
     const a2 = q();
     if (P.subs?.on && lines.length && !hiddenT("sub")) drawSubs(c2, over.width, over.height, t, lines, subStyle());
     const a3 = q();
     if (P.texts.length && !hiddenT("tx")) drawSubs(c2, over.width, over.height, t, tlines(), {});
     const tops = plain.filter((o) => o.top && !o.behind);   // «Поверх текста»: наложение выше субтитров и титров
     if (tops.length) drawOverlays(c2, over.width, over.height, t, tops, ovSource, makeCv, newCv);
+    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, top: true });
     if (P.effects.length && !hiddenT("fx")) drawEffects(c2, over.width, over.height, t, P.effects, newCv, false);
     if (!playing && ovSel && (panel !== "overlay" || ovTab !== 2)) {   // рамка выбранного наложения (как в CapCut Pro)
       const o = P.overlays.find((x) => x.id === ovSel && t >= x.start && t < x.end), sz = o && ovSize(o);
@@ -868,6 +872,16 @@ export async function openEditor(P, onExit) {
   function ovSource(o) {
     if (o.kind === "video") { const r = ovVids.get(o.id); return r && r.ok ? { img: r.v, w: r.w, h: r.h } : null; }
     const r = ovImgs.get(o.image); return r && r.img ? r : null;
+  }
+  // сцена: время пересчитывается, когда меняется монтаж (клипы, метки, слова) или сама сцена; шрифты — при каждом пересчёте
+  let scKey = "", scRes = null;
+  function sceneEnv() {
+    const key = JSON.stringify([P.scene, P.clips.map((c) => [c.id, c.media, c.in, c.out, c.speed, c.curve, c.reverse, c.freeze, c.tr]), P.markers, Object.values(P.words || {}).map((l) => l.length)]);
+    if (key !== scKey) {
+      scKey = key; scRes = resolveScene(P);
+      for (const el of P.scene.elements) if (el.kind === "text") { const f = el.style?.font || SCENE_STYLE.text.font; if (!fontReady(f)) loadFont(f); }
+    }
+    return { res: scRes, img: (k) => (k ? ovImgs.get(k)?.img || (loadMaskImg(k), null) : null), mk: newCv };
   }
   function loadMaskImg(k) { if (k && !ovImgs.has(k)) loadOv({ kind: "image", image: k }); }
   async function loadOv(o) {

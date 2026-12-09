@@ -249,7 +249,8 @@ export function boxBlur(data, w, h, sigma) {
 
 // Рисует сцену в момент t (секунды ролика) на ctx W×H.
 // env: { res — resolveScene(P) (пересчитывать при правке монтажа), img(key) — картинка или кадр видео,
-//        mk(w, h) — новый холст (OffscreenCanvas / createCanvas) для размытия и прозрачности групп }
+//        mk(w, h) — новый холст (OffscreenCanvas / createCanvas) для размытия и прозрачности групп,
+//        top — только элементы top: true (над титрами) / false (между облаками и субтитрами) / не задан — все }
 export function drawScene(ctx, W, H, t, P, env) {
   const sc = P.scene;
   if (!sc || !sc.elements || !sc.elements.length) return;
@@ -300,7 +301,7 @@ export function drawScene(ctx, W, H, t, P, env) {
     }
   };
   ctx.save();
-  for (const el of tree.roots) if (live(el)) drawEl(ctx, el, ID, 1, false);
+  for (const el of tree.roots) if (live(el) && (env.top == null || !!el.top === env.top)) drawEl(ctx, el, ID, 1, false);
   ctx.restore();
 }
 
