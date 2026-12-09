@@ -11,7 +11,7 @@ async function run(label, viewport, scale) {
   await ed(() => { const P = window.__ed.P, k = P.clips[0].media; P.words = { [k]: Array.from({ length: 14 }, (_, i) => ({ text: "слово" + i, start: 0.3 + i * 0.5, end: 0.7 + i * 0.5 })) }; window.__ed.pause(); window.__ed.seek(2.4); });
   await page.locator("nav.tools:not([hidden]) [data-tool=scene]").click(); await page.waitForTimeout(600);
   const tiles = await page.locator(".panel .sc-lib [data-comp]").count();
-  const inked = await ed(() => { const c = document.querySelector('.panel [data-comp="card-shine"] canvas'), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
+  const inked = await ed(() => { let n = 0; for (const c of document.querySelectorAll(".panel .sc-lib canvas")) { const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; } return n; });
   ok(tiles >= 8 && inked > 100, `меню «Графика»: ${tiles} приёмов, плитки живые (${inked} точек)`);
   await page.waitForSelector('.panel [data-comp="lib:Плашка чата.json"]', { timeout: 5000 }).catch(() => {});
   const lt = await page.locator('.panel [data-comp="lib:Плашка чата.json"]').textContent().catch(() => "");
@@ -46,6 +46,17 @@ async function run(label, viewport, scale) {
   for (const t of [1.5, 3.3, 6.6]) { const r = await parity(ed, t); ok(r.mean < 1.5 && r.share < 0.008, `приёмы: сборщик = превью в ${t} с — ${r.mean.toFixed(2)}/255, ${(r.share * 100).toFixed(2)} % (${r.w}×${r.h})`); }
   await ed(() => window.__ed.seek(3.3)); await page.waitForTimeout(300);
   await page.screenshot({ path: `tests/shots/scene-comps-${label}.png` });
+  // 4.4: готовый кусок — значок, «Кусок», рецепт, заявка на пересборку в MEGA to-chat
+  await ed(() => { const E = window.__ed; E.P.scene = { v: 1, elements: [], anims: [] }; E.P.clips[0].baked = { by: "Монтаж", recipe: "карточка с отражением, 3D-поворот" }; E.layout(); });
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").first().click().catch(() => {});
+  await page.locator(".clip.baked").first().click(); await page.waitForTimeout(200);
+  ok(await page.locator("nav.clipbar:not([hidden]) [data-tool=baked]:not([hidden])").count() === 1, "у готового куска на дорожке — значок ⚙ и кнопка «Кусок»");
+  await page.locator("nav.clipbar:not([hidden]) [data-tool=baked]").click(); await page.waitForTimeout(200);
+  ok((await page.locator(".panel .baked-recipe").textContent()).includes("3D-поворот"), "панель куска: рецепт");
+  await page.locator(".panel [data-rebuild]").click(); await page.waitForTimeout(400);
+  const req = await ed(async () => { const { cloud, PATHS } = await import("/app/js/cloud.js"); const f = ((await cloud.list(PATHS.toChat)) || [])[0]; return f ? JSON.parse(await cloud.getText(PATHS.toChat, f.name)) : null; });
+  ok(req && req.kind === "rebuild" && req.recipe.includes("3D") && req.target.kind === "clip", "«Пересобрать»: заявка чату в MEGA «.studio/to-chat»");
+  await page.screenshot({ path: `tests/shots/scene-baked-${label}.png` });
   ok(!errors.length, "без ошибок " + errors.join("; "));
   await ctx.close();
 }

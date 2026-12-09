@@ -186,13 +186,13 @@ export async function openEditor(P, onExit) {
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
     tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("cvol", "sound", "Громкость", () => openPanel("cvol")),
     tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
-    tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("c-dup", "copy", "Копия", duplicate));
+    tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("baked", "magic", "Кусок", () => openPanel("baked")), tool("c-dup", "copy", "Копия", duplicate));
   // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
   const ctxBars = {
     text: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("t-style", "magic", "Стиль", () => openText(0)),
       tool("t-font", "type", "Шрифт", () => openText(2)), tool("t-color", "color", "Цвет", () => openText(3)), tool("t-anim", "speed", "Анимация", () => openText(4)), tool("o-up", "lup", "Выше", () => layerStep(1)), tool("o-down", "ldown", "Ниже", () => layerStep(-1)), tool("dup", "copy", "Копия", copyObj)),
     overlay: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("o-view", "crop", "Вид", () => openOv(0)),
-      tool("o-anim", "speed", "Анимация", () => openOv(1)), tool("o-mask", "mask", "Маска", () => openOv(2)), tool("o-up", "lup", "Выше", () => layerStep(1)), tool("o-down", "ldown", "Ниже", () => layerStep(-1)), tool("dup", "copy", "Копия", copyObj)),
+      tool("o-anim", "speed", "Анимация", () => openOv(1)), tool("o-mask", "mask", "Маска", () => openOv(2)), tool("o-up", "lup", "Выше", () => layerStep(1)), tool("o-down", "ldown", "Ниже", () => layerStep(-1)), tool("baked", "magic", "Кусок", () => openObj("overlay", "baked")), tool("dup", "copy", "Копия", copyObj)),
     sound: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("s-vol", "sound", "Громкость", () => openObj("sound")),
       tool("s-duck", "sound", "Под голос", toggleDuck), tool("dup", "copy", "Копия", copyObj)),
     fx: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("f-edit", "fx", "Эффект", () => openObj("fx")),
@@ -204,7 +204,7 @@ export async function openEditor(P, onExit) {
     scene: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("sc-edit", "magic", "Свойства", () => openObj("scene", "sc-edit")), tool("sc-anim", "speed", "Анимация", () => openObj("scene", "sc-anim")),
       tool("sc-up", "lup", "Выше", () => sceneOrder(1)), tool("sc-down", "ldown", "Ниже", () => sceneOrder(-1)), tool("dup", "copy", "Копия", copyObj)),
   };
-  const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab"]);
+  const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab", "baked"]);
   const acts = h("div.acts", {}, h("button.round.act", { "data-tool": "split", onclick: split, "aria-label": "Разрезать", title: "Разрезать в месте линии (⌘B)" }, icon("split", 20)), h("button.round.act.act-del", { "data-tool": "delete", onclick: remove, "aria-label": "Удалить", title: "Удалить выбранное (Delete)" }, icon("trash", 18)),
     // ключевые кадры кадра клипа под линией: поставить / убрать ключ здесь
     h("button.round.act", { "data-tool": "key-add", onclick: () => keyHere(true), "aria-label": "Поставить ключ", title: "Ключ ◆ в месте линии для выбранного объекта" }, icon("keyplus", 20)),
@@ -236,6 +236,8 @@ export async function openEditor(P, onExit) {
     const ok = objKind(), clipMode = !ok && !!sel && (!panel || CLIP_PANELS.has(panel) || panel === "color");
     tools.hidden = clipMode || !!ok; clipBar.hidden = !clipMode;
     for (const [k, b] of Object.entries(ctxBars)) b.hidden = k !== ok;
+    const bk = bakedObj();   // «Кусок» — только у готового куска (клип или видео-наложение с baked)
+    for (const b of document.querySelectorAll("[data-tool=baked]")) b.hidden = !bk;
     const bar = ok ? ctxBars[ok] : clipMode ? clipBar : tools;
     for (const b of [...bar.children, ...acts.children]) {
       const id = b.dataset.tool;
@@ -988,7 +990,7 @@ export async function openEditor(P, onExit) {
     const n = Math.max(0, ...P.overlays.map((o) => (o.layer | 0) + 1));
     ovRow.replaceChildren(...Array.from({ length: n }, (_, k) => h("div.orow", {}, P.overlays.filter((o) => (o.layer | 0) === n - 1 - k).map((o) => {
       const r = o.kind === "image" ? ovImgs.get(o.image) : null;
-      return h("div.ov" + (o.id === ovSel ? ".sel" : "") + (o.kind === "video" ? ".vid" : "") + (o.top ? ".top" : ""), { "data-id": o.id, style: { left: o.start * pps + "px", width: Math.max(8, (o.end - o.start) * pps - 2) + "px", ...(r && r.img ? { backgroundImage: `url(${r.img.src})` } : {}) } },
+      return h("div.ov" + (o.id === ovSel ? ".sel" : "") + (o.kind === "video" ? ".vid" : "") + (o.top ? ".top" : "") + (o.baked ? ".baked" : ""), { "data-id": o.id, style: { left: o.start * pps + "px", width: Math.max(8, (o.end - o.start) * pps - 2) + "px", ...(r && r.img ? { backgroundImage: `url(${r.img.src})` } : {}) } },
         o.kind === "video" ? h("canvas.ovt") : null,
         h("span", {}, icon(o.kind === "video" ? "film" : o.kind === "shape" ? "arrow" : "photo", 12), ovName(o)), h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }),
         ...(o.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })));
@@ -1711,7 +1713,7 @@ export async function openEditor(P, onExit) {
     syncMaskClips();
     const tot = total();
     track.replaceChildren(...P.clips.map((c) => {
-      const el = h("div.clip" + (c.id === sel ? ".sel" : "") + (vids.has(c.media) ? "" : ".missing"), { "data-id": c.id, style: { width: len(c) * pps + "px", marginRight: -ovl(P.clips.indexOf(c)) * pps + "px" } },
+      const el = h("div.clip" + (c.id === sel ? ".sel" : "") + (vids.has(c.media) ? "" : ".missing") + (c.baked ? ".baked" : ""), { "data-id": c.id, style: { width: len(c) * pps + "px", marginRight: -ovl(P.clips.indexOf(c)) * pps + "px" } },
         h("canvas"), h("span.clip-len", {}, fmtTime(len(c), true)), c.grade ? h("span.clip-cc", { title: "Свой цвет" }, "◐") : null, interpFor(c, P, motions) !== "nearest" ? h("span.clip-sm", { title: "Плавные кадры в сборке: " + interpName(interpFor(c, P, motions)) }, "≋") : null, c.reverse ? h("span.clip-rv", { title: "Обратный ход" }, "⟲") : null, c.freeze != null ? h("span.clip-rv", { title: "Стоп-кадр" }, "❚❚") : null, c.stab && c.stab !== "off" ? h("span.clip-st", { title: "Стабилизация" }, "⌖") : null,
         ...(c.keys || []).map((k) => h("i.kf", { style: { left: clamp(outAt(c, k.src), 0, len(c)) * pps + "px" } })),
         vids.has(c.media) ? null : h("span.clip-note", {}, "нет копии на устройстве"),
@@ -2693,6 +2695,8 @@ export async function openEditor(P, onExit) {
       txtApi.top = [ta, x.keys?.length ? h("p.hint", {}, "У текста есть ключи ◆: место и размер меняйте пальцем на видео — правка встанет ключом в этом месте.") : null];
       txtApi.bottom = [];
       side.replaceChildren(...subsPanel(txtApi).flat(9).filter(Boolean));
+    } else if (panel === "baked" || (panel === "overlay" && objView === "baked")) {
+      side.replaceChildren(head("Готовый кусок"), ...bakedPanel());
     } else if (panel === "overlay") {
       const o = P.overlays.find((x) => x.id === ovSel);
       const add = h("button.btn.primary.wide", { onclick: () => { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES }); } }, icon("plus", 18), "Добавить наложение здесь");
@@ -3244,6 +3248,28 @@ export async function openEditor(P, onExit) {
         h("button", { "data-sc-new": "image", onclick: scNewImage }, "Картинка")),
       ...(mine.length ? [h("div.sl-top.strong", {}, "Мои"), h("div.seg.sc-presets", {}, mine.map((m) => h("button", { "data-sc-mine-use": m.id, onclick: () => sceneInsert(m.pack, "Вставлено из «Моих»") }, m.name,
         h("i.sc-x", { title: "Убрать из «Моих»", onclick: (e) => { e.stopPropagation(); settings.set("myScene", myScene().filter((x) => x.id !== m.id)); renderPanel(); } }, " ×"))))] : [])];
+  }
+  // ——— готовые куски (baked): видео, которое нарисовал чат «Монтаж» тем, чего движок не умеет; режется и двигается как клип.
+  // Рецепт — описание для чата; «Пересобрать» кладёт заявку в MEGA «10 бит/.studio/to-chat» (только по нажатию владельца).
+  function bakedObj() {
+    if (objKind() === "overlay") { const o = P.overlays.find((x) => x.id === ovSel); return o && o.baked ? { o, kind: "overlay" } : null; }
+    const c = sel && P.clips.find((x) => x.id === sel); return c && c.baked ? { o: c, kind: "clip" } : null;
+  }
+  function bakedPanel() {
+    const b = bakedObj(); if (!b) return [h("p.hint", {}, "Выберите готовый кусок на дорожке (значок ⚙).")];
+    const k = b.o.baked, note = h("textarea.sc-text", { rows: 3, placeholder: "Что поменять (необязательно)", "aria-label": "Что поменять" });
+    const recipe = typeof k.recipe === "string" ? k.recipe : JSON.stringify(k.recipe || {}, null, 1);
+    return [h("p.hint", {}, "Этот кусок собран чатом «" + (k.by || "Монтаж") + "» как готовое видео: его режут и двигают как клип, а поменять рисунок можно только пересборкой."),
+      h("div.sl-top", {}, "Рецепт"), h("pre.baked-recipe", {}, recipe.slice(0, 4000)),
+      note, h("button.btn.primary.wide", { "data-rebuild": "1", onclick: () => rebuildBaked(b, note.value) }, icon("magic", 16), "Пересобрать в чате «Монтаж»"),
+      k.asked ? h("p.hint", {}, "Заявка отправлена " + new Date(k.asked).toLocaleString("ru-RU") + ". Новый кусок придёт через мост с чатом.") : null];
+  }
+  async function rebuildBaked(b, note) {
+    const k = b.o.baked, req = { v: 1, kind: "rebuild", project: P.id, target: { kind: b.kind, id: b.o.id, media: b.o.media }, recipe: k.recipe, note: note || "", at: Date.now() };
+    try {
+      await cloud.putText(CPATHS.toChat, `rebuild-${P.id}-${b.o.id}.json`, JSON.stringify(req));
+      begin(); k.asked = req.at; save(); renderPanel(); toast("Заявка на пересборку — в MEGA для чата «Монтаж»");
+    } catch (e) { toast("Не отправилось в MEGA: " + (e.message || e)); }
   }
   function selectScene(id) { clearObjSel("scene"); scSel = id; scAnim = null; queueMicrotask(layoutScene); if (panel && panel !== "scene") { panel = null; objView = null; requestAnimationFrame(fit); } pause(); layoutTexts(); layoutOvs(); renderPanel(); syncBar(); draw(); }
   function syncScGizmo() {
