@@ -232,6 +232,13 @@ export function drawMask(ctx, W, H, m0) {
   else ctx.rect(-w / 2, -h / 2, w, h);
   ctx.fill();
   ctx.restore();
+  // цвет за маской (fill, по умолчанию чёрный) или вертикальный градиент сверху вниз fill → fill2
+  if ((m.fill && m.fill !== "#000000") || m.fill2) {
+    ctx.save(); ctx.globalCompositeOperation = "source-in";
+    if (m.fill2) { const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, m.fill || "#000000"); g.addColorStop(1, m.fill2); ctx.fillStyle = g; }
+    else ctx.fillStyle = m.fill;
+    ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
   return true;
 }
 

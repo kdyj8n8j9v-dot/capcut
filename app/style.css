@@ -483,3 +483,4 @@ ul.miss { margin: 4px 0 10px; padding-left: 20px; color: var(--muted); font-size
 .mh-rnd { left: 0; top: 0; width: 14px; height: 14px; margin: 6px 0 0 6px; border-radius: 2px; transform: rotate(45deg); background: #fff; cursor: nwse-resize; }
 .mh-fea { margin-left: 22px; }
 .mtile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px !important; } .mask-ic { width: 42px; height: 30px; border-radius: 5px; background: #fff; }
+.mfill { align-items: center; gap: 10px; } .mfill input[type=color] { width: 44px; height: 34px; border: 0; padding: 0; background: none; }

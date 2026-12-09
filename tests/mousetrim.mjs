@@ -339,6 +339,9 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   const m1 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, rot: m.rot || 0, f: m.feather, shape: m.shape, job: (window.__ed.job().subs?.masks || []).some((x) => x.shape === "heart") }; });
   ok(vis === 1 && m0.shape === "heart" && m1.w > m0.w + 0.05 && m1.f > m0.f + 0.02 && Math.abs(m1.rot) > 10 && m1.job, "маска как в CapCut: сердце, рамка на видео, ручки ширины/поворота/растушёвки, уходит сборщику " + JSON.stringify({ vis, m0, m1 }));
   await page.screenshot({ path: "tests/shots/mouse-maskgizmo.png" });
+  await page.click("[data-mask-grad]"); await page.waitForTimeout(150);
+  const fl = await ed(() => { const m = window.__ed.P.masks.at(-1), j = (window.__ed.job().subs?.masks || []).at(-1); return { f: m.fill, f2: m.fill2, j: j && j.fill2 }; });
+  ok(fl.f === "#c47868" && fl.f2 === "#28161c" && fl.j === "#28161c", "цвет за маской: градиент сверху вниз, уходит сборщику " + JSON.stringify(fl));
 }
 // «Помощник»: ключ только на устройстве; просьба → действия в проекте одним шагом отмены, инструкция, кнопка «Открыть»
 {

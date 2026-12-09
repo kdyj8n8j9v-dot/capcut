@@ -2448,6 +2448,13 @@ export async function openEditor(P, onExit) {
           ksl("Поворот", "rot", -180, 180, (v) => Math.round(v) + "°", 1), ksl("Растушёвка края", "feather", 0, 0.5),
           mk.shape === "rect" ? slider("Скругление углов", () => mk.round ?? MASK_DEFAULT.round, (v) => { mk.round = v; }, { min: 0, max: 1, def: MASK_DEFAULT.round }) : null),
         h("button.check" + (mk.invert ? ".on" : ""), { onclick: () => ch(() => { mk.invert = !mk.invert; }) }, h("i", {}, mk.invert ? icon("check", 14) : null), "Наоборот: закрыть то, что внутри"),
+        // цвет за маской: один цвет или градиент сверху вниз (fill → fill2)
+        h("div.sl-top", {}, "Цвет за маской"),
+        h("div.row-btns.mfill", {},
+          h("input", { type: "color", "data-mask-fill": "1", value: mk.fill || "#000000", "aria-label": "Цвет за маской", oninput: (e) => { begin(); if (e.target.value === "#000000" && !mk.fill2) delete mk.fill; else mk.fill = e.target.value; layoutMasks(); draw(); save(); } }),
+          h("button.check" + (mk.fill2 ? ".on" : ""), { "data-mask-grad": "1", onclick: () => ch(() => { if (mk.fill2) delete mk.fill2; else { mk.fill ||= "#c47868"; mk.fill2 = "#28161c"; } }) }, h("i", {}, mk.fill2 ? icon("check", 14) : null), "Градиент сверху вниз"),
+          mk.fill2 ? h("input", { type: "color", "data-mask-fill2": "1", value: mk.fill2, "aria-label": "Второй цвет (низ)", oninput: (e) => { begin(); mk.fill2 = e.target.value; draw(); save(); } }) : null,
+          (mk.fill || mk.fill2) ? h("button.link", { onclick: () => ch(() => { delete mk.fill; delete mk.fill2; }) }, "Чёрный") : null),
         h("div.sl-top.strong", {}, "Ключи"),
         h("div.keys", {}, h("button.btn.sm" + (here ? ".primary" : ""), { "data-maskkey": "add", onclick: () => { if (t < mk.start || t >= mk.end) return toast("Поставьте линию на маску"); if (here) return; begin(); addObjKey(mk, t - mk.start, MASKT_KEYS, now); layoutMasks(); renderPanel(); draw(); save(); } }, "◆ ", here ? "Ключ здесь" : "Ключ"),
           h("button.btn.sm", { disabled: !here, onclick: () => { begin(); mk.keys = mk.keys.filter((k) => k !== here); if (!mk.keys.length) delete mk.keys; layoutMasks(); renderPanel(); draw(); save(); } }, "Убрать ключ")),

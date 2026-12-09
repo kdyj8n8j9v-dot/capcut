@@ -69,7 +69,7 @@ for (let n0 = 0; n0 < N; n0++) {
   const n = n0 + S0;   // номер кадра в ролике
   ctx.clearRect(0, 0, W, b.h);
   ctx.save(); ctx.translate(0, -b.y);
-  const tm = (n + 0.5) / fps; let c0 = false; for (const m of masksAt(masks, tm)) c0 = drawMaskCached(ctx, W, H, m, make) || c0;   // маска ролика (своя дорожка, ключи)
+  const tm = n / fps; let c0 = false;   // то же время, что у наложений и видео (иначе на быстром движении щель в полкадра) for (const m of masksAt(masks, tm)) c0 = drawMaskCached(ctx, W, H, m, make) || c0;   // маска ролика (своя дорожка, ключи)
   for (const o of overlays) {
     if (o.kind !== "video" || !o.src || !o.w) continue;
     const on = n / fps >= o.start && n / fps < o.end;
