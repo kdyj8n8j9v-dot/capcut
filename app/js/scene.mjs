@@ -167,10 +167,10 @@ const ID = [1, 0, 0, 1, 0, 0];
 const treeCache = new WeakMap();
 function treeOf(sc) {
   let t = treeCache.get(sc);
-  if (t && t.n === sc.elements.length) return t;
+  if (t && t.list.length === sc.elements.length && t.list.every((e, i) => e === sc.elements[i])) return t;   // элемент заменили (правка) — дерево заново
   const kids = new Map(), roots = [], ids = new Set(sc.elements.map((e) => e.id));
   for (const e of sc.elements) { if (e.parent && ids.has(e.parent)) { if (!kids.has(e.parent)) kids.set(e.parent, []); kids.get(e.parent).push(e); } else roots.push(e); }
-  t = { n: sc.elements.length, kids, roots };
+  t = { list: [...sc.elements], kids, roots };
   treeCache.set(sc, t);
   return t;
 }
@@ -435,3 +435,36 @@ export function sceneHit(geo, x, y, selId, pad = 0) {
   return i < 0 ? chain[0] : chain[Math.min(chain.length - 1, i + 1)];
 }
 export const sceneQuad = (geo, id) => (geo.get(id) || {}).quad || null;
+
+// ── Правка руками: базовое значение и анимации меняются вместе ──
+// Сдвиг/размер/поворот рукой меняет базовое значение свойства, а у анимаций того же свойства — from и to той же функцией,
+// так что движение сохраняется целиком (сдвинули карточку — она и выезжает в новое место).
+const BOX_KEYS = new Set(["x", "y", "w", "h", "ax", "ay"]);
+export function setBase(el, prop, v) {
+  if (BOX_KEYS.has(prop)) { el.box = { ...(el.box || {}), [prop]: v }; return; }
+  el.style = { ...(el.style || {}) }; setP(el.style, prop, v);
+}
+export function shiftProp(sc, id, prop, f) {
+  const el = sc.elements.find((e) => e.id === id);
+  if (!el) return;
+  setBase(el, prop, f(getP(baseProps(el), prop)));
+  for (const a of sc.anims || []) if (a.target === id && a.prop === prop) {
+    if (typeof a.from === "number") a.from = f(a.from);
+    if (typeof a.to === "number") a.to = f(a.to);
+  }
+}
+// снимок элемента и его анимаций (на время жеста: каждое движение пальца считается от начала жеста)
+export function snapEl(sc, id) { return JSON.parse(JSON.stringify({ id, el: sc.elements.find((e) => e.id === id), anims: (sc.anims || []).filter((a) => a.target === id) })); }
+export function restoreEl(sc, s) {
+  const c = JSON.parse(JSON.stringify(s)), i = sc.elements.findIndex((e) => e.id === s.id);
+  if (i >= 0) sc.elements[i] = c.el;
+  const by = new Map(c.anims.map((a) => [a.id, a]));
+  sc.anims = (sc.anims || []).map((a) => by.get(a.id) || a);
+}
+// сдвиг пальца (пиксели кадра) → сдвиг x, y элемента в системе его родителя (доли кадра)
+export function parentDelta(geo, id, dx, dy, W, H) {
+  const g = geo.get(id), pg = g && g.parent ? geo.get(g.parent) : null;
+  if (!pg) return [dx / W, dy / H];
+  const [a, b, c, d] = pg.m, det = a * d - b * c || 1;
+  return [(d * dx - c * dy) / det / W, (-b * dx + a * dy) / det / H];
+}

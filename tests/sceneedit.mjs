@@ -1,0 +1,73 @@
+// Ручная правка графики сцены в приложении: выбор касанием (группа → глубже), рамка, тянуть, ручки размера и поворота,
+// два пальца; анимации едут вместе с элементом; отмена одним шагом. Запуск: node tests/sceneedit.mjs (сервер tests/serve.py 8765)
+import fs from "fs";
+import { browser, openApp } from "./sceneapp.mjs";
+let failed = 0;
+const ok = (c, name) => { console.log((c ? "  ✓ " : "  ✗ ") + name); if (!c) failed++; };
+const near = (a, b, d = 0.01) => Math.abs(a - b) <= d;
+const br = await browser();
+async function run(label, viewport, scale) {
+  console.log(label);
+  const { ctx, page, errors, ed, at } = await openApp(br, viewport, scale);
+  const SC = { v: 1, elements: [
+    { id: "g", kind: "group", box: { x: 0.5, y: 0.4, w: 0.6, h: 0.3 } },
+    { id: "a", parent: "g", kind: "shape", box: { x: 0.15, y: 0.15, w: 0.2, h: 0.1 }, style: { fill: "#ff0000" } },
+    { id: "b", parent: "g", kind: "shape", box: { x: 0.45, y: 0.15, w: 0.2, h: 0.1 }, style: { fill: "#0000ff" } }],
+    anims: [{ id: "m", target: "a", prop: "x", from: 0.05, to: 0.15, at: { t: 0 }, dur: 0.5 }] };
+  await ed((sc) => { const E = window.__ed; E.P.scene = sc; E.pause(); E.seek(2); }, SC);
+  await page.waitForTimeout(300);
+  const tap = async (fx, fy) => { const [x, y] = await at(fx, fy); await page.touchscreen.tap(x, y); await page.waitForTimeout(250); };
+  await tap(0.35, 0.4);   // по красному
+  ok(await ed(() => window.__ed.scSel) === "g", "первое касание — группа");
+  ok(await page.locator(".scgz:not([hidden])").count() === 1 && await page.locator("nav.ctxbar:not([hidden])").count() === 1, "рамка и строка объекта видны");
+  await tap(0.35, 0.4);
+  ok(await ed(() => window.__ed.scSel) === "a", "повторное — сам элемент внутри группы");
+  // тянуть мышью на 0,1 ширины кадра
+  const [x0, y0] = await at(0.35, 0.4), [x1] = await at(0.45, 0.4);
+  await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move((x0 + x1) / 2, y0, { steps: 3 }); await page.mouse.move(x1, y0, { steps: 3 }); await page.mouse.up();
+  await page.waitForTimeout(200);
+  let s = await ed(() => { const sc = window.__ed.P.scene; return { x: sc.elements[1].box.x, f: sc.anims[0].from, t: sc.anims[0].to }; });
+  ok(near(s.x, 0.25) && near(s.f, 0.15) && near(s.t, 0.25), "тянуть: элемент и его анимация сдвинулись вместе " + JSON.stringify(s));
+  await page.click('[aria-label="Отменить"]'); await page.waitForTimeout(200);
+  s = await ed(() => { const sc = window.__ed.P.scene; return { x: sc.elements[1].box.x, f: sc.anims[0].from }; });
+  ok(near(s.x, 0.15) && near(s.f, 0.05), "отмена одним шагом");
+  // ручка размера: от центра вдвое дальше
+  await ed(() => window.__ed.seek(2.01)); await page.waitForTimeout(200);
+  const hz = await page.locator(".scgz .mh-sz").boundingBox(), [cx, cy] = await at(0.35, 0.4);
+  const hx = hz.x + hz.width / 2, hy = hz.y + hz.height / 2;
+  await page.mouse.move(hx, hy); await page.mouse.down(); await page.mouse.move(cx + (hx - cx) * 1.5, cy + (hy - cy) * 1.5, { steps: 3 }); await page.mouse.move(cx + (hx - cx) * 2, cy + (hy - cy) * 2, { steps: 3 }); await page.mouse.up();
+  s = await ed(() => window.__ed.P.scene.elements[1].style.scale);
+  const px = await ed(() => { const c = document.querySelector("canvas.over"); return [...c.getContext("2d").getImageData(Math.round(c.width * 0.35), Math.round(c.height * 0.48), 1, 1).data]; });
+  ok(near(s, 2, 0.08) && px[0] > 200 && px[2] < 60, "ручка ⤡: размер ×2 (" + s + ") — и на картинке " + px);
+  // ручка поворота: на четверть оборота по часовой
+  const hr = await page.locator(".scgz .mh-rot").boundingBox(), rx = hr.x + hr.width / 2, ry = hr.y + hr.height / 2, R = Math.hypot(rx - cx, ry - cy);
+  await page.mouse.move(rx, ry); await page.mouse.down(); await page.mouse.move(cx + R * 0.7, cy - R * 0.7, { steps: 3 }); await page.mouse.move(cx + R, cy, { steps: 3 }); await page.mouse.up();
+  s = await ed(() => window.__ed.P.scene.elements[1].style.rot);
+  ok(near(s, 90, 1), "ручка ⟳: поворот 90° (" + s + ")");
+  // два пальца (синтетические касания): развести вдвое — размер ещё ×2
+  const sc0 = await ed(() => window.__ed.P.scene.elements[1].style.scale), [ax, ay] = await at(0.33, 0.4), [bx, by] = await at(0.37, 0.4);
+  await ed(([ax, ay, bx, by]) => {
+    const c = document.querySelector("canvas:not(.over)") || document.querySelector("canvas"), cv = [...document.querySelectorAll("canvas")].find((x) => x.getBoundingClientRect().width > 100 && getComputedStyle(x).pointerEvents !== "none");
+    const fire = (type, id, x, y) => cv.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, bubbles: true, pointerType: "touch", isPrimary: id === 11 }));
+    const mx = (ax + bx) / 2, d = (bx - ax) / 2;
+    fire("pointerdown", 11, ax, ay); fire("pointerdown", 12, bx, by);
+    for (const k of [1.5, 2]) { fire("pointermove", 11, mx - d * k, ay); fire("pointermove", 12, mx + d * k, by); }
+    fire("pointerup", 11, mx - d * 2, ay); fire("pointerup", 12, mx + d * 2, by);
+  }, [ax, ay, bx, by]);
+  s = await ed(() => window.__ed.P.scene.elements[1].style.scale);
+  ok(near(s / sc0, 2, 0.08), `два пальца: размер ×2 (${sc0} → ${s})`);
+  await ed(() => window.__ed.seek(2.01)); await page.waitForTimeout(300);
+  await page.screenshot({ path: `tests/shots/scene-edit-${label}.png` });
+  // касание мимо — выбор снят
+  await tap(0.5, 0.9);
+  ok(await ed(() => window.__ed.scSel) === null, "касание мимо снимает выбор");
+  ok(!errors.length, "без ошибок " + errors.join("; "));
+  await ctx.close();
+}
+fs.mkdirSync("tests/shots", { recursive: true });
+const only = process.env.ONLY;
+if (!only || only === "ipad") await run("ipad", { width: 1180, height: 820 }, 2);
+if (!only || only === "iphone") await run("iphone", { width: 390, height: 844 }, 2);
+await br.close();
+console.log(failed ? "правка сцены: ошибок " + failed : "правка сцены: всё верно");
+process.exit(failed ? 1 : 0);

@@ -14,4 +14,5 @@ node tests/scenetest.mjs || r=1   # сцена: время от слов, кли
 node tests/easetest.mjs || r=1   # кривые сцены = GSAP
 node tests/scenedraw.mjs || r=1   # рисование сцены в node
 NODE_PATH=$(npm root -g) node tests/scenepreview.mjs || r=1   # сцена в превью приложения
+NODE_PATH=$(npm root -g) node tests/sceneedit.mjs || r=1   # ручная правка графики сцены
 exit $r

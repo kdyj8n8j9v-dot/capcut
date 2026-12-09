@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE } from "./scene.mjs";
+import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta } from "./scene.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
@@ -199,6 +199,7 @@ export async function openEditor(P, onExit) {
       tool("dup", "copy", "Копия", copyObj)),
     cloud: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("cl-edit", "cloud", "Облако", () => openObj("cloud")), tool("dup", "copy", "Копия", copyObj)),
     mask: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("mk-edit", "mask", "Маска", () => openObj("mask")), tool("dup", "copy", "Копия", copyObj)),
+    scene: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj)),
   };
   const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab"]);
   const acts = h("div.acts", {}, h("button.round.act", { "data-tool": "split", onclick: split, "aria-label": "Разрезать", title: "Разрезать в месте линии (⌘B)" }, icon("split", 20)), h("button.round.act.act-del", { "data-tool": "delete", onclick: remove, "aria-label": "Удалить", title: "Удалить выбранное (Delete)" }, icon("trash", 18)),
@@ -566,7 +567,7 @@ export async function openEditor(P, onExit) {
       const F = sz && ovPose({ ...o, in: "none", out: "none" }, t, over.width, over.height, sz.w, sz.h);
       if (F) { c2.save(); c2.translate(F.cx, F.cy); c2.rotate(F.rot); c2.strokeStyle = "#ffffff"; c2.lineWidth = Math.max(1.5, over.width / 400); c2.setLineDash([6, 4]); c2.shadowColor = "rgba(0,0,0,.6)"; c2.shadowBlur = 3; c2.strokeRect(-F.w / 2, -F.h / 2, F.w, F.h); c2.restore(); }
     }
-    syncStabBadge(loc); if (typeof syncGizmo === "function") try { syncGizmo(); } catch {}
+    syncStabBadge(loc); if (typeof syncGizmo === "function") try { syncGizmo(); syncScGizmo(); } catch {}
     if (stabGraph && stabGraph.isConnected && loc) drawStabGraph(stabGraph, loc.clip, srcAt(loc.clip, loc.local));
     const tr = panel === "stab" && loc && loc.clip.track && rec && tracks.get(loc.clip.track.req);
     if (tr) {   // крестик выбранной точки: где сборщик её нашёл в этом кадре (при «Как штатив» стоит на месте)
@@ -865,6 +866,7 @@ export async function openEditor(P, onExit) {
   }
   // ——— наложения: фото, стикеры и видео поверх основного; своя дорожка (этажи по слоям)
   let ovSel = null, odrag = null, ovTab = 0, poolN = 0;
+  let scSel = null;   // выбранный элемент графики сцены (id)
   const ovVids = new Map(), ovImgs = new Map(), pool = [];
   const newCv = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
   const makeCv = (w, h) => { const c = pool[poolN] ||= document.createElement("canvas"); poolN++; c.width = w; c.height = h; return c; };
@@ -1852,15 +1854,15 @@ export async function openEditor(P, onExit) {
   }
   // какой объект выбран (его строка внизу): текст, наложение, звук, эффект, облако — пока открыта его панель или никакая
   function objKind() {
-    const m = { text: txtSel, overlay: ovSel, sound: sndSel, fx: fxSel, cloud: cloudSel, mask: maskSel };
+    const m = { text: txtSel, overlay: ovSel, sound: sndSel, fx: fxSel, cloud: cloudSel, mask: maskSel, scene: scSel };
     if (panel && m[panel]) return panel;
-    if (!panel) for (const k of ["text", "overlay", "sound", "fx", "cloud", "mask"]) if (m[k]) return k;
+    if (!panel) for (const k of ["text", "overlay", "sound", "fx", "cloud", "mask", "scene"]) if (m[k]) return k;
     return null;
   }
   let objView = null;   // какая кнопка строки объекта сейчас открыта
   function clearObjSel(keep) {
     if (keep !== "text") txtSel = null; if (keep !== "overlay") ovSel = null; if (keep !== "sound") sndSel = null;
-    if (keep !== "fx") fxSel = null; if (keep !== "cloud") cloudSel = null; if (keep !== "mask") maskSel = null; if (keep) sel = null;
+    if (keep !== "fx") fxSel = null; if (keep !== "cloud") cloudSel = null; if (keep !== "mask") maskSel = null; if (keep !== "scene") scSel = null; if (keep) sel = null;
   }
   function unselectObj() { clearObjSel(null); panel = null; objView = null; layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); renderPanel(); syncBar(); requestAnimationFrame(fit); }
   function openObj(p, view) { objView = view || ({ sound: "s-vol", fx: "f-edit", cloud: "cl-edit" })[p]; if (panel !== p) { panel = p; requestAnimationFrame(fit); } renderPanel(); syncBar(); }
@@ -2042,7 +2044,7 @@ export async function openEditor(P, onExit) {
   const KEY_NAME = { ov: "наложение", mk: "маску", cl: "облако", sn: "звук", fx: "эффект", txt: "текст", sub: "строку субтитров" };
   function keySpot() {
     const k0 = (panel && KEY_OBJ[panel] && KEY_OBJ[panel][2]() && panel) || objKind() || Object.keys(KEY_OBJ).find((k) => KEY_OBJ[k][2]());
-    if (k0) {
+    if (k0 && KEY_OBJ[k0]) {
       const [kind, list, id] = KEY_OBJ[k0], o = list().find((x) => x.id === id());
       if (o) return t >= o.start && t < o.end ? { kind, obj: o, tau: t - o.start } : { miss: kind };
     }
@@ -2136,6 +2138,7 @@ export async function openEditor(P, onExit) {
     if (ok === "cloud") return removeCloud();
     if (ok === "fx") return removeFx();
     if (ok === "mask") return removeMask();
+    if (ok === "scene") return removeSceneEl();
     const i = P.clips.findIndex((c) => c.id === sel);
     if (i < 0) return;
     begin(); pause();
@@ -2996,6 +2999,70 @@ export async function openEditor(P, onExit) {
   });
   const mgzEnd = (e) => { if (!mgzDrag || e.pointerId !== mgzDrag.id) return; mgzDrag = null; save(); renderPanel(); };
   mgz.addEventListener("pointerup", mgzEnd); mgz.addEventListener("pointercancel", mgzEnd);
+  // ——— графика сцены (P.scene): касание по картинке выбирает элемент (первое — группу, повторное — глубже), рамка с ручками
+  // размера ⤡ и поворота ⟳; палец тянет, два пальца — размер, поворот и сдвиг сразу. Анимации едут вместе с элементом.
+  const scgz = h("div.mgz.scgz", { hidden: true }), scBox = h("div.mgz-box"), SH = { sz: h("i.mh.mh-sz", { "data-sh": "sz", title: "Размер" }, "⤡"), rot: h("i.mh.mh-rot", { "data-sh": "rot", title: "Поворот" }, "⟳") };
+  scBox.append(h("div.mgz-shape"), SH.sz, SH.rot); scgz.append(scBox); view.append(scgz);
+  const scGeo = () => { const r = canvas.getBoundingClientRect(); return { r, geo: sceneGeo(P, r.width, r.height, t, sceneEnv().res) }; };
+  const SC_BUSY = new Set(["frame", "stab", "mask", "text", "overlay", "cloud", "subs"]);
+  function removeSceneEl() {   // элемент вместе с детьми и их анимациями
+    const sc = P.scene; if (!sc || !scSel) return;
+    const gone = new Set([scSel]);
+    for (let n = 0; n !== gone.size;) { n = gone.size; for (const e of sc.elements) if (e.parent && gone.has(e.parent)) gone.add(e.id); }
+    begin(); sc.elements = sc.elements.filter((e) => !gone.has(e.id)); sc.anims = (sc.anims || []).filter((a) => !gone.has(a.target));
+    unselectObj(); draw(); save(); toast(gone.size > 1 ? `Удалено: ${gone.size} элемента` : "Удалено");
+  }
+  function selectScene(id) { clearObjSel("scene"); scSel = id; if (panel && panel !== "scene") { panel = null; objView = null; requestAnimationFrame(fit); } pause(); layoutTexts(); layoutOvs(); renderPanel(); syncBar(); draw(); }
+  function syncScGizmo() {
+    const Q = scSel && !playing && P.scene?.elements?.length ? sceneQuad(scGeo().geo, scSel) : null;
+    scgz.hidden = !Q; if (!Q) return;
+    const cr = canvas.getBoundingClientRect(), vr = view.getBoundingClientRect();
+    Object.assign(scgz.style, { left: cr.left - vr.left + "px", top: cr.top - vr.top + "px", width: cr.width + "px", height: cr.height + "px", transform: "none" });
+    const w = Math.hypot(Q[1][0] - Q[0][0], Q[1][1] - Q[0][1]), hh = Math.hypot(Q[3][0] - Q[0][0], Q[3][1] - Q[0][1]), a = Math.atan2(Q[1][1] - Q[0][1], Q[1][0] - Q[0][0]) * 180 / Math.PI;
+    Object.assign(scBox.style, { left: (Q[0][0] + Q[2][0]) / 2 - w / 2 + "px", top: (Q[0][1] + Q[2][1]) / 2 - hh / 2 + "px", width: w + "px", height: hh + "px", transform: `rotate(${a}deg)` });
+  }
+  let scG = null;   // жест: { id, snap, geo, W, H, c — центр на экране, p0 — касания в начале, moved }
+  const scTouch = new Map();
+  const scStart = () => {
+    const { r, geo } = scGeo(), g = geo.get(scSel), Q = g && g.quad;
+    if (!Q) { scG = null; return; }
+    scG = { id: scSel, snap: snapEl(P.scene, scSel), geo, W: r.width, H: r.height, r, c: [r.left + (Q[0][0] + Q[2][0]) / 2, r.top + (Q[0][1] + Q[2][1]) / 2], p0: [...scTouch.values()].map((e) => [e.clientX, e.clientY]), moved: scG?.moved || false, k: scG?.k };
+  };
+  const scMove = (pts) => {
+    const g = scG; if (!g) return;
+    const p0 = g.p0, d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), ang = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+    if (!g.moved) { if (d(pts[0], p0[0]) < 5 && !(g.k || pts.length > 1)) return; g.moved = true; begin(); }
+    restoreEl(P.scene, g.snap);
+    let k = 1, rot = 0, dx = 0, dy = 0;
+    if (g.k === "sz") k = d(pts[0], g.c) / Math.max(1, d(p0[0], g.c));
+    else if (g.k === "rot") rot = (ang(g.c, pts[0]) - ang(g.c, p0[0])) * 180 / Math.PI;
+    else if (pts.length > 1 && p0.length > 1) { k = d(pts[0], pts[1]) / Math.max(1, d(p0[0], p0[1])); rot = (ang(pts[0], pts[1]) - ang(p0[0], p0[1])) * 180 / Math.PI; dx = (pts[0][0] + pts[1][0] - p0[0][0] - p0[1][0]) / 2; dy = (pts[0][1] + pts[1][1] - p0[0][1] - p0[1][1]) / 2; }
+    else { dx = pts[0][0] - p0[0][0]; dy = pts[0][1] - p0[0][1]; }
+    if (dx || dy) { const [fx, fy] = parentDelta(g.geo, g.id, dx, dy, g.W, g.H); shiftProp(P.scene, g.id, "x", (v) => +(v + fx).toFixed(4)); shiftProp(P.scene, g.id, "y", (v) => +(v + fy).toFixed(4)); }
+    if (k !== 1) shiftProp(P.scene, g.id, "scale", (v) => +clamp(v * k, 0.02, 50).toFixed(4));
+    if (rot) { const base = g.snap.el.style?.rot || 0; let r1 = ((base + rot + 540) % 360) - 180; for (const s0 of [-180, -90, 0, 90, 180]) if (Math.abs(r1 - s0) < 3) r1 = s0; const dr = r1 - base; shiftProp(P.scene, g.id, "rot", (v) => +(v + dr).toFixed(2)); }
+    draw();
+  };
+  const scEnd = () => { if (scG?.moved) { save(); renderPanel(); } scG = null; };
+  scgz.addEventListener("pointerdown", (e) => {
+    const k = e.target.dataset?.sh; if (!k || !scSel) return;
+    e.preventDefault(); e.stopPropagation(); try { e.target.setPointerCapture(e.pointerId); } catch {} pause();
+    scTouch.clear(); scTouch.set(e.pointerId, e); scG = null; scStart(); if (scG) scG.k = k;
+  });
+  scgz.addEventListener("pointermove", (e) => { if (scG && scTouch.has(e.pointerId)) scMove([[e.clientX, e.clientY]]); });
+  for (const ev of ["pointerup", "pointercancel"]) scgz.addEventListener(ev, (e) => { if (scTouch.delete(e.pointerId)) scEnd(); });
+  canvas.addEventListener("pointerdown", (e) => {   // раньше остальных касаний по видео (capture)
+    if (full || pickPoint || !P.scene?.elements?.length || SC_BUSY.has(panel)) return;   // в этих панелях палец по видео занят своим
+    if (!scTouch.size) {
+      const { r, geo } = scGeo(), hit = sceneHit(geo, e.clientX - r.left, e.clientY - r.top, scSel, e.pointerType === "mouse" ? 2 : 10);
+      if (!hit) { if (scSel) { e.stopImmediatePropagation(); unselectObj(); } return; }
+      if (hit !== scSel) selectScene(hit);
+    }
+    e.stopImmediatePropagation(); e.preventDefault(); try { canvas.setPointerCapture(e.pointerId); } catch {}
+    scTouch.set(e.pointerId, e); scStart();
+  }, true);
+  canvas.addEventListener("pointermove", (e) => { if (!scTouch.has(e.pointerId)) return; e.stopImmediatePropagation(); scTouch.set(e.pointerId, e); scMove([...scTouch.values()].map((p) => [p.clientX, p.clientY])); }, true);
+  for (const ev of ["pointerup", "pointercancel"]) canvas.addEventListener(ev, (e) => { if (!scTouch.has(e.pointerId)) return; e.stopImmediatePropagation(); scTouch.delete(e.pointerId); if (scTouch.size) scStart(); else scEnd(); }, true);
   // направляющие (как в CapCut Pro): центр объекта подошёл к центру кадра (8 точек экрана) — прилипает, видна розовая линия
   const guideV = h("i.guide-c.v", { hidden: true }), guideH = h("i.guide-c.h", { hidden: true }), guideOn = { x: false, y: false };
   view.append(guideV, guideH);
@@ -3336,5 +3403,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { get pps() { return pps; }, P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { get pps() { return pps; }, get scSel() { return scSel; }, P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }
