@@ -338,6 +338,11 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   await drag(".mh-w", 40, 0); await drag(".mh-fea", 0, 30); await drag(".mh-rot", 60, 40);
   const m1 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, rot: m.rot || 0, f: m.feather, shape: m.shape, job: (window.__ed.job().subs?.masks || []).some((x) => x.shape === "heart") }; });
   ok(vis === 1 && m0.shape === "heart" && m1.w > m0.w + 0.05 && m1.f > m0.f + 0.02 && Math.abs(m1.rot) > 10 && m1.job, "маска как в CapCut: сердце, рамка на видео, ручки ширины/поворота/растушёвки, уходит сборщику " + JSON.stringify({ vis, m0, m1 }));
+  const z0 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, h: m.h }; });
+  await drag(".mh-sz", 40, 40);
+  const z1 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, h: m.h }; });
+  const sl = await page.locator('.panel input[aria-label="Размер (целиком)"]').count();
+  ok(z1.w > z0.w * 1.05 && Math.abs(z1.h / z1.w - z0.h / z0.w) < 0.01 && sl === 1, "маска: размер целиком — угловая ручка (пропорции те же) и ползунок «Размер» " + JSON.stringify({ z0, z1, sl }));
   await page.screenshot({ path: "tests/shots/mouse-maskgizmo.png" });
   await page.click("[data-mask-grad]"); await page.waitForTimeout(150);
   const fl = await ed(() => { const m = window.__ed.P.masks.at(-1), j = (window.__ed.job().subs?.masks || []).at(-1); return { f: m.fill, f2: m.fill2, j: j && j.fill2 }; });

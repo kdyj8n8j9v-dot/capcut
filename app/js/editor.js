@@ -2553,6 +2553,9 @@ export async function openEditor(P, onExit) {
       side.replaceChildren(head(maskName(mk)),
         h("div.tiles", {}, MASK_SHAPES.filter(([k]) => k !== "none").map(([k, n]) => h("button.mtile" + (mk.shape === k ? ".on" : ""), { onclick: () => ch(() => { mk.shape = k; }) }, maskIcon(k), h("span", {}, n)))),
         h("div.sliders", {},
+          mk.shape !== "line" && mk.shape !== "band" ? slider("Размер (целиком)", () => mkNow(mk).w, (v) => {   // ширина и высота вместе, пропорции те же
+            const now = mkNow(mk), had = mk.keys?.length && objKeyAt(mk, t - mk.start), k = objEdit(mk, MASKT_KEYS, now), r = now.h / Math.max(1e-6, now.w);
+            k.w = v; k.h = clamp(v * r, 0.01, 4); if (mk.keys?.length && !had) layoutMasks(); }, { min: 0.03, max: 2, def: MASK_DEFAULT.w, show: (v) => Math.round(v * 100) + " %" }) : null,
           mk.shape !== "line" && mk.shape !== "band" ? ksl("Ширина", "w", 0.05, 1.5) : null, mk.shape !== "line" ? ksl("Высота", "h", 0.03, 1.5) : null,
           ksl("Место: влево — вправо", "x", -0.2, 1.2), ksl("Место: вверх — вниз", "y", -0.2, 1.2),
           ksl("Поворот", "rot", -180, 180, (v) => Math.round(v) + "°", 1), ksl("Растушёвка края", "feather", 0, 0.5),
@@ -2660,7 +2663,10 @@ export async function openEditor(P, onExit) {
       else body = [
         h("p.hint", {}, "Оставляет видимой только часть наложения, края можно растушевать."),
         tiles(MASK_SHAPES, m ? m.shape : "none", (k) => ch(() => { if (k === "none") delete o.mask; else o.mask = { ...MASK_DEFAULT, w: 0.9, h: 0.9, ...(o.mask || {}), shape: k }; })),
-        ...(m ? [mslider("Ширина", "w", 0.05, 1.5, 0.9), mslider("Высота", "h", 0.03, 1.5, 0.9), mslider("Место: влево — вправо", "x", 0, 1, 0.5), mslider("Место: вверх — вниз", "y", 0, 1, 0.5),
+        ...(m ? [m.shape !== "line" && m.shape !== "band" ? slider("Размер (целиком)", () => maskNow(o).w, (v) => {
+            const now = maskNow(o), r = now.h / Math.max(1e-6, now.w), k = o.mask.keys?.length && t >= o.start && t < o.end ? addObjKey(o.mask, t - o.start, MASK_KEYS, now) : o.mask;
+            k.w = v; k.h = clamp(v * r, 0.01, 4); }, { min: 0.03, max: 2, def: 0.9, show: (v) => Math.round(v * 100) + " %" }) : null,
+          mslider("Ширина", "w", 0.05, 1.5, 0.9), mslider("Высота", "h", 0.03, 1.5, 0.9), mslider("Место: влево — вправо", "x", 0, 1, 0.5), mslider("Место: вверх — вниз", "y", 0, 1, 0.5),
           slider("Растушёвка края", () => o.mask.feather, (v) => { o.mask.feather = v; }, { min: 0, max: 0.5, def: MASK_DEFAULT.feather }),
           slider("Поворот маски", () => o.mask.rot, (v) => { o.mask.rot = v; }, { min: -180, max: 180, step: 1, def: 0, show: (v) => Math.round(v) + "°" }),
           h("button.check" + (m.invert ? ".on" : ""), { onclick: () => ch(() => { o.mask.invert = !m.invert; }) }, h("i", {}, m.invert ? icon("check", 14) : null), "Наоборот: убрать то, что внутри"),
@@ -2850,7 +2856,7 @@ export async function openEditor(P, onExit) {
   // Работает для маски на дорожке (вкладка «Маска») и маски наложения (вкладка наложения «Маска»).
   const mgz = h("div.mgz", { hidden: true }), mgzBox = h("div.mgz-box"), mgzShape = h("div.mgz-shape");
   const MH = { w: h("i.mh.mh-w", { "data-mh": "w", title: "Ширина" }), h: h("i.mh.mh-h", { "data-mh": "h", title: "Высота" }), rot: h("i.mh.mh-rot", { "data-mh": "rot", title: "Поворот" }, "⟳"),
-    fea: h("i.mh.mh-fea", { "data-mh": "fea", title: "Растушёвка" }, "⇣"), rnd: h("i.mh.mh-rnd", { "data-mh": "rnd", title: "Скругление" }) };
+    fea: h("i.mh.mh-fea", { "data-mh": "fea", title: "Растушёвка" }, "⇣"), sz: h("i.mh.mh-sz", { "data-mh": "sz", title: "Размер целиком (пропорции сохраняются)" }, "⤡"), rnd: h("i.mh.mh-rnd", { "data-mh": "rnd", title: "Скругление" }) };
   mgzBox.append(mgzShape, ...Object.values(MH)); mgz.append(mgzBox); view.append(mgz);
   let mgzDrag = null;
   // что сейчас правится: { m — маска в этот миг, set(k, v) — записать (с ключами — в ключ), frame — рамка на экране {l, t, w, h, rot} }
@@ -2882,7 +2888,7 @@ export async function openEditor(P, onExit) {
     Object.assign(mgzBox.style, { left: (wide ? m.x - 1.5 : m.x - m.w / 2) * 100 + "%", top: (sh === "line" ? m.y : m.y - m.h / 2) * 100 + "%", width: (wide ? 3 : m.w) * 100 + "%", height: (sh === "line" ? 0 : m.h) * 100 + "%", transform: `rotate(${m.rot || 0}deg)` });
     mgzBox.dataset.shape = sh;
     mgzShape.style.borderRadius = sh === "ellipse" ? "50%" : sh === "rect" ? (m.round || 0) * Math.min(m.w * f.w, m.h * f.h) / 2 + "px" : "0";
-    MH.w.hidden = wide; MH.h.hidden = sh === "line"; MH.rnd.hidden = sh !== "rect";
+    MH.w.hidden = wide; MH.h.hidden = sh === "line"; MH.rnd.hidden = sh !== "rect"; MH.sz.hidden = wide;
     MH.fea.style.marginTop = 18 + (m.feather || 0) * 60 + "px";   // чем дальше стрелка — тем мягче край
   }
   mgz.addEventListener("pointerdown", (e) => {
@@ -2897,7 +2903,10 @@ export async function openEditor(P, onExit) {
     const T = mgzTarget(); if (!T) return;
     const a = -((g.f.rot || 0) + (g.m0.rot || 0)) * Math.PI / 180, dx0 = e.clientX - g.x, dy0 = e.clientY - g.y;
     const dx = dx0 * Math.cos(a) - dy0 * Math.sin(a), dy = dx0 * Math.sin(a) + dy0 * Math.cos(a), m0 = g.m0, mn = Math.min(g.f.w, g.f.h);
-    if (g.k === "w") T.set("w", clamp(m0.w + 2 * dx / g.f.w, 0.03, 3));
+    if (g.k === "sz") {   // угол: размер целиком — во сколько раз дальше от центра, во столько больше
+      const d0 = Math.hypot(g.x - g.cx, g.y - g.cy), d1 = Math.hypot(e.clientX - g.cx, e.clientY - g.cy), q = d0 > 1 ? d1 / d0 : 1;
+      T.set("w", clamp(m0.w * q, 0.02, 4)); T.set("h", clamp(m0.h * q, 0.01, 4));
+    } else if (g.k === "w") T.set("w", clamp(m0.w + 2 * dx / g.f.w, 0.03, 3));
     else if (g.k === "h") T.set("h", clamp(m0.h + 2 * dy / g.f.h, 0.02, 3));
     else if (g.k === "fea") T.set("feather", clamp((m0.feather || 0) + dy / (mn * 0.6), 0, 1));
     else if (g.k === "rnd") T.set("round", clamp((m0.round || 0) + (dx + dy) / (Math.min(m0.w * g.f.w, m0.h * g.f.h) * 0.7), 0, 1));

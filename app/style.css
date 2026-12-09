@@ -509,3 +509,4 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 .trk-list { display: flex; flex-direction: column; gap: 8px; }
 .trk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .trk-ops { display: flex; gap: 6px; flex-wrap: wrap; } .trk-row .chip.on { background: var(--accent); color: #fff; }
+.mh-sz { left: 100%; top: 100%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 7px; cursor: nwse-resize; font-size: 15px; }
