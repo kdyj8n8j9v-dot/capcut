@@ -1,5 +1,5 @@
 // Сцена: расчёт времени at (слово / клип / метка / сек) — node tests/scenetest.mjs
-import { timeOf, resolveScene, srcToTime, animate, baseProps, sceneGeo, sceneHit, sceneQuad, packEls, unpackEls } from "../app/js/scene.mjs";
+import { timeOf, resolveScene, srcToTime, animate, baseProps, sceneGeo, sceneHit, sceneQuad, packEls, unpackEls, insertComp, applyParams } from "../app/js/scene.mjs";
 let bad = 0;
 const eq = (name, got, want) => { const ok = want === null ? got === null : got != null && Math.abs(got - want) < 1e-3; if (!ok) bad++; console.log((ok ? "ok  " : "FAIL") + " " + name + ": " + got + (ok ? "" : " (ждали " + want + ")")); };
 const words = { A: [{ text: "раз", start: 1, end: 1.4 }, { text: "два", start: 2, end: 2.5 }, { text: "три", start: 6, end: 6.6 }, { text: "четыре", start: 8, end: 8.5 }] };
@@ -89,5 +89,16 @@ const r2 = resolveScene(K2);
 eq("вставка: группа с 3 с", r2.els.get("n0").from, 3);
 eq("вставка: ребёнок с 3,5 с", r2.els.get("n1").from, 3.5);
 eq("вставка: анимация с 3,5 с", r2.anims[0].t0, 3.5);
+// приём со схемой: поля меняют все свои элементы
+const COMP = { id: "card", name: "Карточка", schema: [{ key: "title", label: "Заголовок", type: "text", set: [["t", "text"]], def: "Привет" }, { key: "color", label: "Цвет", type: "color", set: [["b", "fill"], ["t", "strokeColor"]], def: "#222222" }, { key: "y", label: "Высота", type: "number", set: [["g", "y"]], def: 0.2 }],
+  elements: [{ id: "g", kind: "group", life: { from: { t: 0 }, to: { t: 3 } }, box: { x: 0.5, y: 0.2, w: 0.8, h: 0.1 } }, { id: "b", parent: "g", kind: "shape", style: { fill: "#222222" } }, { id: "t", parent: "g", kind: "text", style: { text: "Привет" } }],
+  anims: [{ id: "m", target: "g", prop: "y", from: 0.25, to: 0.2, at: { t: 0 }, dur: 0.4 }] };
+const SC3 = { elements: [], anims: [] }; let q = 0;
+const rid = insertComp(SC3, COMP, (s) => ({ t: 1 + s }), () => "e" + q++, { title: "Новый" });
+eq("приём: заголовок из values", SC3.elements.find((e) => e.style?.text)?.style.text === "Новый" ? 1 : 0, 1);
+applyParams(SC3, rid, { color: "#ff0000", y: 0.5 });
+eq("приём: цвет — во все свои элементы", SC3.elements.filter((e) => e.style?.fill === "#ff0000" || e.style?.strokeColor === "#ff0000").length, 2);
+eq("приём: число сдвигает и анимацию", SC3.anims[0].to, 0.5);
+eq("приём: корень помнит значения", SC3.elements[0].comp.values.y, 0.5);
 console.log(bad ? "сцена: ошибок " + bad : "сцена: всё верно");
 process.exit(bad ? 1 : 0);

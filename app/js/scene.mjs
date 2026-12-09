@@ -581,7 +581,7 @@ export function packEls(P, id) {
   return { elements, anims };
 }
 // вставить упакованное: anchor(сек от появления) → точка at; возвращает id корня
-export function unpackEls(sc, pack, anchor, newId) {
+export function unpackEls(sc, pack, anchor, newId, out) {
   const map = new Map(pack.elements.map((e) => [e.id, newId()])), A = (at) => anchor((at && at.t) || 0);
   for (const e of pack.elements) {
     const c = JSON.parse(JSON.stringify(e));
@@ -591,5 +591,29 @@ export function unpackEls(sc, pack, anchor, newId) {
   }
   sc.anims ||= [];
   for (const a of pack.anims) sc.anims.push({ ...JSON.parse(JSON.stringify(a)), id: newId(), target: map.get(a.target), at: A(a.at) });
+  if (out) out.map = Object.fromEntries(map);
   return map.get(pack.elements[0].id);
+}
+
+// ── Приёмы (библиотека): { id, name, group?, schema, elements, anims } — элементы и анимации упакованы (как packEls),
+// schema — «ручки» приёма: [{ key, label, type: "text"|"color"|"number"|"image"|"select", set: [[id элемента, свойство], …],
+// def, min?, max?, options? }]. После вставки это обычная графика (правится всё), а корень помнит comp { id, map, values }:
+// поля схемы меняют сразу все свои элементы. Неизвестные поля не выбрасываются.
+export const compDefaults = (comp) => Object.fromEntries((comp.schema || []).map((f) => [f.key, f.def]));
+export function applyParams(sc, rootId, values) {
+  const root = sc.elements.find((e) => e.id === rootId), c = root && root.comp;
+  if (!c) return;
+  c.values = { ...(c.values || {}), ...values };
+  for (const f of c.schema || []) {
+    if (!(f.key in values)) continue;
+    for (const [eid, prop] of f.set || []) { const id = c.map[eid]; if (id && sc.elements.some((e) => e.id === id)) setProp(sc, id, prop, values[f.key]); }
+  }
+}
+export function insertComp(sc, comp, anchor, newId, values = {}) {
+  const out = {}, id = unpackEls(sc, comp, anchor, newId, out), root = sc.elements.find((e) => e.id === id);
+  root.comp = { id: comp.id, name: comp.name, schema: JSON.parse(JSON.stringify(comp.schema || [])), map: out.map, values: compDefaults(comp) };
+  if (!root.name) root.name = comp.name;
+  const own = Object.fromEntries(Object.entries(values).filter(([k]) => (comp.schema || []).some((f) => f.key === k)));
+  if (Object.keys(own).length) applyParams(sc, id, own);
+  return id;
 }
