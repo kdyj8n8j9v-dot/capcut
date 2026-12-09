@@ -671,6 +671,7 @@ async function run(label, viewport, scale) {
     ok(fv.k === "shake" && fv.v === "shake.hi" && fv.a === 1.4, "вариант «Тряска сильно»: тот же эффект с силой 140 % " + JSON.stringify(fv));
     await page.click('[aria-label="Отменить"]'); await page.waitForTimeout(200);
     await shot("7m2-fxlib");
+    await page.click('[data-fxtab=all]'); await page.waitForTimeout(200);   // вкладка запоминается — дальше нужен весь список
   }
   await shot("7m0-fxlist");
   await page.evaluate(() => { const p = document.querySelector(".panel"); p.scrollTop = p.scrollHeight; });   // список пролистан вниз, как у владельца
