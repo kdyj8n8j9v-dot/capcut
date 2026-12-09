@@ -5,6 +5,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { execFileSync } from "child_process";
+import { sceneSample } from "./scenesample.mjs";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const fake = fs.readFileSync(new URL("./fake.js", import.meta.url), "utf8");
 let failed = 0;
@@ -50,11 +51,11 @@ async function run(label, viewport, scale) {
   await ed(() => window.__ed.seek(0.62)); await page.waitForTimeout(300);
   ok((await pix(0.8, 0.3))[3] === 0 && (await pix(0.2, 0.3))[3] > 200, "шторка clip.r в середине анимации");
   // сборщик: тот же кадр из worker/subs.mjs по заданию экспорта — попиксельно как превью
-  for (const t of [2, 0.62]) {
+  const parity = async (t, files) => {
     await ed((t) => window.__ed.seek(t), t); await page.waitForTimeout(300);
     const { w, h, data, scene } = await ed(() => { const c = document.querySelector("canvas.over"); return { w: c.width, h: c.height, data: Array.from(c.getContext("2d").getImageData(0, 0, c.width, c.height).data), scene: window.__ed.job().scene }; });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-")), pj = path.join(dir, "p.json"), mov = path.join(dir, "o.mov");
-    fs.writeFileSync(pj, JSON.stringify({ subs: { style: {}, lines: [], scene } }));
+    fs.writeFileSync(pj, JSON.stringify({ subs: { style: {}, lines: [], scene: { ...scene, ...(files ? { files } : {}) } } }));
     execFileSync("node", ["worker/subs.mjs", pj, mov, "50/1", String(w), String(h), "1", String(Math.round(t * 50))], { stdio: ["ignore", "ignore", "inherit"] });
     const got = execFileSync("ffmpeg", ["-v", "error", "-i", mov, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"], { maxBuffer: 1 << 28 });
     let sum = 0, big = 0;
@@ -64,9 +65,12 @@ async function run(label, viewport, scale) {
       sum += d; if (d > 40) big++;
     }
     const mean = sum / (w * h), share = big / (w * h);
-    ok(mean < 1.5 && share < 0.004, `сборщик = превью в ${t} с: среднее ${mean.toFixed(2)}/255, сильно отличаются ${(share * 100).toFixed(2)} % (${w}×${h})`);
+    if (process.env.DIFF) { const { createCanvas } = createRequire(import.meta.url)("@napi-rs/canvas"); for (const [n, d] of [["prev", data], ["work", got]]) { const c = createCanvas(w, h), g = c.getContext("2d"), im = g.createImageData(w, h); im.data.set(d); g.putImageData(im, 0, 0); fs.writeFileSync(`${process.env.DIFF}/${label}-${t}-${n}.png`, c.toBuffer("image/png")); } }
+    ok(mean < 1.5 && share < 0.008,   // края мелких букв (кадр iPhone 338 px) сглаживаются чуть по-разному
+       `сборщик = превью в ${t} с: среднее ${mean.toFixed(2)}/255, сильно отличаются ${(share * 100).toFixed(2)} % (${w}×${h})`);
     fs.rmSync(dir, { recursive: true });
-  }
+  };
+  for (const t of [2, 0.62]) await parity(t);
   // 1.7: элемент на слове — режем начало клипа и ускоряем: и превью, и задание сборщика едут за словом
   const k = await ed(() => window.__ed.P.clips[0].media);
   const hasW = await ed((k) => { const P = window.__ed.P; P.words ||= {}; P.words[k] ||= Array.from({ length: 14 }, (_, i) => ({ text: "слово" + i, start: 0.3 + i * 0.5, end: 0.7 + i * 0.5 })); return P.words[k].length; }, k);   // слова, как после «Создать субтитры»
@@ -83,6 +87,15 @@ async function run(label, viewport, scale) {
     const t2 = await at();
     ok(Math.abs(t2 - t1 / 2) < 0.02 && await seen(t2 + 0.05), `ускорили клип ×2 — элемент на слове (${t2} с)`);
   } else ok(false, "в подставном проекте нет слов");
+  // 1.8: образец — приёмы графики роликов сценой; картинка — стикер из MEGA (у сборщика — такой же файл)
+  await ed((sc) => { const P = window.__ed.P; Object.assign(P.clips[0], { in: 0, speed: 1 }); window.__ed.layout(); P.words = {}; P.images["star"] = { name: "Звезда.png", w: 300, h: 200, path: "Для монтажа ПАК/Стикеры/Звезда.png" }; P.scene = sc; window.__ed.seek(3); }, sceneSample(clip, "star"));
+  await page.waitForTimeout(1500); await ed(() => window.__ed.seek(3.01)); await page.waitForTimeout(400);
+  await page.screenshot({ path: `tests/shots/scene-sample-${label}.png` });
+  const pic = await pix(0.3, 0.41);
+  ok(pic[0] > 200 && pic[1] < 120, "образец: картинка в рамке видна после жалюзи " + pic);
+  const starF = path.join(os.tmpdir(), "star.png");
+  { const { createCanvas } = createRequire(import.meta.url)("@napi-rs/canvas"), c = createCanvas(300, 200), g = c.getContext("2d"); g.fillStyle = "#ff2d55"; g.beginPath(); g.ellipse(150, 100, 140, 90, 0, 0, 7); g.fill(); fs.writeFileSync(starF, c.toBuffer("image/png")); }
+  for (const t of [1.24, 2.2, 3]) await parity(t, { star: starF });   // времена — на сетке кадров сборщика (50 к/с)
   ok(!errors.length, "без ошибок " + errors.join("; "));
   await ctx.close();
 }

@@ -148,10 +148,10 @@ export function easeFn(name) {
 export const EL_BASE = { x: 0.5, y: 0.5, w: 0, h: 0, ax: 0.5, ay: 0.5, scale: 1, sx: 1, sy: 1, rot: 0, opacity: 1, blur: 0 };
 export const STYLE_DEFAULT = {
   text: { text: "", font: "Montserrat", size: 0.06, color: "#ffffff", align: "center", valign: "middle", lh: 1.15, ls: 0, stroke: 0, strokeColor: "#000000", italic: false },
-  shape: { shape: "rect", fill: "#ffffff", stroke: 0, strokeColor: "#000000", radius: 0 },
+  shape: { shape: "rect", fill: "#ffffff", stroke: 0, strokeColor: "#000000", radius: 0, draw: 1 },
   image: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0 },
   video: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0 },
-  group: {},
+  group: { overflow: "visible", radius: 0 },
 };
 // shadow: { x, y, blur, color } — доли ширины кадра; clip: { l, t, r, b } — срез с каждой стороны, доли своего box
 export function baseProps(el) {
@@ -223,13 +223,31 @@ function roundRect(ctx, x, y, w, h, r) {
   r = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
+// готовые ломаные (доли box): галочка, крестик, стрелка
+export const PATHS = { check: [[0.08, 0.55], [0.38, 0.85], [0.92, 0.15]], cross: [[0.1, 0.1], [0.9, 0.9], null, [0.9, 0.1], [0.1, 0.9]], arrow: [[0.05, 0.5], [0.95, 0.5], null, [0.65, 0.2], [0.95, 0.5], [0.65, 0.8]] };
+// длина контура (для прорисовки draw 0…1)
+function shapeLen(p, g) {
+  const a = Math.abs(g.w) / 2, b = Math.abs(g.h) / 2;
+  if (p.shape === "ellipse") return Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
+  if (p.shape === "line") return Math.abs(g.w);
+  const pts = p.points || PATHS[p.shape];
+  if (pts) { let L = 0; for (let i = 1; i < pts.length; i++) if (pts[i] && pts[i - 1]) L += Math.hypot((pts[i][0] - pts[i - 1][0]) * g.w, (pts[i][1] - pts[i - 1][1]) * g.h); return L; }
+  return 2 * (Math.abs(g.w) + Math.abs(g.h));
+}
 function drawShape(ctx, p, g, W) {
   ctx.beginPath();
-  if (p.shape === "ellipse") ctx.ellipse(g.x0 + g.w / 2, g.y0 + g.h / 2, Math.abs(g.w) / 2, Math.abs(g.h) / 2, 0, 0, Math.PI * 2);
+  const pts = p.points || PATHS[p.shape];   // shape "path" + points [[x, y] | null (разрыв), …] в долях box; closed — замкнуть
+  if (p.shape === "ellipse") ctx.ellipse(g.x0 + g.w / 2, g.y0 + g.h / 2, Math.abs(g.w) / 2, Math.abs(g.h) / 2, 0, -Math.PI / 2, Math.PI * 1.5);   // контур от верхней точки — так «рисуется» обводка
   else if (p.shape === "line") { ctx.moveTo(g.x0, g.y0 + g.h / 2); ctx.lineTo(g.x0 + g.w, g.y0 + g.h / 2); }
+  else if (pts) { let mv = true; for (const q of pts) { if (!q) { mv = true; continue; } const x = g.x0 + q[0] * g.w, y = g.y0 + q[1] * g.h; if (mv) ctx.moveTo(x, y); else ctx.lineTo(x, y); mv = false; } if (p.closed) ctx.closePath(); }
   else roundRect(ctx, g.x0, g.y0, g.w, g.h, p.radius * W);
-  if (p.shape !== "line" && p.fill) { ctx.fillStyle = paint(ctx, p.fill, g); ctx.fill(); ctx.shadowColor = "transparent"; }
-  if (p.stroke > 0) { ctx.lineWidth = p.stroke * W; ctx.strokeStyle = p.strokeColor; ctx.lineCap = "round"; ctx.stroke(); }
+  const open = p.shape === "line" || (pts && !p.closed);
+  if (!open && p.fill) { ctx.fillStyle = paint(ctx, p.fill, g); ctx.fill(); ctx.shadowColor = "transparent"; }
+  if (p.stroke > 0 && p.draw > 0) {
+    ctx.lineWidth = p.stroke * W; ctx.strokeStyle = paint(ctx, p.strokeColor, g); ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (p.draw < 1) { const L = shapeLen(p, g); ctx.setLineDash([L * p.draw, L + 1]); }   // линия «рисуется»: видна доля draw контура
+    ctx.stroke(); ctx.setLineDash([]);
+  }
 }
 // картинка/кадр видео в рамке box: fit cover/contain/fill, внутри рамки — свой наезд iscale и сдвиг ix, iy (доли рамки)
 function drawImage(ctx, p, g, W, src) {
@@ -310,10 +328,12 @@ export function drawScene(ctx, W, H, t, P, env) {
     else if (el.kind === "image" || el.kind === "video") drawImage(cx, p, g, W, env.img && env.img(p.src, el));
     cx.restore();
     if (kids.length) {
-      const cm = mul(g.m, [1, 0, 0, 1, g.x0, g.y0]);
-      if (p.clip.l || p.clip.t || p.clip.r || p.clip.b) { cx.save(); cx.setTransform(...g.m); cx.beginPath(); cx.rect(g.x0 + p.clip.l * g.w, g.y0 + p.clip.t * g.h, g.w * (1 - p.clip.l - p.clip.r), g.h * (1 - p.clip.t - p.clip.b)); cx.clip(); }
+      const cm = mul(g.m, [1, 0, 0, 1, g.x0, g.y0]), cut = p.clip.l || p.clip.t || p.clip.r || p.clip.b, hide = p.overflow === "hidden";
+      if (cut || hide) { cx.save(); cx.setTransform(...g.m); }
+      if (cut) { cx.beginPath(); cx.rect(g.x0 + p.clip.l * g.w, g.y0 + p.clip.t * g.h, g.w * (1 - p.clip.l - p.clip.r), g.h * (1 - p.clip.t - p.clip.b)); cx.clip(); }
+      if (hide) { roundRect(cx, g.x0, g.y0, g.w, g.h, (p.radius || 0) * W); cx.clip(); }   // overflow: "hidden" — дети только внутри box (блик по карточке)
       for (const k of kids) drawEl(cx, k, cm, da, false);
-      if (p.clip.l || p.clip.t || p.clip.r || p.clip.b) cx.restore();
+      if (cut || hide) cx.restore();
     }
   };
   ctx.save();

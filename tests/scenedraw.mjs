@@ -27,6 +27,12 @@ at = run([{ id: "i", kind: "image", box: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }, sty
 ok(near(at(100, 100), [255, 0, 0, 255]), "картинка в рамке");
 at = run([{ id: "r", kind: "shape", life: { from: { t: 2 } }, box: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }, style: { fill: "#fff" } }]);
 ok(near(at(100, 100), [0, 0, 0, 255]), "до появления (life.from) не рисуется");
+at = run([{ id: "l", kind: "shape", box: { x: 0.5, y: 0.5, w: 0.8, h: 0.1 }, style: { shape: "line", stroke: 0.04, strokeColor: "#fff", draw: 0.5 } }]);
+ok(near(at(60, 100), [255, 255, 255, 255]) && near(at(150, 100), [0, 0, 0, 255]), "линия рисуется наполовину (draw 0,5)");
+at = run([{ id: "g", kind: "group", box: { x: 0.5, y: 0.5, w: 0.4, h: 0.4 }, style: { overflow: "hidden" } }, { id: "a", parent: "g", kind: "shape", box: { x: 0.4, y: 0.2, w: 0.4, h: 0.4 }, style: { fill: "#fff" } }]);
+ok(near(at(110, 100), [255, 255, 255, 255]) && near(at(150, 100), [0, 0, 0, 255]), "overflow hidden: ребёнок только внутри группы");
+at = run([{ id: "c", kind: "shape", box: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }, style: { shape: "check", fill: null, stroke: 0.04, strokeColor: "#fff" } }]);
+ok(near(at(Math.round(50 + 0.38 * 100), Math.round(50 + 0.85 * 100)), [255, 255, 255, 255]), "галочка (path)");
 const G = [{ id: "g", kind: "group", box: { x: 0.25, y: 0.5, w: 0.5, h: 0.5 } }, { id: "a", parent: "g", kind: "shape", box: { x: 0.25, y: 0.25, w: 0.2, h: 0.2 }, style: { fill: "#fff" } }];
 at = run(G, 1.5, [{ id: "m", target: "g", prop: "x", from: 0.25, to: 0.75, at: { t: 1 }, dur: 1, ease: "none" }, { id: "o", target: "g", prop: "opacity", to: 0.5, at: { t: 1 }, dur: 0 }]);
 ok(near(at(100, 100), [128, 128, 128, 255], 3) && near(at(50, 100), [0, 0, 0, 255]), "анимация группы везёт ребёнка и гасит его вместе с собой");
