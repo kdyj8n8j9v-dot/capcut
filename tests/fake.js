@@ -15,6 +15,9 @@
     files["Для монтажа ПАК/Музыка/Спокойная.webm"] = b;   // любой файл со звуком подходит для проверки
     files["Для монтажа ПАК/Шрифты/Мой шрифт.ttf"] = await fetch("/app/fonts/Caveat_700Bold.ttf").then((r) => r.blob());
     files["Для монтажа ПАК/Шрифты/Титры/Второй.otf"] = await fetch("/app/fonts/Oswald_600SemiBold.ttf").then((r) => r.blob());
+    files["10 бит/.studio/lib/Плашка чата.json"] = new Blob([JSON.stringify({ v: 1, name: "Плашка чата", group: "Библиотека", schema: [{ key: "t", label: "Текст", type: "text", set: [["tx", "text"]], def: "Из чата" }],
+      elements: [{ id: "g", kind: "group", life: { from: { t: 0 }, to: { t: 3 } }, box: { x: 0.5, y: 0.5, w: 0.6, h: 0.08 } }, { id: "bg", parent: "g", kind: "shape", box: { x: 0.3, y: 0.04, w: 0.6, h: 0.08 }, style: { fill: "#5e5ce6", radius: 0.02 } },
+        { id: "tx", parent: "g", kind: "text", box: { x: 0.3, y: 0.04, w: 0.56, h: 0.06 }, style: { text: "Из чата", size: 0.05 } }, { id: "z", kind: "sparkle" }], anims: [] })]);   // своя библиотека приёмов (вид «sparkle» неизвестен — ⚠)
     files["10 бит/.studio/Съёмка 1.transcript.json"] = new Blob([JSON.stringify({ words: "Привет, это проверка субтитров. Каждое слово стоит на своём месте, и текст можно править!".split(" ").map((x, i) => ({ text: x, start: 0.3 + i * 0.5, end: 0.3 + i * 0.5 + 0.4 })) })]);
   })();
   const s = { get: (k) => JSON.parse(localStorage.getItem("studio." + k)), set: (k, v) => localStorage.setItem("studio." + k, JSON.stringify(v)) };

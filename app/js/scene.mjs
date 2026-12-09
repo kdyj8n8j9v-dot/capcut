@@ -617,3 +617,20 @@ export function insertComp(sc, comp, anchor, newId, values = {}) {
   if (Object.keys(own).length) applyParams(sc, id, own);
   return id;
 }
+
+// Проверка приёма (своя библиотека, чат «Монтаж»): { ok, warn: [] }. Неизвестное не выбрасывается — только помечается.
+export const SCENE_KINDS = new Set(["group", "text", "shape", "image", "video"]);
+export function checkComp(c) {
+  const warn = [];
+  if (!c || !Array.isArray(c.elements) || !c.elements.length) return { ok: false, warn: ["нет элементов"] };
+  const ids = new Set();
+  for (const e of c.elements) {
+    if (!e.id || ids.has(e.id)) return { ok: false, warn: ["у элемента нет id или он повторяется"] };
+    ids.add(e.id);
+    if (!SCENE_KINDS.has(e.kind)) warn.push(`вид «${e.kind}» не поддержан — не рисуется`);
+  }
+  for (const e of c.elements) if (e.parent && !ids.has(e.parent)) warn.push(`родитель «${e.parent}» не найден`);
+  for (const a of c.anims || []) if (!ids.has(a.target)) warn.push(`анимация «${a.id}» — нет элемента «${a.target}»`);
+  for (const f of c.schema || []) for (const [id] of f.set || []) if (!ids.has(id)) warn.push(`поле «${f.key}» — нет элемента «${id}»`);
+  return { ok: true, warn };
+}

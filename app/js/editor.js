@@ -8,9 +8,9 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf } from "./scene.mjs";
+import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
-import { cloud } from "./cloud.js";
+import { cloud, PATHS as CPATHS } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
 import { EFFECTS, FX_GROUPS, FX_LEN, fxName, FX_VARIANTS, fxSplit, FX_KEYS, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT, FADE_FX } from "./effects.mjs";
@@ -3072,7 +3072,8 @@ export async function openEditor(P, onExit) {
     const sh = get("shadow");
     if (el.kind !== "group") out.push(h("button.check" + (sh ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, "shadow", sh ? null : { x: 0, y: 0.006, blur: 0.012, color: "rgba(0,0,0,0.6)" }); draw(); renderPanel(); save(); } }, h("i", {}, sh ? icon("check", 14) : null), "Тень"),
       ...(sh ? [sl("Мягкость тени", "shadow.blur", 0, 0.05), sl("Сдвиг тени вниз", "shadow.y", -0.03, 0.03)] : []));
-    out.push(h("button.btn.wide", { "data-sc-mine": "1", onclick: () => saveSceneMine(el) }, icon("layers", 16), "В «Мои» (с анимациями)"));
+    out.push(h("button.btn.wide", { "data-sc-mine": "1", onclick: () => saveSceneMine(el) }, icon("layers", 16), "В «Мои» (с анимациями)"),
+      h("button.btn.wide", { "data-sc-lib": "1", onclick: () => saveSceneLib(el) }, icon("cloud", 16), "В библиотеку MEGA (общая с чатом)"));
     out.push(h("div.sl-top.strong", {}, "Обрезка (шторка)"), sl("Слева", "clip.l", 0, 1, { show: pct }), sl("Справа", "clip.r", 0, 1, { show: pct }), sl("Сверху", "clip.t", 0, 1, { show: pct }), sl("Снизу", "clip.b", 0, 1, { show: pct }));
     return out;
   }
@@ -3192,11 +3193,38 @@ export async function openEditor(P, onExit) {
     }
     if (libTiles.size) libRaf = requestAnimationFrame(libLoop);
   }
+  // своя библиотека приёмов в MEGA «10 бит/.studio/lib/*.json» (её пишет и чат «Монтаж»): читается при открытии «Графики»
+  let megaLib = null, megaLibBusy = false;
+  async function loadMegaLib(force) {
+    if (megaLibBusy || (megaLib && !force)) return;
+    megaLibBusy = true;
+    try {
+      const files = ((await cloud.list(CPATHS.lib)) || []).filter((f) => !f.dir && /\.json$/i.test(f.name)), out = [];
+      for (const f of files) {
+        try {
+          const c = JSON.parse(await cloud.getText(CPATHS.lib, f.name)), chk = checkComp(c);
+          if (!chk.ok) { console.warn("приём", f.name, chk.warn); continue; }
+          out.push({ ...c, id: c.id || "lib:" + f.name, name: c.name || f.name.replace(/\.json$/i, ""), group: c.group || "Библиотека", warn: chk.warn });
+        } catch (e) { console.warn("приём не прочитан", f.name); }
+      }
+      megaLib = out;
+    } catch { megaLib = []; }
+    megaLibBusy = false;
+    if (panel === "scene" && !scSel) renderPanel();
+  }
+  async function saveSceneLib(el) {
+    const pack = packEls(P, el.id), c = el.comp, name = el.name || SC_KIND[el.kind] || "Приём";
+    const comp = { v: 1, id: "lib:" + uid(), name, group: "Мои в MEGA", ...pack,
+      ...(c && c.schema ? { schema: c.schema.map((f) => ({ ...f, set: (f.set || []).map(([id, pr]) => [c.map[id] || id, pr]) })) } : {}) };
+    try { await cloud.putText(CPATHS.lib, name.replace(/[\\/:*?"<>|]+/g, " ").slice(0, 60) + ".json", JSON.stringify(comp)); megaLib = null; toast("Приём сохранён в библиотеку MEGA — виден на всех устройствах и чату «Монтаж»"); }
+    catch (e) { toast("Не сохранилось в MEGA: " + (e.message || e)); }
+  }
   function sceneAddPanel() {
     const mine = myScene();
-    const lib = SCENE_LIB;
+    const lib = [...SCENE_LIB, ...(megaLib || [])];
+    if (!megaLib) loadMegaLib();
     return [h("p.hint", {}, "Графика рисуется поверх видео и едет за словом под линией. Нажмите на неё на видео: первое касание — группа, второе — то, что внутри."),
-      ...libGroups(lib).flatMap((g) => [h("div.sl-top.strong", {}, g), h("div.tiles.anim.sc-lib", {}, lib.filter((c) => (c.group || "Мои") === g).map((c) => h("button", { "data-comp": c.id, "aria-label": c.name, onclick: () => sceneInsert(c, "«" + c.name + "» — в месте линии. Поля приёма — в «Свойствах»", true) }, libTile(c), h("span", {}, c.name))))]),
+      ...libGroups(lib).flatMap((g) => [h("div.sl-top.strong", {}, g), h("div.tiles.anim.sc-lib", {}, lib.filter((c) => (c.group || "Мои") === g).map((c) => h("button", { "data-comp": c.id, "aria-label": c.name, onclick: () => sceneInsert(c, "«" + c.name + "» — в месте линии. Поля приёма — в «Свойствах»" + (c.warn?.length ? ". ⚠ " + c.warn[0] : ""), true) }, libTile(c), h("span", {}, (c.warn?.length ? "⚠ " : "") + c.name))))]),
       h("div.sl-top.strong", {}, "Добавить в месте линии"),
       h("div.seg.sc-presets", {}, [["text", "Текст"], ["rect", "Плашка"], ["ellipse", "Обводка"], ["check", "Галочка"], ["arrow", "Стрелка"]].map(([k, n]) => h("button", { "data-sc-new": k, onclick: () => scNew(k) }, n)),
         h("button", { "data-sc-new": "image", onclick: scNewImage }, "Картинка")),

@@ -13,6 +13,9 @@ async function run(label, viewport, scale) {
   const tiles = await page.locator(".panel .sc-lib [data-comp]").count();
   const inked = await ed(() => { const c = document.querySelector('.panel [data-comp="card-shine"] canvas'), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
   ok(tiles >= 8 && inked > 100, `меню «Графика»: ${tiles} приёмов, плитки живые (${inked} точек)`);
+  await page.waitForSelector('.panel [data-comp="lib:Плашка чата.json"]', { timeout: 5000 }).catch(() => {});
+  const lt = await page.locator('.panel [data-comp="lib:Плашка чата.json"]').textContent().catch(() => "");
+  ok(lt.includes("Плашка чата") && lt.includes("⚠"), "приём из MEGA «.studio/lib» в меню; неизвестный вид помечен ⚠ (" + lt.trim() + ")");
   await page.screenshot({ path: `tests/shots/scene-lib-${label}.png` });
   await page.locator('.panel [data-comp="card-shine"]').click(); await page.waitForTimeout(300);
   const root = await ed(() => window.__ed.P.scene.elements[0]);
@@ -24,6 +27,8 @@ async function run(label, viewport, scale) {
   const tx = await ed(() => window.__ed.P.scene.elements.find((e) => e.kind === "text").style.text);
   ok(tx === "Новый заголовок", "поле приёма «Текст» меняет текст внутри карточки");
   await page.screenshot({ path: `tests/shots/scene-comp-${label}.png` });
+  await page.locator('.panel [data-sc-lib]').click(); await page.waitForTimeout(400);
+  ok(await ed(async () => { const { cloud, PATHS } = await import("/app/js/cloud.js"); return ((await cloud.list(PATHS.lib)) || []).length; }) === 2, "«В библиотеку MEGA»: файл приёма сохранён");
   // вырезали начало клипа — приём поехал за словом
   await ed(() => { const c = window.__ed.P.clips[0]; c.in += 1; window.__ed.layout(); });
   const t1 = await ed(() => window.__ed.job().scene.elements[0].life.from.t);
