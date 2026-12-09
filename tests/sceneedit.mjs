@@ -14,7 +14,9 @@ async function run(label, viewport, scale) {
     { id: "a", parent: "g", kind: "shape", box: { x: 0.15, y: 0.15, w: 0.2, h: 0.1 }, style: { fill: "#ff0000" } },
     { id: "b", parent: "g", kind: "shape", box: { x: 0.45, y: 0.15, w: 0.2, h: 0.1 }, style: { fill: "#0000ff" } }],
     anims: [{ id: "m", target: "a", prop: "x", from: 0.05, to: 0.15, at: { t: 0 }, dur: 0.5 }] };
-  await ed((sc) => { const E = window.__ed; E.P.scene = sc; E.pause(); E.seek(2); }, SC);
+  const cid = await ed(() => window.__ed.P.clips[0].id);
+  SC.elements[0].life = { from: { c: cid }, to: { c: cid, edge: "end", d: -4 } };
+  await ed((sc) => { const E = window.__ed; E.P.scene = sc; E.pause(); E.layout(); E.seek(2); }, SC);
   await page.waitForTimeout(300);
   const tap = async (fx, fy) => { const [x, y] = await at(fx, fy); await page.touchscreen.tap(x, y); await page.waitForTimeout(250); };
   await tap(0.35, 0.4);   // по красному
@@ -71,6 +73,23 @@ async function run(label, viewport, scale) {
   await page.locator('[aria-label="Удалить"]').first().click(); await page.waitForTimeout(200);
   ok(await ed(() => window.__ed.P.scene.elements.length) === 3, "удалить выбранный");
   await tap(0.35, 0.4); await tap(0.35, 0.4);
+  // дорожка «Графика»: полоска группы тянется на 1 с — опора (клип) та же, меняется сдвиг d
+  const pps = await ed(() => window.__ed.pps), bar = await page.locator(".tl-sc .sc").first().boundingBox();
+  ok(await page.locator(".tl-sc .sc").count() === 1, "на дорожке «Графика» — одна полоска (дети живут с группой)");
+  const drag = async (x, y, dx) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y, { steps: 3 }); await page.mouse.move(x + dx, y, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(150); };
+  await drag(bar.x + bar.width / 2, bar.y + bar.height / 2, pps);
+  let lf = await ed(() => window.__ed.P.scene.elements[0].life);
+  ok(lf.from.c && Math.abs(lf.from.d - 1) < 0.08, "полоска сдвинута на 1 с: опора — клип, сдвиг " + JSON.stringify(lf.from));
+  // полоски анимаций выбранного элемента: правый край — длительность
+  await ed(() => window.__ed.seek(1.5)); await tap(0.35, 0.4); await tap(0.35, 0.4);
+  const sa = await ed(() => [window.__ed.scSel, document.querySelectorAll(".tl-sca .sca").length, window.__ed.P.scene.anims.map((a) => a.target).join()]);
+  ok(sa[0] === "a" && sa[1] === 1, "под ней — полоска анимации выбранного элемента " + sa[1]);
+  await page.locator(".tl-sca .sca").first().click(); await page.waitForTimeout(150);
+  const ab = await page.locator(".tl-sca .sca.sel .g.r").boundingBox();
+  await drag(ab.x + ab.width / 2, ab.y + ab.height / 2, pps * 0.5);
+  const dur = await ed(() => window.__ed.P.scene.anims[0].dur);
+  ok(Math.abs(dur - 1) < 0.08, "край полоски анимации: длительность 0,5 → " + dur);
+  await page.screenshot({ path: `tests/shots/scene-track-${label}.png` });
   // касание мимо — выбор снят
   await tap(0.5, 0.9);
   ok(await ed(() => window.__ed.scSel) === null, "касание мимо снимает выбор");

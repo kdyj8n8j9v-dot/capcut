@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS } from "./scene.mjs";
+import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES } from "./scene.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
@@ -159,7 +159,7 @@ export async function openEditor(P, onExit) {
   const tNow = h("span.t-now", {}, "0:00,0"), tAll = h("span.t-all", {}, "0:00");
   const playBtn = h("button.round.play", { onclick: toggle, "aria-label": "Пуск", title: "Пуск / пауза (пробел; J — назад, K — пауза, L — вперёд)" }, icon("play", 22));
   const msel = new Set();   // выделение рамкой: "вид:id" (см. «выделение рамкой» ниже)
-  const scroll = h("div.tl-scroll"), ruler = h("div.tl-ruler"), track = h("div.tl-track"), subRow = h("div.tl-subs"), cloudRow = h("div.tl-clouds"), maskRow = h("div.tl-masks"), ovRow = h("div.tl-ovs"), sndRow = h("div.tl-snds"), txtRow = h("div.tl-txts"), fxRow = h("div.tl-fx"), inner = h("div.tl-inner", {}, ruler, track, maskRow, ovRow, txtRow, subRow, fxRow, cloudRow, sndRow);
+  const scroll = h("div.tl-scroll"), ruler = h("div.tl-ruler"), track = h("div.tl-track"), subRow = h("div.tl-subs"), cloudRow = h("div.tl-clouds"), maskRow = h("div.tl-masks"), ovRow = h("div.tl-ovs"), sndRow = h("div.tl-snds"), txtRow = h("div.tl-txts"), fxRow = h("div.tl-fx"), scRow = h("div.tl-sc"), scaRow = h("div.tl-sca"), inner = h("div.tl-inner", {}, ruler, track, scRow, scaRow, maskRow, ovRow, txtRow, subRow, fxRow, cloudRow, sndRow);
   scroll.append(inner);
   const titleBtn = h("button.title", { onclick: rename }, P.name);
   const fmtBtn = h("button.chip", { onclick: pickFormat, "aria-label": "Формат" }, P.format);
@@ -840,7 +840,7 @@ export async function openEditor(P, onExit) {
   // высота таймлайна сама подстраивается под число дорожек (пока владелец не задал свою за «ручку»)
   function autoTl() {
     const tlEl = ed.querySelector(".tl"), narrow = innerWidth < 820;
-    const rows0 = () => ruler.offsetHeight + track.offsetHeight + [subRow, cloudRow, maskRow, fxRow, ovRow, txtRow, sndRow].reduce((a, r) => a + (r && !r.hidden ? r.offsetHeight + 3 : 0), 0);
+    const rows0 = () => ruler.offsetHeight + track.offsetHeight + [subRow, cloudRow, maskRow, fxRow, ovRow, txtRow, sndRow, scRow, scaRow].reduce((a, r) => a + (r && !r.hidden ? r.offsetHeight + 3 : 0), 0);
     if (ed.classList.contains("studio")) {   // «студия»: дорожка по числу рядов (+ запас), остальное — панели; своя высота за «ручку» — главнее
       tlEl.style.height = "";
       if (settings.get("tlrow")) return;
@@ -850,7 +850,7 @@ export async function openEditor(P, onExit) {
     }
     // на телефоне с открытой панелью превью важнее: таймлайн низкий и прокручивается
     const cap = narrow && panel ? 104 : Math.round(innerHeight * (narrow ? 0.3 : 0.45));
-    const rows = ruler.offsetHeight + track.offsetHeight + (subRow.hidden ? 0 : subRow.offsetHeight + 3) + (cloudRow.hidden ? 0 : cloudRow.offsetHeight + 3) + (maskRow.hidden ? 0 : maskRow.offsetHeight + 3) + (fxRow.hidden ? 0 : fxRow.offsetHeight + 3) + (ovRow.hidden ? 0 : ovRow.offsetHeight + 3) + (sndRow.hidden ? 0 : sndRow.offsetHeight + 3) + (txtRow.hidden ? 0 : txtRow.offsetHeight + 3);
+    const rows = ruler.offsetHeight + track.offsetHeight + (subRow.hidden ? 0 : subRow.offsetHeight + 3) + (cloudRow.hidden ? 0 : cloudRow.offsetHeight + 3) + (maskRow.hidden ? 0 : maskRow.offsetHeight + 3) + (fxRow.hidden ? 0 : fxRow.offsetHeight + 3) + (ovRow.hidden ? 0 : ovRow.offsetHeight + 3) + (sndRow.hidden ? 0 : sndRow.offsetHeight + 3) + (txtRow.hidden ? 0 : txtRow.offsetHeight + 3) + (scRow.hidden ? 0 : scRow.offsetHeight + 3) + (scaRow.hidden ? 0 : scaRow.offsetHeight + 3);
     const want = Math.min(cap, settings.get("tlh") || Math.max(112, rows + 30));
     if (Math.abs(tlEl.offsetHeight - want) > 2) tlEl.style.height = want + "px";
   }
@@ -1091,7 +1091,7 @@ export async function openEditor(P, onExit) {
     }
     for (const m of P.markers || []) if (m.t >= at - 0.001) m.t = Math.max(0, m.t + delta);
     for (const k of P.cam || []) if (k.t >= at - 0.001) k.t = Math.max(0, k.t + delta);
-    layoutOvs(); layoutTexts(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); layoutMarkers();
+    layoutOvs(); layoutTexts(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); layoutMarkers(); layoutScene();
   }
   // окно «Дорожки» (заголовки дорожек CapCut Pro / Resolve): 👁 скрыть (и в готовом видео), 🔇 без звука, 🔒 закрепить
   function openTracks() {
@@ -1365,6 +1365,12 @@ export async function openEditor(P, onExit) {
     row.addEventListener("pointerup", end); row.addEventListener("pointercancel", end);
     return layoutRow;
   }
+  // ——— дорожка «Графика»: полоска жизни каждого элемента сцены (тянуть, края), под ней — полоски анимаций выбранного
+  let scAnim = null;   // выбранная анимация (id)
+  const scLabel = (b) => b.el.name || (b.el.kind === "text" ? String(propOf(b.el, "text") || "").slice(0, 24) : ({ group: "Группа", shape: "Фигура", image: "Картинка", video: "Видео" })[b.el.kind] || "Элемент");
+  const layoutScRow = spanRow(scRow, () => lifeBars(P, total()), () => scSel, (id) => { clearObjSel("scene"); scSel = id; scAnim = null; objView = "sc-edit"; }, "sc", scLabel, "scene");
+  const layoutScaRow = spanRow(scaRow, () => (scSel ? scAnimBars(P, scSel) : []), () => scAnim, (id) => { scAnim = id; objView = "sc-edit"; }, "sca", (b) => PROP_NAMES[b.a.prop] || b.a.prop, "scene");
+  function layoutScene() { layoutScRow(); layoutScaRow(); }
   // ——— облака: отдельные объекты на своей дорожке
   let cloudSel = null;
   const layoutClouds = spanRow(cloudRow, () => P.clouds, () => cloudSel, (id) => { clearObjSel("cloud"); cloudSel = id; objView = "cl-edit"; }, "cl", () => "Облако", "cloud");
@@ -1711,7 +1717,7 @@ export async function openEditor(P, onExit) {
     let at = 0;
     const si = P.clips.findIndex((c) => c.id === sel);   // у выделенного клипа края тянутся — значки рядом прячем
     P.clips.forEach((c, i) => { at = startOf(i + 1) + ovl(i) / 2; if (i < P.clips.length - 1 && i !== si && i !== si - 1) track.append(h("button.trb" + (c.tr && c.tr.kind !== "none" ? ".on" : "") + (trSel === c.id ? ".sel" : ""), { "data-id": c.id, "aria-label": "Переход", style: { left: at * pps + "px" } }, c.tr && c.tr.kind !== "none" ? "◆" : "◇")); });
-    relines(); layoutClouds(); layoutMasks(); layoutFx(); layoutOvs(); layoutSnds(); layoutTexts(); layoutBusy(); syncBar();
+    relines(); layoutClouds(); layoutMasks(); layoutFx(); layoutOvs(); layoutSnds(); layoutTexts(); layoutScene(); layoutBusy(); syncBar();
   }
   function layoutBusy() {
     for (const el of track.querySelectorAll(".clip")) {
@@ -1775,7 +1781,7 @@ export async function openEditor(P, onExit) {
     if (sel === el.dataset.id) return unselect();
     selectClip(el.dataset.id);
   });
-  scroll.addEventListener("click", (e) => { if (e.target === scroll || e.target === inner || e.target === track || e.target === ruler || e.target === subRow || e.target === cloudRow || e.target === fxRow || e.target === ovRow || e.target === sndRow || e.target === txtRow) { if (msel.size && !mclick) { msel.clear(); markSel(); syncBar(); } if (sel) unselect(); } });
+  scroll.addEventListener("click", (e) => { if (e.target === scroll || e.target === inner || e.target === track || e.target === ruler || e.target === subRow || e.target === cloudRow || e.target === fxRow || e.target === ovRow || e.target === sndRow || e.target === txtRow || e.target === scRow || e.target === scaRow) { if (msel.size && !mclick) { msel.clear(); markSel(); syncBar(); } if (sel) unselect(); } });
   track.addEventListener("pointerdown", (e) => {
     const el = e.target.closest(".clip");
     if (!el || e.button > 0) return;
@@ -1865,7 +1871,7 @@ export async function openEditor(P, onExit) {
     if (keep !== "text") txtSel = null; if (keep !== "overlay") ovSel = null; if (keep !== "sound") sndSel = null;
     if (keep !== "fx") fxSel = null; if (keep !== "cloud") cloudSel = null; if (keep !== "mask") maskSel = null; if (keep !== "scene") scSel = null; if (keep) sel = null;
   }
-  function unselectObj() { clearObjSel(null); panel = null; objView = null; layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); renderPanel(); syncBar(); requestAnimationFrame(fit); }
+  function unselectObj() { clearObjSel(null); panel = null; objView = null; layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); layoutScene(); renderPanel(); syncBar(); requestAnimationFrame(fit); }
   function openObj(p, view) { objView = view || ({ sound: "s-vol", fx: "f-edit", cloud: "cl-edit" })[p]; if (panel !== p) { panel = p; requestAnimationFrame(fit); } renderPanel(); syncBar(); }
   function openText(i) { openSubsTab(i); openObj("text", ["t-style", , "t-font", "t-color", "t-anim"][i]); }
   function openOv(i) { ovTab = i; openObj("overlay", ["o-view", "o-anim", "o-mask"][i]); }
@@ -2007,7 +2013,7 @@ export async function openEditor(P, onExit) {
   function pickOverlay() { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES }); }
   // «Копия» выбранного текста, наложения, звука, облака, эффекта: встаёт сразу после него (или на свободный ряд)
   function copyObj() {
-    if (objKind() === "scene" && scSel) { begin(); scSel = copyEl(P.scene, scSel, uid); draw(); syncBar(); renderPanel(); save(); toast("Копия"); return; }
+    if (objKind() === "scene" && scSel) { begin(); scSel = copyEl(P.scene, scSel, uid); layoutScene(); draw(); syncBar(); renderPanel(); save(); toast("Копия"); return; }
     const kinds = { text: [P.texts, txtSel], overlay: [P.overlays, ovSel], sound: [P.sounds, sndSel], cloud: [P.clouds, cloudSel], fx: [P.effects, fxSel], mask: [P.masks, maskSel] };
     const kind = objKind() || panel, [list, id] = kinds[kind] || [];
     const o = list && list.find((x) => x.id === id); if (!o) return;
@@ -3065,7 +3071,7 @@ export async function openEditor(P, onExit) {
     out.push(h("div.sl-top.strong", {}, "Обрезка (шторка)"), sl("Слева", "clip.l", 0, 1, { show: pct }), sl("Справа", "clip.r", 0, 1, { show: pct }), sl("Сверху", "clip.t", 0, 1, { show: pct }), sl("Снизу", "clip.b", 0, 1, { show: pct }));
     return out;
   }
-  function selectScene(id) { clearObjSel("scene"); scSel = id; if (panel && panel !== "scene") { panel = null; objView = null; requestAnimationFrame(fit); } pause(); layoutTexts(); layoutOvs(); renderPanel(); syncBar(); draw(); }
+  function selectScene(id) { clearObjSel("scene"); scSel = id; scAnim = null; queueMicrotask(layoutScene); if (panel && panel !== "scene") { panel = null; objView = null; requestAnimationFrame(fit); } pause(); layoutTexts(); layoutOvs(); renderPanel(); syncBar(); draw(); }
   function syncScGizmo() {
     const Q = scSel && !playing && P.scene?.elements?.length ? sceneQuad(scGeo().geo, scSel) : null;
     scgz.hidden = !Q; if (!Q) return;
@@ -3096,7 +3102,7 @@ export async function openEditor(P, onExit) {
     if (rot) { const base = g.snap.el.style?.rot || 0; let r1 = ((base + rot + 540) % 360) - 180; for (const s0 of [-180, -90, 0, 90, 180]) if (Math.abs(r1 - s0) < 3) r1 = s0; const dr = r1 - base; shiftProp(P.scene, g.id, "rot", (v) => +(v + dr).toFixed(2)); }
     draw();
   };
-  const scEnd = () => { if (scG?.moved) { save(); renderPanel(); } scG = null; };
+  const scEnd = () => { if (scG?.moved) { save(); renderPanel(); } scG = null; layoutScene(); };
   scgz.addEventListener("pointerdown", (e) => {
     const k = e.target.dataset?.sh; if (!k || !scSel) return;
     e.preventDefault(); e.stopPropagation(); try { e.target.setPointerCapture(e.pointerId); } catch {} pause();
@@ -3252,7 +3258,7 @@ export async function openEditor(P, onExit) {
   // объект. Выделенные титры, наложения, звуки, эффекты и облака тянутся вместе (клипы и субтитры привязаны к видео и речи —
   // их не двигаем); Delete или корзина — удалить всё выделенное; Esc или щелчок по пустому месту — снять.
   const KINDS = { ov: () => P.overlays, tx: () => P.texts, sn: () => P.sounds, fx: () => P.effects, cl: () => P.clouds, mk: () => P.masks };
-  const ITEMS = ".clip, .ov, .tx, .sn, .fx, .cl, .mk, .sub";
+  const ITEMS = ".clip, .ov, .tx, .sn, .fx, .cl, .mk, .sub, .sc, .sca";   // .sc, .sca — графика: свои полоски, в общее выделение пока не входят
   const itemKey = (el) => {
     for (const k of ["clip", "ov", "tx", "sn", "fx", "cl", "mk"]) if (el.classList.contains(k)) return k + ":" + el.dataset.id;
     if (el.classList.contains("sub") && lines[+el.dataset.i]) return "sub:" + lineId(lines[+el.dataset.i]);

@@ -494,3 +494,42 @@ export function copyEl(sc, id, newId) {
   }
   return map.get(id);
 }
+
+// ── Полоски на дорожке «Графика» ──
+// Полоска показывает секунды (start, end), а пишет в сдвиг d опоры: тянули — опора та же (слово, клип), меняется только d.
+// Так элемент, сдвинутый рукой, по-прежнему едет за словом при резке.
+const shiftAt = (at, dv) => ({ ...at, d: +(((at && at.d) || 0) + dv).toFixed(3) });
+export function lifeBars(P, total) {
+  const sc = P.scene, res = resolveScene(P), out = [];
+  for (const el of (sc && sc.elements) || []) {
+    const r = res.els.get(el.id);
+    if (!r || r.from == null || r.to == null || (el.parent && !el.life)) continue;   // ребёнок без своего времени живёт с группой
+    const bar = { id: el.id, el };
+    Object.defineProperties(bar, {
+      start: { get: () => resolveScene(P).els.get(el.id).from, set(v) { const f = resolveScene(P).els.get(el.id).from; el.life = { ...(el.life || {}), from: shiftAt((el.life && el.life.from) || { t: 0 }, v - f) }; } },
+      end: { get: () => Math.min(total, resolveScene(P).els.get(el.id).to), set(v) {
+        const R = resolveScene(P).els.get(el.id);
+        if (el.life && el.life.to) el.life = { ...el.life, to: shiftAt(el.life.to, v - Math.min(total, R.to)) };
+        else el.life = { ...(el.life || {}), to: shiftAt((el.life && el.life.from) || { t: 0 }, v - R.from) };   // конца не было — от той же опоры, что начало
+      } },
+    });
+    out.push(bar);
+  }
+  return out;
+}
+export function animBars(P, id) {
+  const sc = P.scene, out = [];
+  for (const a of ((sc && sc.anims) || []).filter((x) => x.target === id)) {
+    const n = () => (a.repeat < 0 ? 1 : (a.repeat | 0) + 1), t0 = () => resolveScene(P).anims.find((x) => x.id === a.id)?.t0 ?? 0;
+    const bar = { id: a.id, a };
+    Object.defineProperties(bar, {
+      start: { get: t0, set(v) { const el = sc.elements.find((e) => e.id === id); a.at = shiftAt(a.at || (el && el.life && el.life.from) || { t: 0 }, v - t0()); } },
+      end: { get: () => t0() + (a.dur ?? 0.5) * n(), set(v) { a.dur = +Math.max(0.05, (v - t0()) / n()).toFixed(3); } },
+    });
+    out.push(bar);
+  }
+  return out;
+}
+export const PROP_NAMES = { x: "Сдвиг ↔", y: "Сдвиг ↕", scale: "Размер", sx: "Ширина", sy: "Высота", rot: "Поворот", opacity: "Прозрачность", blur: "Размытие",
+  "clip.l": "Шторка слева", "clip.r": "Шторка справа", "clip.t": "Шторка сверху", "clip.b": "Шторка снизу", color: "Цвет", fill: "Заливка", draw: "Прорисовка",
+  iscale: "Наезд внутри", ix: "Сдвиг внутри ↔", iy: "Сдвиг внутри ↕", size: "Размер шрифта", text: "Текст" };
