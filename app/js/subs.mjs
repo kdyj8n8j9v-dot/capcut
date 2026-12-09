@@ -195,7 +195,24 @@ export function drawClouds(ctx, W, H, t, clouds) {
 // Маска клипа: видно только внутри фигуры (или только снаружи, если invert), остальное — чёрное. Края можно растушевать.
 // Рисуется первой в общем слое (под облаками и субтитрами), поэтому превью и готовое видео совпадают.
 export const MASK_DEFAULT = { shape: "rect", x: 0.5, y: 0.5, w: 0.8, h: 0.5, rot: 0, feather: 0.06, round: 0.12, invert: false };
-export const MASK_SHAPES = [["none", "Нет"], ["rect", "Прямоугольник"], ["ellipse", "Круг"], ["band", "Полоса"], ["line", "Линия"]];
+// как в CapCut: линейная (одна граница), зеркальная (полоса), круг, прямоугольник, сердце, звезда
+export const MASK_SHAPES = [["none", "Нет"], ["line", "Линейная"], ["band", "Зеркальная"], ["ellipse", "Круг"], ["rect", "Прямоугольник"], ["heart", "Сердце"], ["star", "Звезда"]];
+// контур сердца и звезды в рамке w×h с центром в (0, 0)
+export function maskPath(ctx, shape, w, h) {
+  if (shape === "heart") {
+    for (let i = 0; i <= 96; i++) {
+      const a = (i / 96) * Math.PI * 2, x = 16 * Math.sin(a) ** 3, y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+      const X = (x / 16) * w / 2, Y = -((y + 2.5) / 14.5) * h / 2;
+      if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
+    }
+  } else {   // звезда: 5 лучей, внутренний радиус 0,42
+    for (let i = 0; i <= 10; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.42 : 1, X = Math.cos(a) * r * w / 2, Y = (Math.sin(a) * r + 0.1) * h / 2;
+      if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
+    }
+  }
+  ctx.closePath();
+}
 export function drawMask(ctx, W, H, m0) {
   if (!m0 || !m0.shape || m0.shape === "none") return false;
   const m = { ...MASK_DEFAULT, ...m0 }, S = Math.max(W, H), f = m.feather * Math.min(W, H) * 0.5, w = m.w * W, h = m.h * H, OFF = S * 4;
@@ -210,6 +227,7 @@ export function drawMask(ctx, W, H, m0) {
   if (m.shape === "ellipse") ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
   else if (m.shape === "band") ctx.rect(-3 * S, -h / 2, 6 * S, h);
   else if (m.shape === "line") ctx.rect(-3 * S, 0, 6 * S, 3 * S);
+  else if (m.shape === "heart" || m.shape === "star") maskPath(ctx, m.shape, w, h);
   else if (ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, m.round * Math.min(w, h) / 2);
   else ctx.rect(-w / 2, -h / 2, w, h);
   ctx.fill();
@@ -227,6 +245,12 @@ export function maskAt(masks, t) {
   if (!m) return null;
   const { id, start, end, keys, ...rest } = m;
   return keys && keys.length ? { ...rest, ...keyedAt(keys, t - start, MASKT_KEYS, { ...MASK_DEFAULT, ...rest }) } : rest;
+}
+export function masksAt(masks, t) {
+  return (masks || []).filter((x) => t >= x.start && t < x.end && x.shape && x.shape !== "none").map((m) => {
+    const { id, start, end, keys, ...rest } = m;
+    return keys && keys.length ? { ...rest, ...keyedAt(keys, t - start, MASKT_KEYS, { ...MASK_DEFAULT, ...rest }) } : rest;
+  });
 }
 export function drawMaskCached(ctx, W, H, m, make) {
   if (!m || !m.shape || m.shape === "none") return false;

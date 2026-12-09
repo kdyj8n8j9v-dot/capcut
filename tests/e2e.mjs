@@ -234,7 +234,8 @@ async function run(label, viewport, scale) {
   ok(Math.abs(await ed(() => { const c = window.__ed.P.clips[0]; return (window.__ed.srcAt(c, window.__ed.t) - c.in) / (c.out - c.in); }) - want) < 0.03, `видео показывает кадр под точкой (t = ${tAt.toFixed(2)})`);
   // добавить и убрать точку
   const nP = await ed(() => window.__ed.P.clips[0].curve.length);
-  await page.mouse.click(cvb2.x + cvb2.width * 0.12, cvb2.y + cvb2.height * 0.97);   // листать по пустому месту
+  await page.locator("canvas.curve").scrollIntoViewIfNeeded(); const cvb3 = await page.locator("canvas.curve").boundingBox();
+  await page.mouse.click(cvb3.x + cvb3.width * 0.12, cvb3.y + cvb3.height * 0.9);   // листать по пустому месту
   await page.click(".curve-box >> text=Точка");
   ok(await ed(() => window.__ed.P.clips[0].curve.length) === nP + 1, "«+ Точка» ставит новую точку там, где белая линия");
   await page.click(".curve-box >> text=Убрать точку");
@@ -649,8 +650,8 @@ async function run(label, viewport, scale) {
   await page.locator(".fx-tiles [data-fx=zoom]").first().scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
   const demo = await page.evaluate(() => { const cs = [...document.querySelectorAll(".fx-tiles canvas")], px = (c) => [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data].reduce((a, v) => a + v, 0);
     const v = cs.find((c) => c.closest("[data-fx=zoom]")), a = px(v); return { n: cs.length, a, g: document.querySelectorAll(".fx-gname").length }; });
-  await page.waitForTimeout(700);
-  const demo2 = await page.evaluate(() => { const c = document.querySelector(".fx-tiles [data-fx=zoom] canvas"); return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data].reduce((a, v) => a + v, 0); });
+  let demo2 = demo.a;   // плитка играет: за секунду картинка хоть раз меняется
+  for (let i = 0; i < 6 && demo2 === demo.a; i++) { await page.waitForTimeout(230); demo2 = await page.evaluate(() => { const c = document.querySelector(".fx-tiles [data-fx=zoom] canvas"); return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data].reduce((a, v) => a + v, 0); }); }
   ok(demo.n >= 41 && demo.g >= 10 && demo.a > 0 && demo2 !== demo.a, `40 эффектов и облако по ${demo.g} группам, на плитках живые образцы (играют)`);
   // библиотека: вкладка группы — с вариантами; поиск; ★ — вкладка «Избранное»
   {

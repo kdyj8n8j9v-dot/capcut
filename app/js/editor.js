@@ -3,8 +3,8 @@ import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
 import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice } from "./media.js";
-import { CHROMA_DEFAULT, drawOverlays, ovAt, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
-import { buildLines, drawSubs, drawClouds, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt } from "./subs.mjs";
+import { CHROMA_DEFAULT, drawOverlays, ovAt, ovPose, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
+import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt, masksAt } from "./subs.mjs";
 import { useFont, packFonts } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
@@ -237,7 +237,15 @@ export async function openEditor(P, onExit) {
   }
 
   // ——— размер превью
+  // «студия»: колонка картинки ровно по ширине видео во всю высоту (без пустых полей по бокам), остальное — настройкам и дорожке
+  function studioCols() {
+    if (!ed.classList.contains("studio") || ed.classList.contains("full")) { ed.style.removeProperty("--vcol"); return; }
+    const o = out(), hgt = Math.max(200, (ed.clientHeight || innerHeight) - 20), want = Math.round(hgt * o.w / o.h) + 20;
+    const vw = Math.max(260, Math.min(want, innerWidth - 440, Math.round(innerWidth * 0.62)));
+    ed.style.setProperty("--vcol", vw + "px");
+  }
   function fit() {
+    studioCols();
     const o = out(), bw = view.clientWidth - 16, bh = view.clientHeight - 16;
     if (bw <= 0 || bh <= 0) return;
     const k = Math.min(bw / o.w, bh / o.h), cw = Math.round(o.w * k), ch = Math.round(o.h * k);
@@ -488,7 +496,7 @@ export async function openEditor(P, onExit) {
     const a1 = q();
     const c2 = over.getContext("2d");
     c2.clearRect(0, 0, over.width, over.height);
-    drawMaskCached(c2, over.width, over.height, maskAt(P.masks, t) || (loc && loc.clip.mask), newCv);   // маска ролика: своя дорожка, ключи
+    { const ms = masksAt(P.masks, t); if (ms.length) for (const m of ms) drawMaskCached(c2, over.width, over.height, m, newCv); else drawMaskCached(c2, over.width, over.height, loc && loc.clip.mask, newCv); }   // все маски в этот миг: видно только там, где видно в каждой   // маска ролика: своя дорожка, ключи
     poolN = 0;
     // смешивание: свой холст на режим (залит нейтральным цветом), CSS mix-blend-mode — как ffmpeg blend у сборщика
     const groups = blendGroups(t, P.overlays, P.effects);
@@ -510,7 +518,7 @@ export async function openEditor(P, onExit) {
     const tops = plain.filter((o) => o.top && !o.behind);   // «Поверх текста»: наложение выше субтитров и титров
     if (tops.length) drawOverlays(c2, over.width, over.height, t, tops, ovSource, makeCv, newCv);
     if (P.effects.length) drawEffects(c2, over.width, over.height, t, P.effects, newCv, false);
-    syncStabBadge(loc);
+    syncStabBadge(loc); if (typeof syncGizmo === "function") try { syncGizmo(); } catch {}
     if (stabGraph && stabGraph.isConnected && loc) drawStabGraph(stabGraph, loc.clip, srcAt(loc.clip, loc.local));
     const tr = panel === "stab" && loc && loc.clip.track && rec && tracks.get(loc.clip.track.req);
     if (tr) {   // крестик выбранной точки: где сборщик её нашёл в этом кадре (при «Как штатив» стоит на месте)
@@ -1195,7 +1203,11 @@ export async function openEditor(P, onExit) {
     let drag = null;
     const layoutRow = () => {
       row.style.width = total() * pps + "px"; row.hidden = !list().length;
-      row.replaceChildren(...list().map((c) => h("div." + cls + (c.id === getSel() ? ".sel" : ""), { "data-id": c.id, style: { left: c.start * pps + "px", width: Math.max(8, (c.end - c.start) * pps - 2) + "px" } },
+      // одновременные объекты — каждый в своём ряду (не налезают друг на друга)
+      const lanes = [], laneOf = new Map();
+      for (const c of [...list()].sort((a, b) => a.start - b.start)) { let k = lanes.findIndex((e) => e <= c.start + 0.001); if (k < 0) { k = lanes.length; lanes.push(0); } lanes[k] = c.end; laneOf.set(c, k); }
+      row.style.height = Math.max(1, lanes.length) * 28 - 4 + "px";
+      row.replaceChildren(...list().map((c) => h("div." + cls + (c.id === getSel() ? ".sel" : ""), { "data-id": c.id, style: { left: c.start * pps + "px", top: (laneOf.get(c) || 0) * 28 + "px", width: Math.max(8, (c.end - c.start) * pps - 2) + "px" } },
         h("span", {}, label(c)), h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }), ...(c.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })))));
       autoTl(); reveal(row.querySelector("." + cls + ".sel"));
     };
@@ -1240,6 +1252,13 @@ export async function openEditor(P, onExit) {
   // ——— маски: отдельные объекты на своей дорожке (как в CapCut/Resolve — анимируются ключами, не «впечатаны» в клип)
   let maskSel = null;
   const mkNow = (m) => ({ ...MASK_DEFAULT, ...m, ...(m.keys && m.keys.length ? keyedAt(m.keys, t - m.start, MASKT_KEYS, { ...MASK_DEFAULT, ...m }) : {}) });
+  // значок формы маски на плитке: та же фигура, что в кадре (белое — видно)
+  const MASK_IC = {};
+  const maskIcon = (k) => {
+    if (k === "none") return null;
+    if (!MASK_IC[k]) { const c = document.createElement("canvas"); c.width = 56; c.height = 40; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 56, 40); drawMask(g, 56, 40, { ...MASK_DEFAULT, shape: k, w: 0.62, h: k === "band" ? 0.45 : 0.86, feather: 0, round: 0.25 }); MASK_IC[k] = c.toDataURL(); }
+    return h("img.mask-ic", { src: MASK_IC[k], alt: "" });
+  };
   const maskName = (m) => "Маска · " + ((MASK_SHAPES.find(([k]) => k === m.shape) || [, "?"])[1]);
   const layoutMasks = spanRow(maskRow, () => P.masks, () => maskSel, (id) => { clearObjSel("mask"); maskSel = id; objView = "mk-edit"; }, "mk", maskName, "mask");
   function addMask(shape) {
@@ -2413,7 +2432,7 @@ export async function openEditor(P, onExit) {
       }
     } else if (panel === "mask") {
       const mk = P.masks.find((x) => x.id === maskSel);
-      const addRow = h("div.tiles", {}, MASK_SHAPES.filter(([k]) => k !== "none").map(([k, n]) => h("button", { "data-mask-add": k, onclick: () => addMask(k) }, n)));
+      const addRow = h("div.tiles", {}, MASK_SHAPES.filter(([k]) => k !== "none").map(([k, n]) => h("button.mtile", { "data-mask-add": k, onclick: () => addMask(k) }, maskIcon(k), h("span", {}, n))));
       if (!mk) return side.replaceChildren(head("Маска"),
         h("p.hint", {}, "Маска — отдельный объект на своей дорожке: видно только то, что внутри фигуры. Её можно двигать по времени, тянуть за края и анимировать ключами ◆ (место, размер, поворот, растушёвка)."),
         h("div.sl-top", {}, "Добавить маску здесь"), addRow,
@@ -2422,7 +2441,7 @@ export async function openEditor(P, onExit) {
       const ksl = (label, key, min, max, show, step) => slider(label, () => mkNow(mk)[key], (v) => { const had = mk.keys?.length && objKeyAt(mk, t - mk.start); objEdit(mk, MASKT_KEYS, mkNow(mk))[key] = v; if (mk.keys?.length && !had) layoutMasks(); }, { min, max, step, def: MASK_DEFAULT[key], show });
       const ch = (fn) => { begin(); fn(); layoutMasks(); draw(); renderPanel(); save(); };
       side.replaceChildren(head(maskName(mk)),
-        h("div.tiles", {}, MASK_SHAPES.filter(([k]) => k !== "none").map(([k, n]) => h("button" + (mk.shape === k ? ".on" : ""), { onclick: () => ch(() => { mk.shape = k; }) }, n))),
+        h("div.tiles", {}, MASK_SHAPES.filter(([k]) => k !== "none").map(([k, n]) => h("button.mtile" + (mk.shape === k ? ".on" : ""), { onclick: () => ch(() => { mk.shape = k; }) }, maskIcon(k), h("span", {}, n)))),
         h("div.sliders", {},
           mk.shape !== "line" && mk.shape !== "band" ? ksl("Ширина", "w", 0.05, 1.5) : null, mk.shape !== "line" ? ksl("Высота", "h", 0.03, 1.5) : null,
           ksl("Место: влево — вправо", "x", -0.2, 1.2), ksl("Место: вверх — вниз", "y", -0.2, 1.2),
@@ -2674,7 +2693,7 @@ export async function openEditor(P, onExit) {
     const upC = () => { const was = dragI; dragI = -1; if (was >= 0 && moved) done(); };
     cv.addEventListener("pointerup", upC); cv.addEventListener("pointercancel", upC);
     curveHook = paint;   // при воспроизведении и прокрутке белая линия идёт вместе с видео
-    paint();
+    paint(); requestAnimationFrame(paint);   // окно ещё не на экране — нарисовать, как только появится
     return h("div.curve-box", {}, cv, h("div.row-btns", {}, addB, delB),
       h("p.hint", {}, "Точку вверх — быстрее, вниз — медленнее. «Точка» — новая там, где белая линия."));
   }
@@ -2696,6 +2715,70 @@ export async function openEditor(P, onExit) {
         h("button.check" + (v.lufs ? ".on" : ""), { onclick: () => ch(() => { v.lufs = v.lufs ? 0 : -14; }) }, h("i", {}, v.lufs ? icon("check", 14) : null), "Громкость как в соцсетях (−14 LUFS)")] : null,
       h("p.hint", {}, on ? "Обработка голоса слышна в готовом видео; в превью звучит исходник." : "Одна кнопка — убирает гул и шум, делает голос разборчивее и ровнее. Слышно в готовом видео.")].flat().filter(Boolean);
   }
+  // ——— рамка маски на видео (как в CapCut): контур, ручки ширины ↔ и высоты ↕, поворот ⟳, растушёвка (стрелка вниз),
+  // скругление углов (◇ у прямоугольника); тело маски тянется пальцем по видео, двумя пальцами — размер.
+  // Работает для маски на дорожке (вкладка «Маска») и маски наложения (вкладка наложения «Маска»).
+  const mgz = h("div.mgz", { hidden: true }), mgzBox = h("div.mgz-box"), mgzShape = h("div.mgz-shape");
+  const MH = { w: h("i.mh.mh-w", { "data-mh": "w", title: "Ширина" }), h: h("i.mh.mh-h", { "data-mh": "h", title: "Высота" }), rot: h("i.mh.mh-rot", { "data-mh": "rot", title: "Поворот" }, "⟳"),
+    fea: h("i.mh.mh-fea", { "data-mh": "fea", title: "Растушёвка" }, "⇣"), rnd: h("i.mh.mh-rnd", { "data-mh": "rnd", title: "Скругление" }) };
+  mgzBox.append(mgzShape, ...Object.values(MH)); mgz.append(mgzBox); view.append(mgz);
+  let mgzDrag = null;
+  // что сейчас правится: { m — маска в этот миг, set(k, v) — записать (с ключами — в ключ), frame — рамка на экране {l, t, w, h, rot} }
+  function mgzTarget() {
+    if (playing) return null;
+    const cr = canvas.getBoundingClientRect(), vr = view.getBoundingClientRect();
+    if (panel === "mask" && maskSel) {
+      const o = P.masks.find((x) => x.id === maskSel && t >= x.start && t < x.end); if (!o) return null;
+      return { m: mkNow(o), set: (k, v) => { const had = o.keys?.length && objKeyAt(o, t - o.start); objEdit(o, MASKT_KEYS, mkNow(o))[k] = v; if (o.keys?.length && !had) layoutMasks(); },
+        frame: { l: cr.left - vr.left, t: cr.top - vr.top, w: cr.width, h: cr.height, rot: 0 } };
+    }
+    if (panel === "overlay" && ovTab === 2 && ovSel) {
+      const o = P.overlays.find((x) => x.id === ovSel && t >= x.start && t < x.end); if (!o || !o.mask || !o.mask.shape || o.mask.shape === "none") return null;
+      const sz = ovSize(o); if (!sz) return null;
+      const F = ovPose({ ...o, in: "none", out: "none" }, t, cr.width, cr.height, sz.w, sz.h); if (!F) return null;
+      const mNow = { ...MASK_DEFAULT, ...o.mask, ...(o.mask.keys?.length ? keyedAt(o.mask.keys, t - o.start, MASK_KEYS, { ...MASK_DEFAULT, ...o.mask }) : {}) };
+      return { m: mNow, set: (k, v) => { const ks = MASK_KEYS.includes(k) && o.mask.keys?.length ? addObjKey(o.mask, t - o.start, MASK_KEYS, mNow) : o.mask; ks[k] = v; },
+        frame: { l: cr.left - vr.left + F.cx - F.w / 2, t: cr.top - vr.top + F.cy - F.h / 2, w: F.w, h: F.h, rot: F.rot * 180 / Math.PI, flip: F.sx < 0 } };
+    }
+    return null;
+  }
+  function syncGizmo() {
+    const T = mgzTarget();
+    mgz.hidden = !T; if (!T) return;
+    const { m, frame: f } = T, sh = m.shape;
+    Object.assign(mgz.style, { left: f.l + "px", top: f.t + "px", width: f.w + "px", height: f.h + "px", transform: `rotate(${f.rot}deg)${f.flip ? " scaleX(-1)" : ""}` });
+    const wide = sh === "line" || sh === "band";
+    Object.assign(mgzBox.style, { left: (wide ? m.x - 1.5 : m.x - m.w / 2) * 100 + "%", top: (sh === "line" ? m.y : m.y - m.h / 2) * 100 + "%", width: (wide ? 3 : m.w) * 100 + "%", height: (sh === "line" ? 0 : m.h) * 100 + "%", transform: `rotate(${m.rot || 0}deg)` });
+    mgzBox.dataset.shape = sh;
+    mgzShape.style.borderRadius = sh === "ellipse" ? "50%" : sh === "rect" ? (m.round || 0) * Math.min(m.w * f.w, m.h * f.h) / 2 + "px" : "0";
+    MH.w.hidden = wide; MH.h.hidden = sh === "line"; MH.rnd.hidden = sh !== "rect";
+    MH.fea.style.marginTop = 18 + (m.feather || 0) * 60 + "px";   // чем дальше стрелка — тем мягче край
+  }
+  mgz.addEventListener("pointerdown", (e) => {
+    const k = e.target.dataset?.mh; if (!k) return;
+    const T = mgzTarget(); if (!T) return;
+    e.preventDefault(); e.stopPropagation(); e.target.setPointerCapture(e.pointerId); begin(); pause();
+    const b = mgzBox.getBoundingClientRect();
+    mgzDrag = { k, id: e.pointerId, x: e.clientX, y: e.clientY, m0: { ...T.m }, f: T.frame, cx: b.left + b.width / 2, cy: b.top + b.height / 2 };
+  });
+  mgz.addEventListener("pointermove", (e) => {
+    const g = mgzDrag; if (!g || e.pointerId !== g.id) return;
+    const T = mgzTarget(); if (!T) return;
+    const a = -((g.f.rot || 0) + (g.m0.rot || 0)) * Math.PI / 180, dx0 = e.clientX - g.x, dy0 = e.clientY - g.y;
+    const dx = dx0 * Math.cos(a) - dy0 * Math.sin(a), dy = dx0 * Math.sin(a) + dy0 * Math.cos(a), m0 = g.m0, mn = Math.min(g.f.w, g.f.h);
+    if (g.k === "w") T.set("w", clamp(m0.w + 2 * dx / g.f.w, 0.03, 3));
+    else if (g.k === "h") T.set("h", clamp(m0.h + 2 * dy / g.f.h, 0.02, 3));
+    else if (g.k === "fea") T.set("feather", clamp((m0.feather || 0) + dy / (mn * 0.6), 0, 1));
+    else if (g.k === "rnd") T.set("round", clamp((m0.round || 0) + (dx + dy) / (Math.min(m0.w * g.f.w, m0.h * g.f.h) * 0.7), 0, 1));
+    else if (g.k === "rot") {
+      let r = Math.atan2(e.clientY - g.cy, e.clientX - g.cx) * 180 / Math.PI + 90 - (g.f.rot || 0);
+      r = ((r + 540) % 360) - 180; for (const s0 of [-180, -90, 0, 90, 180]) if (Math.abs(r - s0) < 4) r = s0;   // прилипает к 0° и 90°
+      T.set("rot", Math.round(r));
+    }
+    draw();
+  });
+  const mgzEnd = (e) => { if (!mgzDrag || e.pointerId !== mgzDrag.id) return; mgzDrag = null; save(); renderPanel(); };
+  mgz.addEventListener("pointerup", mgzEnd); mgz.addEventListener("pointercancel", mgzEnd);
   // кадр пальцами на превью
   const ptrs = new Map(); let g0 = null;
   canvas.addEventListener("pointerdown", (e) => {
@@ -2721,7 +2804,8 @@ export async function openEditor(P, onExit) {
     const tx = ok === "text" && P.texts.find((x) => x.id === txtSel && t >= x.start && t < x.end);
     const ov = ok === "overlay" && P.overlays.find((x) => x.id === ovSel && t >= x.start && t < x.end);
     const clipFree = !panel && !ok && !!sel && !target()?.keys?.length;   // (с ключами кадр правится в «Кадре»)   // выбран клип, панели нет — его кадр двигается пальцем, касание без движения — пуск
-    const mode = panel === "frame" || clipFree ? "frame" : tx ? "txt" : ov ? "ov" : mk ? "mask" : cl ? "cloud" : panel === "subs" && P.subs?.on && lines.length ? "subs" : null;
+    const om = ov && panel === "overlay" && ovTab === 2 && ov.mask && ov.mask.shape && ov.mask.shape !== "none";   // вкладка «Маска» наложения: тянем маску, а не наложение
+    const mode = panel === "frame" || clipFree ? "frame" : tx ? "txt" : om ? "omask" : ov ? "ov" : mk ? "mask" : cl ? "cloud" : panel === "subs" && P.subs?.on && lines.length ? "subs" : null;
     if (!mode) { if (ptrs.size === 0) toggle(); return; }
     const c = mode === "frame" ? target() : null; if (mode === "frame" && !c) return;
     canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e);
@@ -2730,6 +2814,7 @@ export async function openEditor(P, onExit) {
     if (mode === "frame") { const lc = clamp(t - startOf(P.clips.indexOf(c)), 0, len(c)), obj = c.keys?.length ? addKey(c, lc) : (c.frame ||= { ...FRAME_DEFAULT }); g0 = { mode, c, obj, fr: { ...frameAt(c, lc) }, x: ps[0].clientX, y: ps[0].clientY, d }; }
     else if (mode === "txt") { const st = txNow(tx); g0 = { mode, x: tx, s0: { x: st.x, y: st.y, size: st.size }, px: ps[0].clientX, py: ps[0].clientY, x0: ps[0].clientX, y0: ps[0].clientY, d, moved: g0?.moved || false }; g0.x = ps[0].clientX; g0.y = ps[0].clientY; g0.tx = tx; }
     else if (mode === "ov") { const a = ps[1] ? Math.atan2(ps[1].clientY - ps[0].clientY, ps[1].clientX - ps[0].clientX) : 0, on = ovNow(ov); g0 = { mode, o: ov, s0: { x: on.x, y: on.y, scale: on.scale, rot: on.rot || 0 }, a, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; }
+    else if (mode === "omask") { const T = mgzTarget(); if (!T) return; g0 = { mode, o: ov, T, s0: { x: T.m.x, y: T.m.y, w: T.m.w, h: T.m.h }, f: T.frame, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; }
     else if (mode === "mask") g0 = { mode: "cloud", cl: objEdit(mkObj, MASKT_KEYS, mk), s0: { x: mk.x ?? 0.5, y: mk.y ?? 0.5, w: mk.w ?? MASK_DEFAULT.w, h: mk.h ?? MASK_DEFAULT.h }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false };
     else if (mode === "cloud") { const now = clNow(cl); g0 = { mode, cl: objEdit(cl, CLOUD_KEYS, now), s0: { x: now.x, y: now.y, w: now.w, h: now.h }, x: ps[0].clientX, y: ps[0].clientY, d, moved: g0?.moved || false }; if (cl.keys?.length) layoutClouds(); }
     else {   // у каждой выбранной строки — своё место и размер: двигаем все вместе, не собирая в одну точку
@@ -2763,6 +2848,15 @@ export async function openEditor(P, onExit) {
       const o = g0.w || g0.o;
       if (k) { o.scale = clamp(g0.s0.scale * k, 0.03, 4); const a = Math.atan2(ps[1].clientY - ps[0].clientY, ps[1].clientX - ps[0].clientX); let rot = g0.s0.rot + (a - g0.a) * 180 / Math.PI; rot = ((rot + 540) % 360) - 180; o.rot = Math.abs(rot) < 3 ? 0 : Math.round(rot); }
       else { const x = clamp(g0.s0.x + dx, -0.5, 1.5), y = clamp(g0.s0.y + dy, -0.5, 1.5); o.x = Math.abs(x - 0.5) < 0.015 ? 0.5 : x; o.y = Math.abs(y - 0.5) < 0.015 ? 0.5 : y; }
+    } else if (g0.mode === "omask") {   // маска наложения: сдвиг в осях наложения (с его поворотом и отражением)
+      if (!g0.moved) { if (!k && Math.hypot(dx * r.width, dy * r.height) < 5) return; g0.moved = true; pause(); begin(); }
+      if (k) { g0.T.set("w", clamp(g0.s0.w * k, 0.03, 3)); g0.T.set("h", clamp(g0.s0.h * k, 0.02, 3)); }
+      else {
+        const a = -(g0.f.rot || 0) * Math.PI / 180, X = dx * r.width, Y = dy * r.height;
+        let lx = (X * Math.cos(a) - Y * Math.sin(a)) / g0.f.w; const ly = (X * Math.sin(a) + Y * Math.cos(a)) / g0.f.h;
+        if (g0.f.flip) lx = -lx;
+        g0.T.set("x", clamp(g0.s0.x + lx, -0.5, 1.5)); g0.T.set("y", clamp(g0.s0.y + ly, -0.5, 1.5));
+      }
     } else if (g0.mode === "cloud") {
       if (!g0.moved) { if (!k && Math.hypot(dx * r.width, dy * r.height) < 5) return; g0.moved = true; pause(); begin(); }
       const c = g0.cl;

@@ -325,6 +325,21 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   ok(v && v.voice && Math.abs(v.start - 1) < 0.05 && v.dur > 0.8 && v.vol > 0, "голос за кадром: запись встала звуком с места линии " + JSON.stringify(v));
   await page.screenshot({ path: "tests/shots/mouse-voice.png" });
 }
+// маска как в CapCut: форма «Сердце», рамка на видео; ручки ширины, поворота, растушёвки
+{
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([hidden]) [data-tool=back]").first().click().catch(() => {});
+  await ed(() => { window.__ed.pause(); window.__ed.seek(1); });
+  await page.click("nav.tools:not([hidden]) [data-tool=mask]");
+  await page.click('[data-mask-add="heart"]'); await page.waitForTimeout(300);
+  const vis = await page.locator(".mgz:not([hidden])").count();
+  const m0 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, rot: m.rot || 0, f: m.feather, shape: m.shape }; });
+  const drag = async (sel, dx, dy) => { const b = await page.locator(sel).boundingBox(); const x = b.x + b.width / 2, y = b.y + b.height / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 3 }); await page.mouse.move(x + dx, y + dy, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(150); };
+  await drag(".mh-w", 40, 0); await drag(".mh-fea", 0, 30); await drag(".mh-rot", 60, 40);
+  const m1 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, rot: m.rot || 0, f: m.feather, shape: m.shape, job: (window.__ed.job().subs?.masks || []).some((x) => x.shape === "heart") }; });
+  ok(vis === 1 && m0.shape === "heart" && m1.w > m0.w + 0.05 && m1.f > m0.f + 0.02 && Math.abs(m1.rot) > 10 && m1.job, "маска как в CapCut: сердце, рамка на видео, ручки ширины/поворота/растушёвки, уходит сборщику " + JSON.stringify({ vis, m0, m1 }));
+  await page.screenshot({ path: "tests/shots/mouse-maskgizmo.png" });
+}
 // «Помощник»: ключ только на устройстве; просьба → действия в проекте одним шагом отмены, инструкция, кнопка «Открыть»
 {
   let sent = null;
