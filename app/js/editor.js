@@ -10,6 +10,7 @@ import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
 import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
+import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
@@ -1153,12 +1154,20 @@ export async function openEditor(P, onExit) {
   const fxNow = (f) => ({ ...fxBase(f), ...(f.keys?.length ? keyedAt(f.keys, clamp(t - f.start, 0, f.end - f.start), FX_KEYS, fxBase(f)) : {}) });
   function fxSet(f, k, v) { const had = f.keys?.length && objKeyAt(f, t - f.start); objEdit(f, FX_KEYS, fxNow(f))[k] = v; if (f.keys?.length && !had) layoutFx(); }
   const objEdit = (o, props, base) => (o.keys && o.keys.length ? addObjKey(o, clamp(t - o.start, 0, o.end - o.start), props, base) : o);
+  // окна речи во времени ролика (из слов и клипов) — для приглушения музыки; пересчёт, когда меняется монтаж
+  let spKey = "", spVal = [];
+  function speechNow() {
+    const key = JSON.stringify([P.clips.map((c) => [c.media, c.in, c.out, c.speed, c.curve, c.reverse, c.tr]), Object.values(P.words || {}).map((l) => l.length)]);
+    if (key !== spKey) { spKey = key; spVal = speechSpans(buildLines(P.clips, P.words || {}, {}).flatMap((l) => l.words)); }
+    return spVal;
+  }
   function sndGain(x) {
     let g = x.mute || trk("sn").mute ? 0 : sndVol(x);
     const fi = x.fadeIn || 0, fo = x.fadeOut || 0;
     if (fi > 0) g *= clamp((t - x.start) / fi, 0, 1);
     if (fo > 0) g *= clamp((x.end - t) / fo, 0, 1);
-    if (x.duck && lines.some((l) => t >= l.start && t < l.end - 0.3)) g *= 0.3;
+    if (x.duck) g *= duckGain(speechNow(), t, x.duckDb ?? DUCK.db);   // по словам, как у сборщика
+
     return clamp(g, 0, 1);
   }
   function syncSnd() {
@@ -2801,6 +2810,7 @@ export async function openEditor(P, onExit) {
           curveRow(objKeyAt(x, t - x.start), x.keys),
           xsl("Плавное начало", "fadeIn", 0, Math.min(8, x.end - x.start), 0, sec), xsl("Плавный конец", "fadeOut", 0, Math.min(8, x.end - x.start), 0, sec),
           h("button.check" + (x.duck ? ".on" : ""), { onclick: () => ch(() => { x.duck = !x.duck; }) }, h("i", {}, x.duck ? icon("check", 14) : null), "Приглушать, когда говорят"),
+          x.duck ? slider("Тише под голосом", () => x.duckDb ?? DUCK.db, (v) => { x.duckDb = Math.round(v); syncSnd(); }, { min: -30, max: 0, step: 1, def: DUCK.db, show: (v) => Math.round(v) + " дБ" }) : null,
           h("div.sl-top.strong", {}, "Весь ролик")] : [];
       side.replaceChildren(head(x ? "Звук · " + sndName(x) : "Звук"), ...own,
         h("div.sl-top.strong", {}, "Голос и звук видео"),

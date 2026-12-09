@@ -445,7 +445,7 @@ def build_audio(project, out_wav):
                     "-c:a", "pcm_s24le", "-ar", "48000", str(voice)], check=True)
     joined.unlink(missing_ok=True)
     if sounds:
-        mix_sounds(voice, sounds, total_len(segs), out_wav)
+        mix_sounds(voice, sounds, total_len(segs), out_wav, project.get("speech"))
         voice.unlink(missing_ok=True)
     if ap["lufs"] < 0:   # итоговая громкость — у всего микса, а не только у голоса (−14 LUFS, пик ≤ −1 dBTP)
         finalize_loudness(out_wav, ap["lufs"], -1.0)
@@ -476,11 +476,38 @@ def finalize_loudness(wav, target=-14.0, tp=-1.0):
     tmp.replace(wav)
 
 
-def mix_sounds(voice, sounds, T, out_wav):
+DUCK = {"db": -12.0, "att": 0.08, "rel": 0.35}
+
+
+def duck_gain(spans, n, sr, db=-12.0, att=0.08, rel=0.35):
+    """Громкость музыки под голосом по окнам речи (app/js/duck.mjs duckGain): n отсчётов, множитель 1 … 10^(db/20)."""
+    import numpy as np
+    t = np.arange(n) / sr
+    a = np.zeros(n, np.float32)
+    for s0, e0 in spans:
+        lo, hi = max(0, int((s0 - att) * sr)), min(n, int((e0 + rel) * sr) + 1)
+        if lo >= hi:
+            continue
+        tt = t[lo:hi]
+        a[lo:hi] = np.maximum(a[lo:hi], np.minimum(np.clip((tt - (s0 - att)) / att, 0, 1), np.clip((e0 + rel - tt) / rel, 0, 1)))
+    return 1 - (1 - 10 ** (db / 20)) * a
+
+
+def mix_sounds(voice, sounds, T, out_wav, speech=None):
     """Music and sound effects on top of the voice track (the app's «Звук» → sounds). Each sound: its part of the file
     (from, start..end on the timeline), volume, fades; «duck» lowers it under the voice (sidechain compressor)."""
     fmt = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
     inputs, parts, mix = ["-i", str(voice)], [f"[0:a]{fmt},asplit=2[v][sc0]"], ["[v]"]
+    if speech is not None:   # есть слова — приглушение по ним (дБ), без сжатия звука голосом
+        envs = {}
+        for i, x in enumerate(sounds, 1):
+            if x.get("duck"):
+                import numpy as np
+                env = Path(out_wav).with_suffix(f".duck{i}.wav")
+                g = duck_gain(speech, int(T * 48000) + 1, 48000, float(x.get("duckDb", DUCK["db"])), DUCK["att"], DUCK["rel"])
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "-", "-c:a", "pcm_f32le", str(env)], input=g.astype(np.float32).tobytes(), check=True)
+                envs[i] = env
+        sounds = [dict(x, duck=False, _env=str(envs[i])) if i in envs else x for i, x in enumerate(sounds, 1)]
     ducked = [i for i, x in enumerate(sounds) if x.get("duck")]
     if len(ducked) > 1:   # the voice feeds every ducked sound: split it once per sound
         parts[0] = f"[0:a]{fmt},asplit={len(ducked) + 1}[v]" + "".join(f"[sc{k}]" for k in range(len(ducked)))
@@ -492,6 +519,7 @@ def mix_sounds(voice, sounds, T, out_wav):
         if d <= 0.01:
             continue
         inputs += ["-ss", f"{float(x.get('from') or 0):.6f}", "-t", f"{d:.6f}", "-i", str(x["file"])]
+        k_in = inputs.count("-i") - 1   # номер этого входа у ffmpeg (короткие звуки пропускаются — номер не совпадает с i)
         vol = 0.0 if x.get("mute") else float(x.get("volume", 1))
         fi, fo = min(float(x.get("fadeIn") or 0), d), min(float(x.get("fadeOut") or 0), d)
         ks = x.get("keys") or []
@@ -502,14 +530,17 @@ def mix_sounds(voice, sounds, T, out_wav):
                 fx = [kx[0]] + [kx[j] + (kx[j + 1] - kx[j]) * q / 16 for j in range(len(kx) - 1) for q in range(1, 17)]
                 kx, ky, km = fx, [curve_at(kx, ky, v, km, ke) for v in fx], ["linear"] * len(fx)
             e = curve_expr(kx, ky, km)
-            chain = f"[{i}:a]{fmt},volume=eval=frame:volume='{e}'"
+            chain = f"[{k_in}:a]{fmt},volume=eval=frame:volume='{e}'"
         else:
-            chain = f"[{i}:a]{fmt},volume={vol:.4f}"
+            chain = f"[{k_in}:a]{fmt},volume={vol:.4f}"
         if fi > 0:
             chain += f",afade=t=in:st=0:d={fi:.3f}"
         if fo > 0:
             chain += f",afade=t=out:st={max(0, d - fo):.3f}:d={fo:.3f}"
         chain += f",adelay={int(round(start * 1000))}:all=1,apad=whole_dur={T:.6f}"
+        if x.get("_env"):   # огибающая приглушения на всю длину ролика: умножить
+            inputs += ["-i", x["_env"]]
+            chain += f",atrim=0:{T:.6f}[p{i}];[{inputs.count('-i') - 1}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[e{i}];[p{i}][e{i}]amultiply"
         if x.get("duck"):
             k = ducked.index(i - 1)
             chain += f"[m{i}];[m{i}][sc{k}]sidechaincompress=threshold=0.02:ratio=8:attack=30:release=400:makeup=1"
@@ -518,6 +549,9 @@ def mix_sounds(voice, sounds, T, out_wav):
     fc = ";".join(parts) + ";" + "".join(mix) + f"amix=inputs={len(mix)}:normalize=0:duration=first,atrim=0:{T:.6f},alimiter=limit=0.97:level=false[a]"
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", fc, "-map", "[a]",
                     "-c:a", "pcm_s24le", "-ar", "48000", str(out_wav)], check=True)
+    for x in sounds:
+        if x.get("_env"):
+            Path(x["_env"]).unlink(missing_ok=True)
 
 
 def output_size(project, info):
