@@ -430,8 +430,13 @@ def build_audio(project, out_wav):
     joined = Path(out_wav).with_suffix(".joined.wav")
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", fc, "-map", "[a]",
                     "-c:a", "pcm_f32le", "-ar", "48000", str(joined)], check=True)
-    a = project.get("audio") or {}
+    a = dict(project.get("audio") or {})
     ap = audio_params(a)
+    if a.get("dfn") and ap["denoise"] > 0:   # пресет «Монтаж»: шумодав DeepFilterNet, если он есть у сборщика (иначе afftdn с пометкой)
+        if deep_filter(joined):
+            a["denoise"] = 0; ap["denoise"] = 0
+        else:
+            print("шумодав: DeepFilterNet у сборщика нет — работает обычный (afftdn)", file=sys.stderr)
     nf = noise_floor(joined) if (ap["denoise"] or ap["leveler"]) else -60.0
     sounds = [x for x in project.get("sounds") or [] if x.get("file") and Path(x["file"]).exists()]
     for o in project.get("overlays") or []:   # звук видео-наложения (app «Наложение» → «Звук этого видео»): как звук на дорожке
@@ -491,6 +496,27 @@ def duck_gain(spans, n, sr, db=-12.0, att=0.08, rel=0.35):
         tt = t[lo:hi]
         a[lo:hi] = np.maximum(a[lo:hi], np.minimum(np.clip((tt - (s0 - att)) / att, 0, 1), np.clip((e0 + rel - tt) / rel, 0, 1)))
     return 1 - (1 - 10 ** (db / 20)) * a
+
+
+def deep_filter(wav):
+    """Шумодав DeepFilterNet (нейросеть, держит голос лучше afftdn): программа deepFilter, если поставлена. True — получилось."""
+    import shutil, tempfile
+    exe = shutil.which("deepFilter")
+    if not exe:
+        return False
+    out = Path(tempfile.mkdtemp())
+    try:
+        subprocess.run([exe, "-o", str(out), str(wav)], check=True, capture_output=True, timeout=1800)
+        got = next(out.glob("*.wav"), None)
+        if not got:
+            return False
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(got), "-c:a", "pcm_f32le", "-ar", "48000", str(wav)], check=True)
+        return True
+    except Exception as e:
+        print("шумодав DeepFilterNet не сработал:", type(e).__name__, file=sys.stderr)
+        return False
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
 
 
 def mix_sounds(voice, sounds, T, out_wav, speech=None):

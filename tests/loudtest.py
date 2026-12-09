@@ -17,5 +17,15 @@ for name, src, gain in [("тихий", "sine=f=220:d=6", -30), ("громкий"
     render.finalize_loudness(w, -14.0, -1.0)
     I, tp = render.loudness(w)
     ok(abs(I + 14) <= 0.5 and tp <= -1.0, f"{name}: {I:.1f} LUFS, пик {tp:.2f} dBTP")
+# пресет «Монтаж» (dfn): без DeepFilterNet — обычный шумодав и пометка; итог всего микса −14 LUFS
+import contextlib, io
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=64x64:d=4", "-f", "lavfi", "-i", "sine=f=300:d=4", "-f", "lavfi", "-i", "anoisesrc=d=4:a=0.05",
+                "-filter_complex", "[1][2]amix=inputs=2:normalize=0[a]", "-map", "0:v", "-map", "[a]", "-shortest", "-c:v", "libx264", "-c:a", "aac", str(d / "c.mp4")], check=True)
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    render.build_audio({"clips": {"a": {"file": str(d / "c.mp4")}}, "timeline": [{"clip": "a", "in": 0, "out": 4}],
+                        "audio": {"volume": 1, "rumble": 0.6, "denoise": 0.5, "comp": 0.6, "lufs": -14, "dfn": True, "preset": "montage"}}, d / "m.wav")
+I, tp = render.loudness(d / "m.wav")
+ok(abs(I + 14) <= 0.6 and tp <= -1.0 and ("DeepFilterNet" in err.getvalue() or __import__("shutil").which("deepFilter")), f"пресет «Монтаж»: {I:.1f} LUFS, пик {tp:.2f} dBTP, пометка о шумодаве")
 print("громкость: ошибок " + str(bad) if bad else "громкость: всё верно")
 sys.exit(1 if bad else 0)

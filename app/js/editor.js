@@ -2939,6 +2939,8 @@ export async function openEditor(P, onExit) {
   let curveHook = null;
   // обработка голоса: та же цепочка, что в «Студии 10 бит» (render.py audio_chain); слышна в готовом видео
   const VOICE_ON = { rumble: 0.5, denoise: 0.35, deess: 0.3, mud: 0.35, pres: 0.4, air: 0.2, comp: 0.5, leveler: 0.5, lufs: -14 };
+  // пресеты голоса: «Мягко» — прежнее «Улучшить голос»; «Монтаж» — как у чата «Монтаж»: чистка сильнее, ровнее, нейросетевой шумодав у сборщика (dfn)
+  const VOICE_PRESETS = [["soft", "Мягко", VOICE_ON], ["montage", "Монтаж", { rumble: 0.6, denoise: 0.5, deess: 0.4, mud: 0.4, pres: 0.5, air: 0.25, comp: 0.6, leveler: 0.6, lufs: -14, dfn: true }]];
   const VOICE = [["rumble", "Убрать гул и низкий шум"], ["denoise", "Убрать шум (фон, вентилятор)"], ["deess", "Смягчить «с» и «ш»"], ["mud", "Убрать бубнение"],
     ["body", "Плотность голоса", -1], ["pres", "Разборчивость", -1], ["air", "Воздух, звонкость", -1], ["comp", "Ровнее по громкости"], ["leveler", "Подтянуть тихие фразы"]];
   let voiceOpen = false;
@@ -2947,6 +2949,7 @@ export async function openEditor(P, onExit) {
     const ch = (fn) => { begin(); fn(); renderPanel(); save(); };
     return [
       h("div.row-btns", {}, h("button.btn.sm" + (on ? ".primary" : ""), { onclick: () => ch(() => { P.voice = on ? {} : { ...VOICE_ON }; }) }, on ? "Голос улучшен ✓" : "Улучшить голос"),
+        ...VOICE_PRESETS.map(([k, n, val]) => h("button.btn.sm" + (v.preset === k ? ".primary" : ""), { "data-voice": k, onclick: () => ch(() => { P.voice = { ...val, preset: k }; }) }, n)),
         h("button.btn.sm", { onclick: () => { voiceOpen = !voiceOpen; renderPanel(); } }, voiceOpen ? "Скрыть настройку" : "Тонкая настройка")),
       voiceOpen ? [
         ...VOICE.map(([k, label, min]) => slider(label, () => P.voice[k] || 0, (x) => { P.voice[k] = x; }, { min: min ?? 0, max: 1, def: 0, show: (x) => Math.round(x * 100) })),
