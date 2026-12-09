@@ -67,6 +67,22 @@ async function run(label, viewport, scale) {
     ok(mean < 1.5 && share < 0.004, `сборщик = превью в ${t} с: среднее ${mean.toFixed(2)}/255, сильно отличаются ${(share * 100).toFixed(2)} % (${w}×${h})`);
     fs.rmSync(dir, { recursive: true });
   }
+  // 1.7: элемент на слове — режем начало клипа и ускоряем: и превью, и задание сборщика едут за словом
+  const k = await ed(() => window.__ed.P.clips[0].media);
+  const hasW = await ed((k) => { const P = window.__ed.P; P.words ||= {}; P.words[k] ||= Array.from({ length: 14 }, (_, i) => ({ text: "слово" + i, start: 0.3 + i * 0.5, end: 0.7 + i * 0.5 })); return P.words[k].length; }, k);   // слова, как после «Создать субтитры»
+  if (hasW) {
+    const w5 = await ed((k) => window.__ed.P.words[k][8], k);   // девятое слово (≈ 4,3 с исходника)
+    await ed(([sc, w]) => { const P = window.__ed.P; P.scene = sc; }, [{ v: 1, elements: [{ id: "w", kind: "shape", life: { from: { w: [k, w5.start] }, to: { w: [k, w5.start], edge: "end", d: 0.5 } }, box: { x: 0.5, y: 0.5, w: 0.4, h: 0.2 }, style: { fill: "#00ff00" } }], anims: [] }, w5]);
+    const at = () => ed(() => window.__ed.job().scene.elements[0].life.from.t), seen = async (t) => { await ed((t) => window.__ed.seek(t), t); await page.waitForTimeout(250); const p = await pix(0.5, 0.5); return p[1] > 200 && p[0] < 60; };
+    const t0 = await at();
+    ok(Math.abs(t0 - w5.start) < 0.02 && await seen(t0 + 0.1) && !(await seen(t0 - 0.3)), `элемент появляется на слове (${t0} с)`);
+    await ed(() => { const c = window.__ed.P.clips[0]; c.in += 2; window.__ed.layout(); });
+    const t1 = await at();
+    ok(Math.abs(t1 - (t0 - 2)) < 0.02 && await seen(t1 + 0.1) && !(await seen(t1 - 0.3)), `вырезали 2 с в начале — элемент на 2 с раньше (${t1} с) и в превью, и в задании`);
+    await ed(() => { window.__ed.P.clips[0].speed = 2; window.__ed.layout(); });
+    const t2 = await at();
+    ok(Math.abs(t2 - t1 / 2) < 0.02 && await seen(t2 + 0.05), `ускорили клип ×2 — элемент на слове (${t2} с)`);
+  } else ok(false, "в подставном проекте нет слов");
   ok(!errors.length, "без ошибок " + errors.join("; "));
   await ctx.close();
 }
