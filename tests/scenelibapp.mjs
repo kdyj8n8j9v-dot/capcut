@@ -1,7 +1,7 @@
 // Библиотека приёмов в приложении: меню «Графика» с живыми плитками, вставка в месте линии с привязкой к слову,
 // поля приёма в «Свойствах». Запуск: node tests/scenelibapp.mjs (сервер tests/serve.py 8765)
 import fs from "fs";
-import { browser, openApp } from "./sceneapp.mjs";
+import { browser, openApp, parity } from "./sceneapp.mjs";
 let failed = 0;
 const ok = (c, name) => { console.log((c ? "  ✓ " : "  ✗ ") + name); if (!c) failed++; };
 const br = await browser();
@@ -34,6 +34,18 @@ async function run(label, viewport, scale) {
   const t1 = await ed(() => window.__ed.job().scene.elements[0].life.from.t);
   ok(Math.abs(t1 - 1.4) < 0.05, "вырезали 1 с в начале — приём на 1 с раньше (" + t1 + ")");
   await ed(() => { const c = window.__ed.P.clips[0]; c.in -= 1; window.__ed.layout(); });
+  // все встроенные приёмы сразу (каждый — в свои 3 с по очереди): превью = сборщик
+  await ed((lib) => { const P = window.__ed.P; P.scene = { v: 1, elements: [], anims: [] }; window.__ed.layout(); }, null);
+  for (const [i, id] of ["card-shine", "card-blinds", "ring-word", "checklist", "plate", "blur-title", "arrow"].entries()) {
+    await ed(([i]) => window.__ed.seek(0.02 + i * 1.1), [i]);
+    await page.locator("nav.tools:not([hidden]) [data-tool=scene], nav.ctxbar:not([hidden]) [data-tool=back]").first().click(); await page.waitForTimeout(100);
+    if (!(await page.locator(".panel .sc-lib").count())) { await page.locator("nav.tools:not([hidden]) [data-tool=scene]").click(); await page.waitForTimeout(150); }
+    await page.locator(`.panel [data-comp="${id}"]`).click(); await page.waitForTimeout(100);
+  }
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click();
+  for (const t of [1.5, 3.3, 6.6]) { const r = await parity(ed, t); ok(r.mean < 1.5 && r.share < 0.008, `приёмы: сборщик = превью в ${t} с — ${r.mean.toFixed(2)}/255, ${(r.share * 100).toFixed(2)} % (${r.w}×${r.h})`); }
+  await ed(() => window.__ed.seek(3.3)); await page.waitForTimeout(300);
+  await page.screenshot({ path: `tests/shots/scene-comps-${label}.png` });
   ok(!errors.length, "без ошибок " + errors.join("; "));
   await ctx.close();
 }

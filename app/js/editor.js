@@ -1328,12 +1328,13 @@ export async function openEditor(P, onExit) {
   function spanRow(row, list, getSel, setSel, cls, label, pn) {
     let drag = null;
     const layoutRow = () => {
-      row.style.width = total() * pps + "px"; row.hidden = !list().length;
+      const items = list();   // один раз: у графики это новые объекты-полоски при каждом вызове
+      row.style.width = total() * pps + "px"; row.hidden = !items.length;
       // одновременные объекты — каждый в своём ряду (не налезают друг на друга)
       const lanes = [], laneOf = new Map();
-      for (const c of [...list()].sort((a, b) => a.start - b.start)) { let k = lanes.findIndex((e) => e <= c.start + 0.001); if (k < 0) { k = lanes.length; lanes.push(0); } lanes[k] = c.end; laneOf.set(c, k); }
+      for (const c of [...items].sort((a, b) => a.start - b.start)) { let k = lanes.findIndex((e) => e <= c.start + 0.001); if (k < 0) { k = lanes.length; lanes.push(0); } lanes[k] = c.end; laneOf.set(c, k); }
       row.style.height = Math.max(1, lanes.length) * 28 - 4 + "px";
-      row.replaceChildren(...list().map((c) => h("div." + cls + (c.id === getSel() ? ".sel" : ""), { "data-id": c.id, style: { left: c.start * pps + "px", top: (laneOf.get(c) || 0) * 28 + "px", width: Math.max(8, (c.end - c.start) * pps - 2) + "px" } },
+      row.replaceChildren(...items.map((c) => h("div." + cls + (c.id === getSel() ? ".sel" : ""), { "data-id": c.id, style: { left: c.start * pps + "px", top: (laneOf.get(c) || 0) * 28 + "px", width: Math.max(8, (c.end - c.start) * pps - 2) + "px" } },
         h("span", {}, label(c)), h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }), ...(c.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })))));
       autoTl(); reveal(row.querySelector("." + cls + ".sel"));
     };

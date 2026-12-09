@@ -503,7 +503,7 @@ export function lifeBars(P, total) {
   const sc = P.scene, res = resolveScene(P), out = [];
   for (const el of (sc && sc.elements) || []) {
     const r = res.els.get(el.id);
-    if (!r || r.from == null || r.to == null || (el.parent && !el.life)) continue;   // ребёнок без своего времени живёт с группой
+    if (!r || r.from == null || r.to == null || el.parent) continue;   // на дорожке — только корни; дети живут внутри группы (их время — в панели)
     const bar = { id: el.id, el };
     Object.defineProperties(bar, {
       start: { get: () => resolveScene(P).els.get(el.id).from, set(v) { const f = resolveScene(P).els.get(el.id).from; el.life = { ...(el.life || {}), from: shiftAt((el.life && el.life.from) || { t: 0 }, v - f) }; } },
