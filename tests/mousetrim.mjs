@@ -425,6 +425,13 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   await page.unroute("https://api.groq.com/**");
 }
 await page.click(".panel-head >> text=Готово").catch(() => {});
+// звук видео-наложения: новое видео поверх — со звуком 100 %, ползунок в панели, уходит сборщику
+{ await page.click(".panel-head >> text=Готово").catch(() => {});
+  await ed(() => { const P = window.__ed.P, m = P.clips[0].media; window.__ed.addOverlayVideo({ key: m, name: "поверх", dur: 2, w: 1080, h: 1920 }); });
+  await page.waitForTimeout(300);
+  const r = await ed(() => { const o = window.__ed.P.overlays.at(-1), j = window.__ed.job().overlays?.at(-1); return { vol: o.volume, txt: document.body.textContent.includes("Звук этого видео"), jv: j?.volume }; });
+  await page.screenshot({ path: "tests/shots/mouse-ovsound.png" });
+  ok(r.vol === 1 && r.txt && r.jv === 1, "видео-наложение со звуком: громкость в панели и в задании " + JSON.stringify(r)); }
 // курсор «⟷» на краю
 const cur = await ed(() => getComputedStyle(document.querySelector(".clip .grip.r")).cursor);
 ok(cur === "ew-resize", "на краю курсор «⟷»");

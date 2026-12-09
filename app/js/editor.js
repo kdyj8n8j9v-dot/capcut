@@ -628,7 +628,7 @@ export async function openEditor(P, onExit) {
     if (rec && fastOn(rec)) { rec.unlocked = rec.aUnlocked = true; rec.v.pause(); startFast(rec, loc.clip, loc.local); }
     else if (rec && (loc.clip.freeze != null || loc.clip.reverse)) { rec.unlocked = true; rec.v.pause(); }   // стоп-кадр и обратный ход: видео не играет, кадр ставится по часам
     else if (rec) { rec.unlocked = true; rec.vt = undefined; rec.v.__mt = null; rec.rateT = 0; setRate(rec.v, rateAt(loc.clip, loc.local)); rec.v.play().catch(() => {}); }
-    for (const [id, r] of ovVids) if (!r.unlocked) { r.unlocked = true; const p = r.v.play(); p && p.then(() => syncOv()).catch(() => {}); }
+    for (const [id, r] of ovVids) if (!r.unlocked) { r.unlocked = true; const o = P.overlays.find((x) => x.id === id); if (o && (o.volume ?? 0) > 0) r.v.muted = false; const p = r.v.play(); p && p.then(() => syncOv()).catch(() => {}); }
     for (const a of sndEls.values()) if (a.el && !a.unlocked) { a.unlocked = true; const p = a.el.play(); p && p.then(() => syncSnd()).catch(() => {}); }
     syncOv(); syncSnd();
     syncBar(); requestAnimationFrame(tick);
@@ -867,6 +867,9 @@ export async function openEditor(P, onExit) {
       } catch { ovImgs.delete(o.image); }
     }
   }
+  // звук видео-наложения: громкость и плавные края (как у сборщика, render.py build_audio → mix_sounds)
+  const ovGain = (o) => { const v = o.volume ?? 0; if (v <= 0) return 0; const a = t - o.start, b = o.end - t, fi = o.fadeIn || 0, fo = o.fadeOut || 0;
+    return v * (fi > 0 ? Math.min(1, a / fi) : 1) * (fo > 0 ? Math.min(1, b / fo) : 1); };
   // видео-наложения идут вместе с основным: на паузе стоят на нужном кадре, при воспроизведении — играют
   function syncOv() {
     for (const o of P.overlays) {
@@ -874,6 +877,10 @@ export async function openEditor(P, onExit) {
       const r = ovVids.get(o.id); if (!r || !r.ok) continue;
       const on = t >= o.start && t < o.end, want = (o.from || 0) + (t - o.start);
       if (!on) { if (!r.v.paused) r.v.pause(); continue; }
+      // muted меняется только вместе с громкостью (на iPad включать звук можно лишь после касания), края — через volume
+      const mute = !((o.volume ?? 0) > 0) || hiddenT("ov");
+      if (r.v.muted !== mute) r.v.muted = mute;
+      if (!mute) r.v.volume = clamp(ovGain(o), 0, 1);
       if (playing) { if (r.v.paused) { r.v.currentTime = want; r.v.play().catch(() => {}); } else if (Math.abs(r.v.currentTime - want) > 0.25) r.v.currentTime = want; }
       else { if (!r.v.paused) r.v.pause(); if (Math.abs(r.v.currentTime - want) > 0.02) r.v.currentTime = want; }
     }
@@ -896,7 +903,7 @@ export async function openEditor(P, onExit) {
   function addOverlayVideo(rec) {
     begin(); pause();
     P.media[rec.key] = { name: rec.name, dur: rec.dur, w: rec.w, h: rec.h };
-    placeOverlay({ id: uid(), kind: "video", media: rec.key, from: 0, start: 0, end: rec.dur, ...OV_DEFAULT, scale: 0.5, radius: 0.15 });
+    placeOverlay({ id: uid(), kind: "video", media: rec.key, from: 0, start: 0, end: rec.dur, ...OV_DEFAULT, scale: 0.5, radius: 0.15, volume: 1 });
   }
   function removeOverlay() { begin(); P.overlays = P.overlays.filter((o) => o.id !== ovSel); const r = ovVids.get(ovSel); if (r && r.v) { r.v.src = ""; r.v.remove(); } ovVids.delete(ovSel); ovSel = null; layoutOvs(); draw(); renderPanel(); syncBar(); save(); }
   const ovName = (o) => (o.kind === "shape" ? (SHAPES.find(([k]) => k === (o.shape || SHAPE_DEFAULT.shape)) || [, "Фигура"])[1] : o.kind === "video" ? P.media[o.media]?.name : P.images[o.image]?.name) || "Наложение";
@@ -2639,6 +2646,11 @@ export async function openEditor(P, onExit) {
         h("div.seg", {}, h("button", { onclick: () => ch(() => Object.assign(o, { x: 0.5, y: 0.5, scale: Math.round(cover * 100) / 100, rot: 0 })) }, "На весь кадр"),
           h("button", { onclick: () => ch(() => Object.assign(o, { x: 0.5, y: 0.5 })) }, "По центру")),
         osl("Размер", "scale", 0.05, 2.5, pct), osl("Прозрачность", "opacity", 0, 1, pct),
+        ...(o.kind === "video" ? [h("div.sl-top", {}, "Звук этого видео"),
+          slider("Громкость", () => o.volume ?? 0, (v) => { o.volume = v; syncOv(); }, { min: 0, max: 2, def: 1, show: pct }),
+          ...((o.volume ?? 0) > 0 ? [slider("Плавное начало", () => o.fadeIn ?? 0, (v) => { o.fadeIn = v; }, { min: 0, max: Math.min(5, o.end - o.start), def: 0, show: sec }),
+            slider("Плавный конец", () => o.fadeOut ?? 0, (v) => { o.fadeOut = v; }, { min: 0, max: Math.min(5, o.end - o.start), def: 0, show: sec })]
+            : [h("p.hint", {}, "Сейчас без звука. Поднимите громкость — звук наложения смешается со звуком ролика и уйдёт в готовое видео.")])] : []),
         ...(o.kind === "shape" ? [] : [h("div.sl-top", {}, "Хромакей (убрать зелёный или синий фон)"),
           h("div.seg", {}, [["", "Нет"], ["#00d000", "Зелёный"], ["#0050ff", "Синий"]].map(([c, n]) => h("button" + ((o.chroma ? o.chroma.color : "") === c ? ".on" : ""), { "data-chroma": c || "off", onclick: () => ch(() => { if (!c) delete o.chroma; else o.chroma = { ...CHROMA_DEFAULT, ...(o.chroma || {}), color: c }; }) }, n)),
             h("input", { type: "color", value: o.chroma?.color || "#00d000", "aria-label": "Свой цвет фона", oninput: (e) => { begin(); o.chroma = { ...CHROMA_DEFAULT, ...(o.chroma || {}), color: e.target.value }; draw(); save(); } })),

@@ -433,6 +433,12 @@ def build_audio(project, out_wav):
     ap = audio_params(a)
     nf = noise_floor(joined) if (ap["denoise"] or ap["leveler"]) else -60.0
     sounds = [x for x in project.get("sounds") or [] if x.get("file") and Path(x["file"]).exists()]
+    for o in project.get("overlays") or []:   # звук видео-наложения (app «Наложение» → «Звук этого видео»): как звук на дорожке
+        if o.get("kind") == "video" and float(o.get("volume") or 0) > 0 and o.get("clip") in clips:
+            path = clip_path(clips[o["clip"]])
+            if path.exists() and has_audio(path):
+                sounds.append({"file": str(path), "from": float(o.get("from") or 0), "start": float(o["start"]), "end": float(o["end"]),
+                               "volume": float(o["volume"]), "fadeIn": o.get("fadeIn") or 0, "fadeOut": o.get("fadeOut") or 0})
     voice = Path(out_wav).with_suffix(".voice.wav") if sounds else Path(out_wav)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(joined), "-af", audio_chain(a, total_len(segs), nf),
                     "-c:a", "pcm_s24le", "-ar", "48000", str(voice)], check=True)

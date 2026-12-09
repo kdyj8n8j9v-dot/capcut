@@ -136,6 +136,7 @@ emColor, in, inDur, inEase, inDist, out, outDur, outEase, loop, wordIn, wordInDu
 - `overlays[].behind: true` — **«за человеком»**: наложение под человеком из кадра (маска — `worker/person.py`, нейросеть RVM;
   файлы «.studio/<имя>.person.pm» и «.person.lo.pm»; приложение само просит сборщик посчитать её для нужных мест).
 - `overlays[].ring` (толщина обводки, доля меньшей стороны), `ringColor`, `shadow` (0…1) — обводка по краю маски/скругления и тень.
+- `overlays[].volume` (0…2; нет — без звука, новые видео — 1), `fadeIn`/`fadeOut` (с) — **звук видео-наложения**: сборщик смешивает его, как звук дорожки (render.py build_audio → mix_sounds).
 - `overlays[].mask.keys`: [{ t, x, y, w, h, curve? }] — маска во времени (t — от начала наложения).
 - `clouds[].keys`: [{ t, x, y, w, h, a, curve? }] — облако переезжает и меняет размер.
 - `sounds[].keys`: [{ t, volume, curve? }] — громкость по ключам (t — от начала звука).
