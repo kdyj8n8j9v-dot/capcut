@@ -120,3 +120,182 @@ export function easeFn(name) {
   easeCache.set(key, f);
   return f;
 }
+
+// ── Рисование ──
+// Единицы: box.x, box.w — доли ширины кадра, box.y, box.h — доли высоты; размеры шрифта, скругления, обводки, тени,
+// размытия — доли ширины кадра (как size у субтитров). rot — градусы. У ребёнка группы box — от левого верхнего угла группы.
+// Свойства элемента «плоские»: box и style сливаются с x/y/scale/sx/sy/rot/opacity/blur/clip — их и меняют анимации (1.4).
+export const EL_BASE = { x: 0.5, y: 0.5, w: 0, h: 0, ax: 0.5, ay: 0.5, scale: 1, sx: 1, sy: 1, rot: 0, opacity: 1, blur: 0 };
+export const STYLE_DEFAULT = {
+  text: { text: "", font: "Montserrat", size: 0.06, color: "#ffffff", align: "center", valign: "middle", lh: 1.15, ls: 0, stroke: 0, strokeColor: "#000000", italic: false },
+  shape: { shape: "rect", fill: "#ffffff", stroke: 0, strokeColor: "#000000", radius: 0 },
+  image: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0 },
+  video: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0 },
+  group: {},
+};
+// shadow: { x, y, blur, color } — доли ширины кадра; clip: { l, t, r, b } — срез с каждой стороны, доли своего box
+export function baseProps(el) {
+  return { ...EL_BASE, ...(STYLE_DEFAULT[el.kind] || {}), ...(el.box || {}), ...(el.style || {}), clip: { l: 0, t: 0, r: 0, b: 0, ...((el.style && el.style.clip) || {}) } };
+}
+
+// матрицы 2D: [a, b, c, d, e, f] как у canvas setTransform
+const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+const apply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+const ID = [1, 0, 0, 1, 0, 0];
+
+// дерево сцены (дети по parent, порядок — как в elements): кэш на объект сцены
+const treeCache = new WeakMap();
+function treeOf(sc) {
+  let t = treeCache.get(sc);
+  if (t && t.n === sc.elements.length) return t;
+  const kids = new Map(), roots = [], ids = new Set(sc.elements.map((e) => e.id));
+  for (const e of sc.elements) { if (e.parent && ids.has(e.parent)) { if (!kids.has(e.parent)) kids.set(e.parent, []); kids.get(e.parent).push(e); } else roots.push(e); }
+  t = { n: sc.elements.length, kids, roots };
+  treeCache.set(sc, t);
+  return t;
+}
+
+// размеры элемента в пикселях кадра и его собственная матрица (от точки опоры)
+function geom(p, W, H, parentM) {
+  const w = p.w * W, h = p.h * H, r = (p.rot * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r), kx = p.scale * p.sx, ky = p.scale * p.sy;
+  const m = mul(parentM, [c * kx, s * kx, -s * ky, c * ky, p.x * W, p.y * H]);
+  return { w, h, m, x0: -p.ax * w, y0: -p.ay * h };   // x0, y0 — левый верхний угол box в своих координатах
+}
+
+// ─ текст: строки по ширине box (или по \n), буквы с разрядкой ls (доля размера) рисуются по одной — одинаково в Safari и node
+function textLayout(ctx, p, W, wMax) {
+  const px = p.size * W, font = `${p.italic ? "italic " : ""}${px}px "${p.font}", sans-serif`;
+  ctx.font = font;
+  const sp = (p.ls || 0) * px, width = (s) => ctx.measureText(s).width + sp * Math.max(0, [...s].length - 1);
+  const rows = [];
+  for (const para of String(p.text ?? "").split("\n")) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (!words.length) { rows.push(""); continue; }
+    let cur = words[0];
+    for (const w of words.slice(1)) { const nx = cur + " " + w; if (wMax > 0 && width(nx) > wMax) { rows.push(cur); cur = w; } else cur = nx; }
+    rows.push(cur);
+  }
+  return { font, px, sp, rows, widths: rows.map(width), lineH: px * p.lh };
+}
+function drawText(ctx, p, g, W) {
+  const L = textLayout(ctx, p, W, g.w), total = L.lineH * L.rows.length;
+  const top = p.valign === "top" ? g.y0 : p.valign === "bottom" ? g.y0 + g.h - total : g.y0 + (g.h - total) / 2;
+  ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.lineJoin = "round";
+  L.rows.forEach((row, i) => {
+    const rw = L.widths[i], y = top + L.lineH * (i + 0.5);
+    let x = p.align === "left" ? g.x0 : p.align === "right" ? g.x0 + g.w - rw : g.x0 + (g.w - rw) / 2;
+    const run = (fn) => { if (!L.sp) { fn(row, x); return; } let xx = x; for (const ch of row) { fn(ch, xx); xx += ctx.measureText(ch).width + L.sp; } };
+    if (p.stroke > 0) { ctx.lineWidth = p.stroke * W * 2; ctx.strokeStyle = p.strokeColor; run((s, xx) => ctx.strokeText(s, xx, y)); ctx.shadowColor = "transparent"; }
+    ctx.fillStyle = paint(ctx, p.color, g); run((s, xx) => ctx.fillText(s, xx, y));
+  });
+}
+// заливка: цвет или градиент { type: "linear"|"radial", angle (градусы), stops: [[0, "#fff"], [1, "#000"]] } по box
+function paint(ctx, f, g) {
+  if (!f || typeof f === "string") return f || "transparent";
+  const cx = g.x0 + g.w / 2, cy = g.y0 + g.h / 2;
+  let gr;
+  if (f.type === "radial") gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(g.w, g.h) / 2);
+  else { const a = ((f.angle ?? 180) - 90) * Math.PI / 180, dx = Math.cos(a), dy = Math.sin(a), r = (Math.abs(g.w * dx) + Math.abs(g.h * dy)) / 2; gr = ctx.createLinearGradient(cx - dx * r, cy - dy * r, cx + dx * r, cy + dy * r); }
+  for (const [o, c] of f.stops || []) gr.addColorStop(Math.min(1, Math.max(0, o)), c);
+  return gr;
+}
+function roundRect(ctx, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function drawShape(ctx, p, g, W) {
+  ctx.beginPath();
+  if (p.shape === "ellipse") ctx.ellipse(g.x0 + g.w / 2, g.y0 + g.h / 2, Math.abs(g.w) / 2, Math.abs(g.h) / 2, 0, 0, Math.PI * 2);
+  else if (p.shape === "line") { ctx.moveTo(g.x0, g.y0 + g.h / 2); ctx.lineTo(g.x0 + g.w, g.y0 + g.h / 2); }
+  else roundRect(ctx, g.x0, g.y0, g.w, g.h, p.radius * W);
+  if (p.shape !== "line" && p.fill) { ctx.fillStyle = paint(ctx, p.fill, g); ctx.fill(); ctx.shadowColor = "transparent"; }
+  if (p.stroke > 0) { ctx.lineWidth = p.stroke * W; ctx.strokeStyle = p.strokeColor; ctx.lineCap = "round"; ctx.stroke(); }
+}
+// картинка/кадр видео в рамке box: fit cover/contain/fill, внутри рамки — свой наезд iscale и сдвиг ix, iy (доли рамки)
+function drawImage(ctx, p, g, W, src) {
+  if (!src) return;
+  const iw = src.width || src.videoWidth, ih = src.height || src.videoHeight;
+  if (!iw || !ih) return;
+  ctx.save();
+  roundRect(ctx, g.x0, g.y0, g.w, g.h, p.radius * W); ctx.clip();
+  let k = p.fit === "contain" ? Math.min(g.w / iw, g.h / ih) : Math.max(g.w / iw, g.h / ih), dw = iw * k, dh = ih * k;
+  if (p.fit === "fill") { dw = g.w; dh = g.h; }
+  dw *= p.iscale; dh *= p.iscale;
+  ctx.drawImage(src, g.x0 + (g.w - dw) / 2 + p.ix * g.w, g.y0 + (g.h - dh) / 2 + p.iy * g.h, dw, dh);
+  ctx.restore();
+}
+
+// Размытие слоя: три прохода «ящиком» ≈ гаусс σ (как CSS blur(σ)), по предумноженной альфе — одинаково везде (свой код, не ctx.filter)
+export function boxBlur(data, w, h, sigma) {
+  if (sigma < 0.3) return;
+  const r = Math.max(1, Math.round((Math.sqrt(12 * sigma * sigma / 3 + 1) - 1) / 2)), n = w * h;
+  const ch = [new Float32Array(n), new Float32Array(n), new Float32Array(n), new Float32Array(n)], tmp = new Float32Array(Math.max(w, h));
+  for (let i = 0; i < n; i++) { const a = data[i * 4 + 3] / 255; ch[0][i] = data[i * 4] * a; ch[1][i] = data[i * 4 + 1] * a; ch[2][i] = data[i * 4 + 2] * a; ch[3][i] = data[i * 4 + 3]; }
+  const pass = (A, len, cnt, step, stride) => {
+    for (let k = 0; k < cnt; k++) {
+      const o = k * stride; let s = 0;
+      for (let j = -r; j <= r; j++) s += A[o + Math.min(len - 1, Math.max(0, j)) * step];
+      for (let j = 0; j < len; j++) { tmp[j] = s / (2 * r + 1); s += A[o + Math.min(len - 1, j + r + 1) * step] - A[o + Math.max(0, j - r) * step]; }
+      for (let j = 0; j < len; j++) A[o + j * step] = tmp[j];
+    }
+  };
+  for (const A of ch) for (let it = 0; it < 3; it++) { pass(A, w, h, 1, w); pass(A, h, w, w, 1); }
+  for (let i = 0; i < n; i++) { const a = ch[3][i]; data[i * 4 + 3] = a; const k = a > 0 ? 255 / a : 0; data[i * 4] = ch[0][i] * k; data[i * 4 + 1] = ch[1][i] * k; data[i * 4 + 2] = ch[2][i] * k; }
+}
+
+// Рисует сцену в момент t (секунды ролика) на ctx W×H.
+// env: { res — resolveScene(P) (пересчитывать при правке монтажа), img(key) — картинка или кадр видео,
+//        mk(w, h) — новый холст (OffscreenCanvas / createCanvas) для размытия и прозрачности групп, props(el, p, t) — анимации (1.4) }
+export function drawScene(ctx, W, H, t, P, env) {
+  const sc = P.scene;
+  if (!sc || !sc.elements || !sc.elements.length) return;
+  const res = env.res || resolveScene(P), tree = treeOf(sc);
+  const live = (el) => { const r = res.els.get(el.id); return r && r.from != null && r.to != null && t >= r.from && t < r.to; };
+  const propsOf = (el) => (env.props ? env.props(el, baseProps(el), t, res) : baseProps(el));
+  // границы элемента с детьми на кадре (для слоя размытия)
+  const bounds = (el, p, M, acc) => {
+    const g = geom(p, W, H, M), pad = Math.max(p.stroke || 0, 0) * W + (p.shadow ? (Math.abs(p.shadow.x || 0) + Math.abs(p.shadow.y || 0) + 2 * (p.shadow.blur || 0)) * W : 0) + (p.size && el.kind === "text" ? p.size * W : 0);
+    for (const [x, y] of [[g.x0 - pad, g.y0 - pad], [g.x0 + g.w + pad, g.y0 - pad], [g.x0 - pad, g.y0 + g.h + pad], [g.x0 + g.w + pad, g.y0 + g.h + pad]]) { const [X, Y] = apply(g.m, x, y); acc[0] = Math.min(acc[0], X); acc[1] = Math.min(acc[1], Y); acc[2] = Math.max(acc[2], X); acc[3] = Math.max(acc[3], Y); }
+    const cm = mul(g.m, [1, 0, 0, 1, g.x0, g.y0]);
+    for (const k of tree.kids.get(el.id) || []) if (live(k)) bounds(k, propsOf(k), cm, acc);
+    return acc;
+  };
+  const drawEl = (cx, el, M, alpha, layer) => {
+    const p = propsOf(el), a = alpha * Math.max(0, Math.min(1, p.opacity));
+    if (a <= 0.001 || p.scale === 0) return;
+    const kids = (tree.kids.get(el.id) || []).filter(live);
+    // размытие (и прозрачность группы из нескольких детей) — через отдельный слой
+    if (!layer && (p.blur > 0 || (el.kind === "group" && a < 1 && kids.length > 1))) {
+      const b = bounds(el, p, M, [Infinity, Infinity, -Infinity, -Infinity]), sig = p.blur * W, m = Math.ceil(sig * 3);
+      const x0 = Math.max(0, Math.floor(b[0] - m)), y0 = Math.max(0, Math.floor(b[1] - m)), x1 = Math.min(W, Math.ceil(b[2] + m)), y1 = Math.min(H, Math.ceil(b[3] + m));
+      if (x1 <= x0 || y1 <= y0) return;
+      const k = sig > 6 ? Math.max(0.05, 6 / sig) : 1, lw = Math.max(1, Math.ceil((x1 - x0) * k)), lh = Math.max(1, Math.ceil((y1 - y0) * k));   // сильное размытие — в уменьшенном слое
+      const lc = env.mk(lw, lh), lx = lc.getContext("2d");
+      drawEl(lx, el, mul([k, 0, 0, k, -x0 * k, -y0 * k], M), 1, true);
+      if (sig > 0) { const d = lx.getImageData(0, 0, lw, lh); boxBlur(d.data, lw, lh, sig * k); lx.putImageData(d, 0, 0); }
+      cx.save(); cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = a; cx.imageSmoothingEnabled = true; cx.drawImage(lc, x0, y0, (lw / k), (lh / k)); cx.restore();
+      return;
+    }
+    const g = geom(p, W, H, M), da = layer ? alpha : a;   // в своём слое элемент и дети рисуются в полную силу, прозрачность — при наложении слоя
+    cx.save();
+    cx.setTransform(...g.m);
+    if (p.clip.l || p.clip.t || p.clip.r || p.clip.b) {   // срез (шторка, жалюзи): по своему box
+      cx.beginPath(); cx.rect(g.x0 + p.clip.l * g.w, g.y0 + p.clip.t * g.h, g.w * (1 - p.clip.l - p.clip.r), g.h * (1 - p.clip.t - p.clip.b)); cx.clip();
+    }
+    cx.globalAlpha = da;
+    if (p.shadow && el.kind !== "group") { cx.shadowColor = p.shadow.color || "rgba(0,0,0,0.5)"; cx.shadowBlur = (p.shadow.blur || 0) * W * 2; cx.shadowOffsetX = (p.shadow.x || 0) * W; cx.shadowOffsetY = (p.shadow.y || 0) * W; }
+    if (el.kind === "text") drawText(cx, p, g, W);
+    else if (el.kind === "shape") drawShape(cx, p, g, W);
+    else if (el.kind === "image" || el.kind === "video") drawImage(cx, p, g, W, env.img && env.img(p.src, el));
+    cx.restore();
+    if (kids.length) {
+      const cm = mul(g.m, [1, 0, 0, 1, g.x0, g.y0]);
+      if (p.clip.l || p.clip.t || p.clip.r || p.clip.b) { cx.save(); cx.setTransform(...g.m); cx.beginPath(); cx.rect(g.x0 + p.clip.l * g.w, g.y0 + p.clip.t * g.h, g.w * (1 - p.clip.l - p.clip.r), g.h * (1 - p.clip.t - p.clip.b)); cx.clip(); }
+      for (const k of kids) drawEl(cx, k, cm, da, false);
+      if (p.clip.l || p.clip.t || p.clip.r || p.clip.b) cx.restore();
+    }
+  };
+  ctx.save();
+  for (const el of tree.roots) if (live(el)) drawEl(ctx, el, ID, 1, false);
+  ctx.restore();
+}

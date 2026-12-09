@@ -12,4 +12,5 @@ python3 tests/ovaudiotest.py || r=1   # звук видео-наложений �
 node tests/masktest.mjs || r=1   # маски у сборщика: кадр клипа, градиент, картинка
 node tests/scenetest.mjs || r=1   # сцена: время от слов, клипов, меток
 node tests/easetest.mjs || r=1   # кривые сцены = GSAP
+node tests/scenedraw.mjs || r=1   # рисование сцены в node
 exit $r
