@@ -534,3 +534,5 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 .sc-text { width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 8px 10px; resize: vertical; }
 .sc-font, .sc-prop { width: 100%; font: inherit; color: inherit; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 8px 10px; }
 .seg.sc-ease, .seg.sc-presets, .seg.sc-anims { flex-wrap: wrap; }
+.sh-rot { left: 50%; top: 0; margin-top: -44px; }
+.sh-sz { left: 100%; top: 100%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 7px; cursor: nwse-resize; font-size: 15px; }

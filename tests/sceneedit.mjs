@@ -35,14 +35,14 @@ async function run(label, viewport, scale) {
   ok(near(s.x, 0.15) && near(s.f, 0.05), "отмена одним шагом");
   // ручка размера: от центра вдвое дальше
   await ed(() => window.__ed.seek(2.01)); await page.waitForTimeout(200);
-  const hz = await page.locator(".scgz .mh-sz").boundingBox(), [cx, cy] = await at(0.35, 0.4);
+  const hz = await page.locator(".scgz .sh-sz").boundingBox(), [cx, cy] = await at(0.35, 0.4);
   const hx = hz.x + hz.width / 2, hy = hz.y + hz.height / 2;
   await page.mouse.move(hx, hy); await page.mouse.down(); await page.mouse.move(cx + (hx - cx) * 1.5, cy + (hy - cy) * 1.5, { steps: 3 }); await page.mouse.move(cx + (hx - cx) * 2, cy + (hy - cy) * 2, { steps: 3 }); await page.mouse.up();
   s = await ed(() => window.__ed.P.scene.elements[1].style.scale);
   const px = await ed(() => { const c = document.querySelector("canvas.over"); return [...c.getContext("2d").getImageData(Math.round(c.width * 0.35), Math.round(c.height * 0.48), 1, 1).data]; });
   ok(near(s, 2, 0.08) && px[0] > 200 && px[2] < 60, "ручка ⤡: размер ×2 (" + s + ") — и на картинке " + px);
   // ручка поворота: на четверть оборота по часовой
-  const hr = await page.locator(".scgz .mh-rot").boundingBox(), rx = hr.x + hr.width / 2, ry = hr.y + hr.height / 2, R = Math.hypot(rx - cx, ry - cy);
+  const hr = await page.locator(".scgz .sh-rot").boundingBox(), rx = hr.x + hr.width / 2, ry = hr.y + hr.height / 2, R = Math.hypot(rx - cx, ry - cy);
   await page.mouse.move(rx, ry); await page.mouse.down(); await page.mouse.move(cx + R * 0.7, cy - R * 0.7, { steps: 3 }); await page.mouse.move(cx + R, cy, { steps: 3 }); await page.mouse.up();
   s = await ed(() => window.__ed.P.scene.elements[1].style.rot);
   ok(near(s, 90, 1), "ручка ⟳: поворот 90° (" + s + ")");

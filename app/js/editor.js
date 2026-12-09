@@ -3012,7 +3012,7 @@ export async function openEditor(P, onExit) {
   mgz.addEventListener("pointerup", mgzEnd); mgz.addEventListener("pointercancel", mgzEnd);
   // ——— графика сцены (P.scene): касание по картинке выбирает элемент (первое — группу, повторное — глубже), рамка с ручками
   // размера ⤡ и поворота ⟳; палец тянет, два пальца — размер, поворот и сдвиг сразу. Анимации едут вместе с элементом.
-  const scgz = h("div.mgz.scgz", { hidden: true }), scBox = h("div.mgz-box"), SH = { sz: h("i.mh.mh-sz", { "data-sh": "sz", title: "Размер" }, "⤡"), rot: h("i.mh.mh-rot", { "data-sh": "rot", title: "Поворот" }, "⟳") };
+  const scgz = h("div.mgz.scgz", { hidden: true }), scBox = h("div.mgz-box"), SH = { sz: h("i.mh.sh-sz", { "data-sh": "sz", title: "Размер" }, "⤡"), rot: h("i.mh.sh-rot", { "data-sh": "rot", title: "Поворот" }, "⟳") };
   scBox.append(h("div.mgz-shape"), SH.sz, SH.rot); scgz.append(scBox); view.append(scgz);
   const scGeo = () => { const r = canvas.getBoundingClientRect(); return { r, geo: sceneGeo(P, r.width, r.height, t, sceneEnv().res) }; };
   const SC_BUSY = new Set(["frame", "stab", "mask", "text", "overlay", "cloud", "subs"]);
