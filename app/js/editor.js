@@ -499,6 +499,8 @@ export async function openEditor(P, onExit) {
     let fr = loc && withCam(withFx(frameAt(loc.clip, loc.local), fxOn(), t), P.cam, t);   // «Тряска», «Наезд-рывок»; движение всего ролика
     const st = loc && !stabCompare && loc.clip.stab && loc.clip.stab !== "off" && stabCorr(stabSrc(loc.clip), loc.clip.stab, stabOpt(loc.clip));
     if (fr && (loc.clip.flipH || loc.clip.flipV)) fr = { ...fr, fh: !!loc.clip.flipH, fv: !!loc.clip.flipV };
+    if (fr && loc.clip.bg) fr = { ...fr, bg: loc.clip.bg };   // «Фон» клипа: размытие или цвет вместо чёрных полей
+    if (mix && mx.b.bg) mix.fr = { ...mix.fr, bg: mx.b.bg };
     if (st) fr = { ...fr, stab: stabAt(st, playing && rec && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local)) };   // стабилизация — по показанному кадру
     const px = P.effects.length ? pfxAt(fxOn(), t) : null;   // размытие, глитч, Ч/Б, зеркало… — по точкам кадра
     if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fz.timestamp, mix, px);
@@ -2276,6 +2278,12 @@ export async function openEditor(P, onExit) {
         slider("Вверх — вниз", () => now().y, (v) => fr().y = v),
         slider("Поворот", () => now().rot, (v) => fr().rot = v, { min: -180, max: 180, step: 0.5, show: (v) => Math.round(v) + "°" }),
         h("div.sl-top.strong", {}, "Ключевые кадры"), keyRow, curveRow(here, c.keys),
+        h("div.sl-top.strong", {}, "Фон (где нет видео)"),
+        h("div.seg", { "data-bg": "1" }, [["", "Чёрный"], ["blur", "Размытие"], ["color", "Цвет"]].map(([k, n]) => h("button" + ((c.bg?.kind || "") === k ? ".on" : ""), { "data-bg-kind": k || "none", onclick: () => { begin(); if (!k) delete c.bg; else c.bg = { a: 0.5, color: "#000000", ...(c.bg || {}), kind: k }; renderPanel(); draw(); save(); } }, n))),
+        c.bg?.kind === "blur" ? slider("Сила размытия", () => c.bg.a ?? 0.5, (v) => { c.bg.a = v; }, { min: 0, max: 1, def: 0.5, show: (v) => Math.round(v * 100) + " %" }) : null,
+        c.bg?.kind === "color" ? colorPicker(() => c.bg.color || "#000000", (v) => { c.bg.color = v; draw(); save(); }, begin) : null,
+        P.clips.length > 1 ? h("button.btn.sm.wide", { "data-bg-all": "1", onclick: () => { begin(); for (const x of P.clips) { if (c.bg) x.bg = { ...c.bg }; else delete x.bg; } draw(); save(); toast(c.bg ? "Фон — у всех клипов" : "Фон убран у всех клипов"); } }, "Применить ко всем клипам") : null,
+        c.bg ? null : h("p.hint", {}, "Когда видео меньше кадра (горизонтальное в вертикальном ролике или «Показать целиком»), поля можно залить размытой копией видео или цветом."),
         ...camBox(),
         h("p.hint", {}, keyed ? "Между ключами кадр движется одной плавной кривой (не замирает на каждом ключе). Поставьте линию в другое место и поменяйте кадр — там появится новый ключ (◆ на клипе)."
           : "Чтобы кадр двигался (наезд, отъезд, панорама): нажмите «◆ Ключ», переставьте линию и поменяйте размер или положение."));

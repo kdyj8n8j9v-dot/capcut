@@ -21,6 +21,8 @@ const res = await pg.evaluate(async () => {
   R.draw(src, 270, 480, { w: 270, h: 480 }, { scale: 1.1, x: 0.03, y: -0.02, rot: 4, stab: [0.02, -0.03, 0.05, 1.08] }, null, null, null, null); out.stab = grab();
   R.draw(src, 270, 480, { w: 270, h: 480 }, { stab: [0.12, -0.08, 0.06, 1.02, 1] }, null, null, null, null); out.stabfill = grab();   // «Дорисовать края»
   R.draw(src, 270, 480, { w: 270, h: 480 }, { scale: 1.1, x: 0.03, y: -0.02, rot: 4, fh: true }, null, null, null, null); out.flip = grab();   // «Отразить» клип
+  R.draw(src, 270, 480, { w: 270, h: 480 }, { scale: 0.55, x: 0.1, rot: 8, bg: { kind: "blur", a: 0.6 } }, null, null, null, null); out.bgblur = grab();   // «Фон» размытием
+  R.draw(src, 270, 480, { w: 270, h: 480 }, { scale: 0.55, x: 0.1, rot: 8, bg: { kind: "color", color: "#3366cc" } }, null, null, null, null); out.bgcolor = grab();
   return out;
 });
 for (const [k, d] of Object.entries(res)) fs.writeFileSync(`${dir}/gl_${k}.png`, Buffer.from(d.split(",")[1], "base64"));

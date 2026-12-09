@@ -1000,6 +1000,37 @@ def stab_fill(frame, M, framed, out_w, out_h):
     return np.where(m, fill, framed)
 
 
+BG_SIGMA = (0.015, 0.045)   # «Фон» размытием: σ = 1,5…6 % высоты кадра (app/js/gl.js bgPass — те же числа)
+
+
+def bg_sigma(a):
+    return BG_SIGMA[0] + BG_SIGMA[1] * max(0.0, min(1.0, float(a)))
+
+
+def canvas_bg(frame, M, framed, out_w, out_h, bg):
+    """«Фон» клипа (как «Холст» в CapCut Pro): где исходника нет — размытая копия на весь кадр или цвет.
+    Копия: исходник «заполнить кадр» в ⅛ размера, размытие по Гауссу, растянуть (gl.js: то же в ⅛, FS_BLUR)."""
+    h, w = frame.shape[:2]
+    # доля исходника в точке (край — сглаженный): кадр уже смешан на краю с чёрным, фон досыпаем той же долей
+    inside = cv2.warpAffine(np.ones((h, w), np.float32), M, (out_w, out_h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                            borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    if inside.min() > 0.999:
+        return framed
+    if bg.get("kind") == "color":
+        c = str(bg.get("color") or "#000000").lstrip("#")
+        fill = np.empty((out_h, out_w, 3), np.float32); fill[:] = [int(c[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    else:
+        sw, sh = max(2, out_w // 8), max(2, out_h // 8)
+        k = max(sw / w, sh / h)
+        cw, ch = max(sw, round(w * k)), max(sh, round(h * k))
+        small = cv2.resize(frame, (cw, ch), interpolation=cv2.INTER_AREA)
+        x0, y0 = (cw - sw) // 2, (ch - sh) // 2
+        small = np.ascontiguousarray(small[y0:y0 + sh, x0:x0 + sw])
+        small = cv2.GaussianBlur(small, (0, 0), bg_sigma(bg.get("a", 0.5)) * sh, borderType=cv2.BORDER_REFLECT)
+        fill = cv2.resize(small, (out_w, out_h), interpolation=cv2.INTER_LINEAR).astype(framed.dtype)
+    return (framed + (1 - inside)[..., None] * fill).astype(framed.dtype)
+
+
 def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
     """Frame → detail → vignette (here); the colour steps run in the encoder as the baked LUT.
     own: some take has its own colour (seg["grade"]) — then the colour steps run here too, per take, and the encoder has no LUT."""
@@ -1027,6 +1058,8 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
         framed = cv2.warpAffine(frame, Ms, (out_w, out_h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
         if seg["stab"].get("fill"):
             framed = stab_fill(frame, Ms, framed, out_w, out_h)
+        elif seg.get("bg"):
+            framed = canvas_bg(frame, Ms, framed, out_w, out_h, seg["bg"])
     else:
         m = G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h)
         if PERSON["mattes"]:
@@ -1035,6 +1068,8 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
             framed = frame   # кадр как есть (тот же размер, без сдвига): перенос без изменений — не тратим 35 мс на кадр
         else:
             framed = G.apply_frame(frame, fr, out_w, out_h)
+            if seg.get("bg"):
+                framed = canvas_bg(frame, m, framed, out_w, out_h, seg["bg"])
     img = G.detail(framed, g)
     if img is not framed or own or g.get("vignette"):
         img = np.clip(img, 0, 1, out=img if img is not framed and img.dtype == np.float32 else None)

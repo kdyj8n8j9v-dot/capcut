@@ -137,6 +137,7 @@ emColor, in, inDur, inEase, inDist, out, outDur, outEase, loop, wordIn, wordInDu
   файлы «.studio/<имя>.person.pm» и «.person.lo.pm»; приложение само просит сборщик посчитать её для нужных мест).
 - `overlays[].ring` (толщина обводки, доля меньшей стороны), `ringColor`, `shadow` (0…1) — обводка по краю маски/скругления и тень.
 - `overlays[].volume` (0…2; нет — без звука, новые видео — 1), `fadeIn`/`fadeOut` (с) — **звук видео-наложения**: сборщик смешивает его, как звук дорожки (render.py build_audio → mix_sounds).
+- `timeline[].bg` / `clips[].bg` — **фон клипа** (как «Холст» в CapCut Pro) там, где видео нет (меньше кадра, сдвинуто, повёрнуто): `{kind: "blur", a: 0…1}` — размытая копия этого же кадра (σ = 1,5…6 % высоты, render.py canvas_bg = gl.js bgPass), `{kind: "color", color: "#rrggbb"}`. Со стабилизацией «Дорисовать края» не действует.
 - `overlays[].mask.keys`: [{ t, x, y, w, h, curve? }] — маска во времени (t — от начала наложения).
 - `clouds[].keys`: [{ t, x, y, w, h, a, curve? }] — облако переезжает и меняет размер.
 - `sounds[].keys`: [{ t, volume, curve? }] — громкость по ключам (t — от начала звука).

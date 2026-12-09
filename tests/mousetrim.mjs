@@ -432,6 +432,20 @@ await page.click(".panel-head >> text=Готово").catch(() => {});
   const r = await ed(() => { const o = window.__ed.P.overlays.at(-1), j = window.__ed.job().overlays?.at(-1); return { vol: o.volume, txt: document.body.textContent.includes("Звук этого видео"), jv: j?.volume }; });
   await page.screenshot({ path: "tests/shots/mouse-ovsound.png" });
   ok(r.vol === 1 && r.txt && r.jv === 1, "видео-наложение со звуком: громкость в панели и в задании " + JSON.stringify(r)); }
+// «Фон» клипа (Холст CapCut Pro): «Показать целиком» + «Размытие» — поля залиты размытой копией, уходит сборщику; «Ко всем»
+{ await page.click(".panel-head >> text=Готово").catch(() => {}); await page.keyboard.press("Escape").catch(() => {});
+  await ed(() => window.__ed.seek(0.3)); await page.locator(".clip").first().click(); await page.waitForTimeout(200);
+  await page.locator("[data-tool=frame]:visible").first().click(); await page.waitForTimeout(300);
+  await page.locator(".seg button", { hasText: "Показать целиком" }).click(); await page.waitForTimeout(150);
+  await ed(() => { const c = window.__ed.P.clips[0]; c.frame = { ...(c.frame || {}), scale: 0.5, x: 0, y: 0 }; delete c.keys; window.__ed.seek(0.31); });
+  const corner = () => page.evaluate(() => { const c = document.querySelector(".view canvas"), g = document.createElement("canvas"); g.width = c.width; g.height = c.height; const x = g.getContext("2d"); x.drawImage(c, 0, 0); const d = x.getImageData(4, 4, 1, 1).data; return d[0] + d[1] + d[2]; });
+  await page.waitForTimeout(300); const px0 = await corner();
+  await page.click("[data-bg-kind=blur]"); await page.waitForTimeout(300);
+  const px = px0 < 10 ? await page.evaluate(() => { const c = document.querySelector(".view canvas"), g = document.createElement("canvas"); g.width = c.width; g.height = c.height; const x = g.getContext("2d"); x.drawImage(c, 0, 0); const d = x.getImageData(4, 4, 1, 1).data; return d[0] + d[1] + d[2]; }) : -1;
+  await page.screenshot({ path: "tests/shots/mouse-bg.png" });
+  await page.click("[data-bg-all]").catch(() => {}); await page.waitForTimeout(150);
+  const r = await ed(() => { const P = window.__ed.P, j = window.__ed.job(); return { bg: P.clips[0].bg?.kind, all: P.clips.every((c) => c.bg?.kind === "blur"), jb: j.timeline[0].bg }; });
+  ok(r.bg === "blur" && r.all && r.jb?.kind === "blur" && px > 30, "фон клипа «Размытие»: поля не чёрные, у всех клипов, уходит сборщику " + JSON.stringify({ ...r, px })); }
 // курсор «⟷» на краю
 const cur = await ed(() => getComputedStyle(document.querySelector(".clip .grip.r")).cursor);
 ok(cur === "ew-resize", "на краю курсор «⟷»");

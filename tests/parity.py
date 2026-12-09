@@ -30,6 +30,11 @@ Mf = render.stab_matrix(G.frame_matrix({}, 270, 480, 270, 480), {"t0": 0, "fps":
 pf = render.stab_fill(src, Mf, cv2.warpAffine(src, Mf, (270, 480), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP), 270, 480)
 m = np.abs(pf - rd("gl_stabfill.png")).mean() * 255
 bad += m > 2.5; print(f"{'✗' if m > 2.5 else '✓'} дорисовка краёв {m:.2f}/255")
+Mb = G.frame_matrix({"scale": 0.55, "x": 0.1, "rot": 8}, 270, 480, 270, 480)
+wb = cv2.warpAffine(src, Mb, (270, 480), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+for k, bg, lim in (("bgblur", {"kind": "blur", "a": 0.6}, 4), ("bgcolor", {"kind": "color", "color": "#3366cc"}, 1.5)):
+    m = np.abs(render.canvas_bg(src, Mb, wb, 270, 480, bg) - rd(f"gl_{k}.png")).mean() * 255
+    bad += m > lim; print(f"{'✗' if m > lim else '✓'} фон клипа {k} {m:.2f}/255")
 worst = {}
 for k, t, s, x, y, r, rate in json.load(open(d / "motion.json")):
     p = render.fx_frame([{"kind": k, "start": 0.1, "end": 3.1, "amount": 1.2, "rate": rate}], t)

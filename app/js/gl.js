@@ -12,6 +12,8 @@ const VS = `attribute vec2 p; varying vec2 v; void main(){ v = p*0.5+0.5; gl_Pos
 // 1. кадр: точка итогового кадра → точка исходника (grade.frame_matrix), вне исходника — чёрный
 const FS_FRAME = `precision highp float; varying vec2 v; uniform sampler2D tex;
 uniform vec2 uOut, uSrc, uOff, uC; uniform float uS; uniform vec4 uStab; uniform float uFill; uniform vec2 uFlip;
+// «Фон» клипа (как «Холст» в CapCut Pro): uBg 1 — размытая копия (bgT, тот же кадр «заполнить», ⅛ размера), 2 — цвет uBgC
+uniform sampler2D bgT; uniform float uBg; uniform vec3 uBgC;
 // «Дорисовать края» (стабилизация): за краем исходника — его отражение, размытое 5×5 точками с шагом 1,25 % ширины
 // (у сборщика — render.py stab_fill: то же отражение и те же 25 точек)
 vec2 mir(vec2 s){ return 1. - abs(1. - mod(s, 2.)); }
@@ -25,7 +27,7 @@ void main(){
   q -= uStab.xy; float sa = sin(uStab.z), ca = cos(uStab.z); q = vec2(ca*q.x + sa*q.y, -sa*q.x + ca*q.y) / uStab.w;
   vec2 s = q/uSrc + 0.5;
   s = mix(s, 1. - s, uFlip);   // «Отразить» клип (render.py: cv2.flip исходника)
-  if (s.x<0.||s.y<0.||s.x>1.||s.y>1.) gl_FragColor = vec4(uFill > 0.5 ? fillAt(s) : vec3(0.), 1.);
+  if (s.x<0.||s.y<0.||s.x>1.||s.y>1.) gl_FragColor = vec4(uFill > 0.5 ? fillAt(s) : uBg > 1.5 ? uBgC : uBg > 0.5 ? texture2D(bgT, v).rgb : vec3(0.), 1.);
   else gl_FragColor = vec4(texture2D(tex, s).rgb, 1.);
 }`;
 // наплыв: смешать два кадра (уже поставленных в кадр) — w от 0 (первый) до 1 (второй)
@@ -186,7 +188,8 @@ export function createRenderer(canvas) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, o.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o.t, 0);
   };
   const src = tex(), src2 = tex(), A = target(), B = target(), C = target(), D = target(), E = target();
-  const F = target(), G = target(), Q1 = target(), Q2 = target(), T1 = target(), T2 = target();   // эффекты: кадр, промежуточный, размытый, шлейф
+  const F = target(), G = target(), Q1 = target(), Q2 = target(), T1 = target(), T2 = target();
+  const BG1 = target(), BG2 = target(), BG3 = target(), BG4 = target();   // фон клипа (и второго — в наплыве)   // эффекты: кадр, промежуточный, размытый, шлейф
   let trail = [T1, T2];
   let last2 = null, lastFrame2 = null;
   let last = null, lastFrame = null, fr0 = null;
@@ -225,9 +228,26 @@ export function createRenderer(canvas) {
       }
       g = { ...GRADE_DEFAULT, ...g };
       size(A, W, H);
-      const framePass = (to, from, f, w0, h0) => {
+      // фон: исходник «заполнить кадр» в ⅛ размера, размытый по Гауссу (render.py canvas_bg: σ = 1,5…6 % высоты)
+      const bgPass = (from, f, w0, h0, T, U) => {
+        const w8 = Math.max(2, W >> 3), h8 = Math.max(2, H >> 3), sigma = (0.015 + 0.045 * Math.min(1, Math.max(0, f.bg.a ?? 0.5))) * h8;
+        size(T, w8, h8); size(U, w8, h8);
+        pass(P.frame, T, w8, h8, from, (p) => {
+          gl.uniform2f(p.u("uOut"), out.w, out.h); gl.uniform2f(p.u("uSrc"), w0, h0); gl.uniform2f(p.u("uOff"), 0, 0); gl.uniform2f(p.u("uC"), 1, 0);
+          gl.uniform1f(p.u("uS"), Math.max(out.w / w0, out.h / h0)); gl.uniform2f(p.u("uFlip"), f.fh ? 1 : 0, f.fv ? 1 : 0);
+          gl.uniform4f(p.u("uStab"), 0, 0, 0, 1); gl.uniform1f(p.u("uFill"), 0); gl.uniform1f(p.u("uBg"), 0);
+        });
+        pass(P.blur, U, w8, h8, T.t, (p) => { gl.uniform2f(p.u("dir"), 1 / w8, 0); gl.uniform1f(p.u("sigma"), sigma); });
+        pass(P.blur, T, w8, h8, U.t, (p) => { gl.uniform2f(p.u("dir"), 0, 1 / h8); gl.uniform1f(p.u("sigma"), sigma); });
+      };
+      const framePass = (to, from, f, w0, h0, T = BG1, U = BG2) => {
         f = { ...FRAME_DEFAULT, ...f }; const th = -f.rot * Math.PI / 180;
+        const bg = f.bg && !(f.stab && f.stab[4]) ? f.bg : null;
+        if (bg && bg.kind !== "color") bgPass(from, f, w0, h0, T, U);
         pass(P.frame, to, W, H, from, (p) => {
+          gl.uniform1f(p.u("uBg"), !bg ? 0 : bg.kind === "color" ? 2 : 1);
+          if (bg && bg.kind === "color") { const c = parseInt((bg.color || "#000000").slice(1), 16); gl.uniform3f(p.u("uBgC"), (c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255); }
+          else if (bg) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.t); gl.uniform1i(p.u("bgT"), 1); gl.activeTexture(gl.TEXTURE0); }
           gl.uniform2f(p.u("uOut"), out.w, out.h); gl.uniform2f(p.u("uSrc"), w0, h0);
           gl.uniform2f(p.u("uOff"), f.x * out.w, f.y * out.h); gl.uniform2f(p.u("uC"), Math.cos(th), Math.sin(th));
           gl.uniform1f(p.u("uS"), Math.max(out.w / w0, out.h / h0) * (f.scale || 1));
@@ -246,7 +266,7 @@ export function createRenderer(canvas) {
         }
         if (ok) {
           size(D, W, H); size(E, W, H);
-          framePass(D, src2, mix.fr, mix.sw, mix.sh);
+          framePass(D, src2, mix.fr, mix.sw, mix.sh, BG3, BG4);
           pass(P.mix, E, W, H, A.t, (p) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, D.t); gl.uniform1i(p.u("tex2"), 1); gl.uniform1f(p.u("w"), Math.min(1, Math.max(0, mix.w))); gl.activeTexture(gl.TEXTURE0); });
           base = E;
         }
