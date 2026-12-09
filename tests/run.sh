@@ -10,4 +10,6 @@ NODE_PATH=$(npm root -g) node tests/mousetrim.mjs || r=1   # мышь: края 
 python3 tests/slicetest.py 9 || r=1   # сборка по частям из кусков = из целых файлов
 python3 tests/ovaudiotest.py || r=1   # звук видео-наложений у сборщика
 node tests/masktest.mjs || r=1   # маски у сборщика: кадр клипа, градиент, картинка
+node tests/scenetest.mjs || r=1   # сцена: время от слов, клипов, меток
+node tests/easetest.mjs || r=1   # кривые сцены = GSAP
 exit $r

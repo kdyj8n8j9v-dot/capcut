@@ -77,7 +77,7 @@ export async function openEditor(P, onExit) {
   let shown = null;
 
   // ——— история и сохранение
-  const snap = () => JSON.stringify({ clips: P.clips, grade: P.grade, format: P.format, volume: P.volume, subs: P.subs || null, words: P.words, clouds: P.clouds, overlays: P.overlays, images: P.images, sounds: P.sounds, audios: P.audios, texts: P.texts, voice: P.voice, effects: P.effects, masks: P.masks, markers: P.markers ?? null, look: P.look ?? null, cam: P.cam ?? null, fps: P.fps ?? null });
+  const snap = () => JSON.stringify({ clips: P.clips, grade: P.grade, format: P.format, volume: P.volume, subs: P.subs || null, words: P.words, clouds: P.clouds, overlays: P.overlays, images: P.images, sounds: P.sounds, audios: P.audios, texts: P.texts, voice: P.voice, effects: P.effects, masks: P.masks, markers: P.markers ?? null, look: P.look ?? null, cam: P.cam ?? null, fps: P.fps ?? null, scene: P.scene ?? null });
   let saveT;
   function save() {
     clearTimeout(saveT);
@@ -1093,7 +1093,7 @@ export async function openEditor(P, onExit) {
     begin();
     const have = P.markers.find((m) => Math.abs(m.t - t) < 0.05);
     if (have) { P.markers = P.markers.filter((m) => m !== have); toast("Метка убрана"); }
-    else { P.markers.push({ t: Math.round(t * 1000) / 1000 }); P.markers.sort((a, b) => a.t - b.t); toast("Метка поставлена. Края объектов к ней прилипают"); }
+    else { P.markers.push({ id: uid(), t: Math.round(t * 1000) / 1000 }); P.markers.sort((a, b) => a.t - b.t); toast("Метка поставлена. Края объектов к ней прилипают"); }
     layoutMarkers(); save();
   }
   function layoutMarkers() {
