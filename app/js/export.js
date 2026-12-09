@@ -24,15 +24,16 @@ const r3 = (x) => Math.round(x * 1000) / 1000;
 const r5 = (x) => Math.round(x * 1e5) / 1e5;
 export function buildJob(P, out, req) {
   const { starts, total: dur } = clipStarts(P.clips);   // с учётом наплывов
-  const ovs = (P.overlays || []).filter((o) => o.start < dur);
+  const TR = P.tracks || {}, hid = (k) => !!(TR[k] && TR[k].hide);   // дорожки, выключенные «глазом», в видео не идут
+  const ovs = hid("ov") ? [] : (P.overlays || []).filter((o) => o.start < dur);
   const used = [...new Set([...P.clips.map((c) => c.media), ...ovs.filter((o) => o.kind === "video").map((o) => o.media)])];
-  const style = normStyle(P.subs?.style), lines = [...(P.subs?.on ? buildLines(P.clips, P.words || {}, style) : []), ...textLines(P.texts)];   // субтитры + титры
-  const clouds = (P.clouds || []).filter((c) => c.start < dur).map(({ id, ...c }) => ({ ...c, start: r3(c.start), end: r3(Math.min(c.end, dur)) }));
-  const effects = (P.effects || []).filter((f) => f.start < dur).map(({ id, ...f }) => ({ ...f, start: r3(f.start), end: r3(Math.min(f.end, dur)) }));
+  const style = normStyle(P.subs?.style), lines = [...(P.subs?.on && !hid("sub") ? buildLines(P.clips, P.words || {}, style) : []), ...(hid("tx") ? [] : textLines(P.texts))];   // субтитры + титры
+  const clouds = (hid("cl") ? [] : P.clouds || []).filter((c) => c.start < dur).map(({ id, ...c }) => ({ ...c, start: r3(c.start), end: r3(Math.min(c.end, dur)) }));
+  const effects = (hid("fx") ? [] : P.effects || []).filter((f) => f.start < dur).map(({ id, ...f }) => ({ ...f, start: r3(f.start), end: r3(Math.min(f.end, dur)) }));
   // маски — свои объекты на дорожке (P.masks, с ключами); старые маски клипов — тем же видом
   // маска клипа (как в CapCut Pro) едет за кадром клипа: постоянный кадр — xf, меняется (ключи, движение ролика) — xfk по 1/15 с
   const xfOf = (m, tt) => { const i = P.clips.findIndex((c) => c.id === m.clip); if (i < 0) return null; const c = P.clips[i], fr = withCam(frameAt(c, Math.max(0, Math.min(clipLen(c), tt - starts[i]))), P.cam, tt); return [r5(fr.x || 0), r5(fr.y || 0), r5(fr.scale ?? 1), r5(fr.rot || 0)]; };
-  const masks = (P.masks || []).filter((m) => m.start < dur && m.shape && m.shape !== "none").map(({ id, clip, cs, fillImg, ...m }) => {
+  const masks = (hid("mk") ? [] : P.masks || []).filter((m) => m.start < dur && m.shape && m.shape !== "none").map(({ id, clip, cs, fillImg, ...m }) => {
     const r = { ...m, start: r3(m.start), end: r3(Math.min(m.end, dur)) };
     if (fillImg && P.images?.[fillImg]?.path) r.fillPath = P.images[fillImg].path;   // картинка-фон за маской (сборщик берёт из MEGA)
     if (clip && P.clips.some((c) => c.id === clip)) {
@@ -51,11 +52,11 @@ export function buildJob(P, out, req) {
   return {
     id: req, name: safe(P.name), output: { w: out.w, h: out.h }, ...(P.fps ? { fps: P.fps } : {}),
     clips: Object.fromEntries(used.map((k) => [k, { file: "#" + k }])),
-    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...retimeJob(c, P), ...(c.shutter ? { shutter: c.shutter } : {}), ...(c.pitch ? { pitch: c.pitch } : {}), ...(c.reverse ? { reverse: true } : {}), ...(c.freeze != null ? { freeze: r3(c.freeze) } : {}), ...(c.stab && c.stab !== "off" && stabOf(c) ? { stab: stabForJob(stabCorr(stabOf(c), c.stab, stabOpt(c)), c.in, c.out) } : {}), ...(c.mute ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}), ...(c.fadeIn > 0 ? { fadeIn: r3(c.fadeIn) } : {}), ...(c.fadeOut > 0 ? { fadeOut: r3(c.fadeOut) } : {}) })),
+    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(c.flipH ? { flipH: true } : {}), ...(c.flipV ? { flipV: true } : {}), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...retimeJob(c, P), ...(c.shutter ? { shutter: c.shutter } : {}), ...(c.pitch ? { pitch: c.pitch } : {}), ...(c.reverse ? { reverse: true } : {}), ...(c.freeze != null ? { freeze: r3(c.freeze) } : {}), ...(c.stab && c.stab !== "off" && stabOf(c) ? { stab: stabForJob(stabCorr(stabOf(c), c.stab, stabOpt(c)), c.in, c.out) } : {}), ...(c.mute ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}), ...(c.fadeIn > 0 ? { fadeIn: r3(c.fadeIn) } : {}), ...(c.fadeOut > 0 ? { fadeOut: r3(c.fadeOut) } : {}) })),
     ...(effects.length ? { effects } : {}),
-    grade: P.grade || {}, audio: { volume: P.volume ?? 1, ...(P.voice || {}) },
+    grade: P.grade || {}, audio: { volume: TR.vid && TR.vid.mute ? 0 : P.volume ?? 1, ...(P.voice || {}) },
     ...((P.cam || []).length ? { cam: P.cam.map((k) => [r3(k.t), +(k.scale ?? 1).toFixed(4), +(k.x ?? 0).toFixed(4), +(k.y ?? 0).toFixed(4), +(k.rot ?? 0).toFixed(4), k.curve || "smooth", ...easeTail(k)]) } : {}),   // движение всего ролика
-    ...((P.sounds || []).length ? { sounds: P.sounds.filter((x) => x.start < dur && P.audios?.[x.audio]?.path).map(({ id, audio, layer, ...x }) => ({ ...x, path: P.audios[audio].path, start: r3(x.start), end: r3(Math.min(x.end, dur)), from: r3(x.from || 0) })) } : {}),
+    ...((P.sounds || []).length && !(TR.sn && TR.sn.mute) ? { sounds: P.sounds.filter((x) => x.start < dur && P.audios?.[x.audio]?.path).map(({ id, audio, layer, ...x }) => ({ ...x, path: P.audios[audio].path, start: r3(x.start), end: r3(Math.min(x.end, dur)), from: r3(x.from || 0) })) } : {}),
     ...(ovs.length ? { overlays: ovs.map(({ id, media, image, ...o }) => ({ ...o, start: r3(o.start), end: r3(Math.min(o.end, dur)),
       ...(o.kind === "video" ? { clip: media, from: r3(o.from || 0) } : o.kind === "shape" ? {} : { path: P.images?.[image]?.path || "" }) })).filter((o) => o.kind === "video" || o.kind === "shape" || o.path) } : {}),
     ...(lines.length || clouds.length || masks.length || trs.length ? { subs: { style, ...(clouds.length ? { clouds } : {}), ...(masks.length ? { masks } : {}), ...(trs.length ? { transitions: trs } : {}), ...(pf.length ? { fonts: pf } : {}), lines: lines.map((l) => ({ start: r3(l.start), end: r3(l.end), ...(l.layer ? { layer: l.layer } : {}), ...(l.style ? { style: l.style } : {}), ...(l.keys ? { keys: l.keys } : {}), words: l.words.map((w) => ({ text: w.text, start: r3(w.start), end: r3(w.end), ...(w.em ? { em: true } : {}), ...(w.br ? { br: true } : {}), ...(w.rb ? { rb: true } : {}), ...(w.rs ? { rs: w.rs } : {}), ...(w.style ? { style: w.style } : {}) })) })) } } : {}),

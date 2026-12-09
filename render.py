@@ -1012,6 +1012,8 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
               "y": float(fr.get("y", 0) or 0) + cm["y"], "rot": float(fr.get("rot", 0) or 0) + cm["rot"]}
     ts = (map_src(seg["map"], t) if seg.get("map") else t * spd(seg))   # секунда исходника этого кадра
     ts = float(seg["freeze"]) if seg.get("freeze") is not None else (seg["out"] - ts if seg.get("reverse") else seg["in"] + ts)
+    if seg.get("flipH") or seg.get("flipV"):   # «Отразить» клип (app/js/gl.js uFlip): зеркалим сам исходник
+        frame = cv2.flip(frame, -1 if seg.get("flipH") and seg.get("flipV") else 1 if seg.get("flipH") else 0)
     if seg.get("stab"):   # стабилизация: поправка из приложения (app/js/stab.mjs), после кадра — в точках исходника
         Ms = stab_matrix(G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h), seg["stab"], ts, frame.shape[1], frame.shape[0])
         if PERSON["mattes"]:

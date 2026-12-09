@@ -38,6 +38,8 @@ export function sheet(title, body, { onclose, wide } = {}) {
     h("div.sheet-head", {}, h("div.sheet-title", {}, title), h("button.round", { onclick: close, "aria-label": "Закрыть" }, icon("close", 18))),
     h("div.sheet-body", {}, body));
   const back = h("div.backdrop", { onpointerdown: (e) => { if (e.target === back) close(); } }, box);
+  const onEsc = (e) => { if (!back.isConnected) return document.removeEventListener("keydown", onEsc); if (e.key === "Escape" && back === [...document.querySelectorAll(".backdrop")].at(-1)) { e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", onEsc);   // Esc закрывает окно (верхнее)
   layer().append(back);
   return { el: box, body: box.querySelector(".sheet-body"), close };
 }

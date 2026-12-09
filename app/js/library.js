@@ -6,18 +6,18 @@ import { github } from "./github.js";
 import { ask } from "./ui.js";
 import { library, localLibrary, ensure, addFromDevice, onMedia, busyOf, removeMedia, forgetLocal, projectsUsing, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl } from "./media.js";
 
-export function openLibrary({ onPick }) {
+export function openLibrary({ onPick, title, action }) {
   let items = null, picked = [];
   const pending = new Map();   // взятые из MEGA, пока скачиваются/готовятся (в списке — с ходом работы)
   const gone = new Set();      // только что убранные: не возвращаются в список, пока идёт удаление
-  const list = h("div.list"), addBtn = h("button.btn.primary.wide", { onclick: done }, "Добавить");
+  const list = h("div.list"), addBtn = h("button.btn.primary.wide", { onclick: done }, action || "Добавить");
   const file = h("input", { type: "file", accept: "video/*", multiple: true, hidden: true, onchange: fromDevice });
   const body = h("div.lib", {},
     h("button.item.accent", { onclick: () => file.click() }, icon("device"), h("span.item-main", {}, h("b", {}, "С этого устройства"), h("small", {}, "«Фото» или «Файлы». Оригинал сам загрузится в MEGA.")), file),
     h("button.item.accent", { "data-from-mega": "1", onclick: () => openMegaPicker({ onPick: takeFromMega }) }, icon("film"), h("span.item-main", {}, h("b", {}, "Из MEGA · Исходники"), h("small", {}, "Видео, которые уже лежат в MEGA."))),
     h("div.sec", {}, h("span", {}, "Мои видео"), h("span.sec-links", {}, h("button.link.danger-link", { "data-clean": "all", onclick: cleanAll }, "Очистить"))),
     list, h("div.lib-foot", {}, addBtn));
-  const s = sheet("Медиа", body, { wide: true, onclose: () => off() });
+  const s = sheet(title || "Медиа", body, { wide: true, onclose: () => off() });
   let reT; const off = onMedia(() => { render(); clearTimeout(reT); reT = setTimeout(() => s.el.isConnected && load(), 250); });
 
   async function load() {
@@ -38,7 +38,7 @@ export function openLibrary({ onPick }) {
   function render() {
     const ms = shown();
     picked = picked.filter((k) => ms.some((m) => m.key === k));
-    addBtn.hidden = !picked.length; addBtn.textContent = picked.length > 1 ? `Добавить ${picked.length}` : "Добавить";
+    addBtn.hidden = !picked.length; addBtn.textContent = action ? action : picked.length > 1 ? `Добавить ${picked.length}` : "Добавить";
     if (!items) return list.replaceChildren(h("p.muted.pad", {}, "Загружаю…"));
     if (!ms.length) return list.replaceChildren(h("p.muted.pad", {}, "Здесь будут видео, которые вы взяли с устройства или из MEGA."));
     list.replaceChildren(...ms.map((m) => h("div.item-row", {}, h("button.item" + (picked.includes(m.key) ? ".picked" : ""), { onclick: () => tap(m) },

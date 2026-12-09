@@ -352,6 +352,18 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   await page.screenshot({ path: "tests/shots/mouse-maskclip.png" });
   await ed(() => { const c = window.__ed.P.clips.find((x) => x.id === window.__ed.P.masks.at(-1).clip); if (c) delete c.frame; window.__ed.layout(); });
 }
+// «Дорожки»: скрыть наложения и выключить звуки — нет и в задании сборщику; вернуть обратно
+{
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.click("[data-tool=tracks]"); await page.waitForSelector('[data-trk="ov:hide"]');
+  const before = await ed(() => ({ ov: (window.__ed.job().overlays || []).length }));
+  await page.click('[data-trk="ov:hide"]'); await page.click('[data-trk="sn:mute"]'); await page.waitForTimeout(150);
+  const after = await ed(() => { const j = window.__ed.job(); return { ov: (j.overlays || []).length, sn: (j.sounds || []).length }; });
+  await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+  const closed = await page.locator(".backdrop").count();
+  ok(before.ov > 0 && after.ov === 0 && after.sn === 0 && closed === 0, "«Дорожки»: скрытые наложения и звук без звука не уходят сборщику; Esc закрывает окно " + JSON.stringify({ before, after, closed }));
+  await ed(() => { delete window.__ed.P.tracks; window.__ed.layout(); });
+}
 // «Помощник»: ключ только на устройстве; просьба → действия в проекте одним шагом отмены, инструкция, кнопка «Открыть»
 {
   let sent = null;

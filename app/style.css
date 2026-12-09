@@ -41,7 +41,7 @@ a { color: var(--accent); }
 .sheet-body { padding: 8px 20px calc(20px + var(--sab)); overflow-y: auto; -webkit-overflow-scrolling: touch; }
 @media (min-width: 700px) { .backdrop { align-items: center; } .sheet { border-radius: 20px; max-height: 86%; } .sheet-body { padding-bottom: 20px; } }
 @keyframes fade { from { opacity: 0; } } @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
-.toast { position: fixed; z-index: 60; left: 50%; top: calc(var(--sat) + 62px); pointer-events: none; transform: translateX(-50%); max-width: min(92vw, 460px); padding: 12px 18px; border-radius: 14px;
+.toast { position: fixed; z-index: 60; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 92px); pointer-events: none; transform: translateX(-50%); max-width: min(92vw, 460px); padding: 12px 18px; border-radius: 14px;
   background: rgba(58,58,60,.96); backdrop-filter: blur(20px); font-size: 15px; text-align: center; animation: fade .2s; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
 
 /* ——— главный экран */
@@ -327,7 +327,7 @@ textarea.txt { font-size: 17px; }
 .fs-seek { flex: 1; min-width: 60px; }
 .fs-ctl .chip { white-space: nowrap; }
 /* «Мои» — свои сохранённые настройки вкладки */
-.mine { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; align-items: center; margin: 2px 0 10px; padding-bottom: 2px; }
+.mine { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; align-items: center; margin: 12px 0 4px; border-top: 1px solid var(--line); padding-top: 8px; padding-bottom: 2px; }
 .mine::-webkit-scrollbar { display: none; }
 .mine-l { flex: none; font-size: 13px; color: var(--muted); margin-right: 2px; }
 .mine .chip { flex: none; min-height: 32px; font-size: 13px; white-space: nowrap; }
@@ -484,3 +484,28 @@ ul.miss { margin: 4px 0 10px; padding-left: 20px; color: var(--muted); font-size
 .mh-fea { margin-left: 22px; }
 .mtile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px !important; } .mask-ic { width: 42px; height: 30px; border-radius: 5px; background: #fff; }
 .mfill { align-items: center; gap: 10px; } .mfill input[type=color] { width: 44px; height: 34px; border: 0; padding: 0; background: none; }
+details.adv { margin: 10px 0 4px; border-top: 1px solid var(--line); padding-top: 8px; }
+details.adv > summary { cursor: pointer; color: var(--accent); font-size: 14px; padding: 4px 0 8px; list-style: none; }
+details.adv > summary::before { content: "▸ "; } details.adv[open] > summary::before { content: "▾ "; }
+/* ползунок: название | ползунок | число (на широком экране — одной строкой, как в Resolve) */
+.sl-side { display: inline-flex; align-items: center; gap: 4px; }
+.sl-val { min-width: 52px; min-height: 26px; padding: 0 6px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; border-radius: 6px; cursor: text; }
+.sl-val:hover { background: rgba(255,255,255,.08); color: var(--text, #fff); }
+.sl-num { width: 64px; height: 26px; padding: 0 6px; text-align: right; border-radius: 6px; border: 1px solid var(--accent); background: rgba(255,255,255,.08); color: inherit; font: inherit; font-size: 14px; }
+.sl-rs { width: 24px; height: 24px; border-radius: 50%; color: var(--accent); font-size: 14px; line-height: 1; }
+.ed.studio label.sl { display: grid; grid-template-columns: minmax(110px, 34%) 1fr auto; align-items: center; gap: 10px; margin-bottom: 4px; min-height: 34px; }
+.ed.studio label.sl .sl-top { display: contents; font-size: 14px; }
+.ed.studio label.sl .sl-top > span:first-child { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed.studio label.sl > input[type=range] { grid-column: 2; grid-row: 1; margin: 0; }
+.ed.studio label.sl .sl-side { grid-column: 3; grid-row: 1; }
+textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
+/* «студия»: плитки плотнее (как в CapCut Pro) — больше вариантов без прокрутки */
+.ed.studio .looks { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); }
+.ed.studio .looks img { aspect-ratio: 3 / 4; }
+.ed.studio .presets { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.ed.studio .tiles.anim { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+.ed.studio .tiles.anim.fx-tiles { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.panel .sticky-go { position: sticky; bottom: 0; z-index: 3; box-shadow: 0 -8px 16px var(--s1); }
+.trk-list { display: flex; flex-direction: column; gap: 8px; }
+.trk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.trk-ops { display: flex; gap: 6px; flex-wrap: wrap; } .trk-row .chip.on { background: var(--accent); color: #fff; }

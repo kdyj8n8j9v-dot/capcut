@@ -23,6 +23,9 @@ M = render.stab_matrix(G.frame_matrix({"scale": 1.1, "x": 0.03, "y": -0.02, "rot
                        {"t0": 0, "fps": 30, "z": 1.0, "c": [[0.02, -0.03, 0.05, math.log(1.08)]]}, 0, 270, 480)
 m = np.abs(cv2.warpAffine(src, M, (270, 480), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP) - rd("gl_stab.png")).mean() * 255
 bad += m > 2.5; print(f"{'✗' if m > 2.5 else '✓'} стабилизация {m:.2f}/255")
+Mx = G.frame_matrix({"scale": 1.1, "x": 0.03, "y": -0.02, "rot": 4}, 270, 480, 270, 480)
+m = np.abs(cv2.warpAffine(cv2.flip(src, 1), Mx, (270, 480), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP) - rd("gl_flip.png")).mean() * 255
+print(("✓" if m < 2 else "✗") + f" отражение клипа {m:.2f}/255"); bad = bad or m >= 2
 Mf = render.stab_matrix(G.frame_matrix({}, 270, 480, 270, 480), {"t0": 0, "fps": 30, "z": 1.0, "c": [[0.12, -0.08, 0.06, math.log(1.02)]]}, 0, 270, 480)
 pf = render.stab_fill(src, Mf, cv2.warpAffine(src, Mf, (270, 480), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP), 270, 480)
 m = np.abs(pf - rd("gl_stabfill.png")).mean() * 255
