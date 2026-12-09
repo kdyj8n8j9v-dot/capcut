@@ -11,6 +11,7 @@ python3 tests/slicetest.py 9 || r=1   # сборка по частям из ку
 python3 tests/ovaudiotest.py || r=1   # звук видео-наложений у сборщика
 python3 tests/loudtest.py || r=1   # громкость всего микса −14 LUFS, пик ≤ −1 dBTP
 python3 tests/ducktest.py || r=1   # приглушение музыки по словам
+python3 tests/dfntest.py || r=1   # шумодав DeepFilterNet (если программа есть)
 node tests/masktest.mjs || r=1   # маски у сборщика: кадр клипа, градиент, картинка
 node tests/scenetest.mjs || r=1   # сцена: время от слов, клипов, меток
 node tests/easetest.mjs || r=1   # кривые сцены = GSAP

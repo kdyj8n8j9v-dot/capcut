@@ -45,3 +45,4 @@ else
   run "x265 ultrafast CRF9" $X -preset ultrafast -crf 9 -x265-params log-level=error
   run "x265 ultrafast CRF12" $X -preset ultrafast -crf 12 -x265-params log-level=error
 fi
+command -v deep-filter >/dev/null && echo "DeepFilterNet: $(deep-filter --version 2>&1 | head -1)" || echo "DeepFilterNet: нет"

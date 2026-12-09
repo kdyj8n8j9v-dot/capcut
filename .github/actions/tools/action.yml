@@ -8,7 +8,7 @@ runs:
     - uses: actions/cache/restore@v4
       with: { path: "~/tools", key: "tools-ubuntu24-v2-${{ github.run_id }}", restore-keys: "tools-ubuntu24-v2-" }
     - id: tools
-      name: ffmpeg, MEGAcmd, python
+      name: ffmpeg, MEGAcmd, python, DeepFilterNet
       shell: bash
       run: |
         T=~/tools; mkdir -p $T/debs $T/pip $T/npm
@@ -37,6 +37,15 @@ runs:
         fi
         timeout -k 10 600 pip install -q --cache-dir $T/pip numpy opencv-python-headless faster-whisper numba
         timeout -k 10 300 npm install --no-save --silent --cache $T/npm @napi-rs/canvas   # субтитры и наложения рисует тот же код, что и превью
+        # шумодав голоса DeepFilterNet: готовая программа (Rust, модель внутри) — без python и torch, ничего другого не трогает
+        DF=$T/bin/deep-filter; DFSUM=70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da
+        if [ ! -x $DF ]; then
+          mkdir -p $T/bin
+          if timeout -k 10 120 curl -sSfL --retry 3 --connect-timeout 20 -o $DF "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl" && echo "$DFSUM  $DF" | sha256sum -c --quiet - && chmod +x $DF; then
+            echo "fresh=1" >> "$GITHUB_OUTPUT"   # в кэш
+          else rm -f $DF; echo "DeepFilterNet не скачался — шумодав будет обычный (afftdn)"; fi
+        fi
+        [ -x $DF ] && sudo ln -sf $DF /usr/local/bin/deep-filter || true
         echo "установлено"
       # новый кэш сохраняется сразу (и только когда программы качались заново), чтобы следующий запуск шёл быстрым путём
     - if: steps.tools.outputs.fresh == '1'

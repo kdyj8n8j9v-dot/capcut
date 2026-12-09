@@ -498,25 +498,38 @@ def duck_gain(spans, n, sr, db=-12.0, att=0.08, rel=0.35):
     return 1 - (1 - 10 ** (db / 20)) * a
 
 
-def deep_filter(wav):
-    """Шумодав DeepFilterNet (нейросеть, держит голос лучше afftdn): программа deepFilter, если поставлена. True — получилось."""
+def deep_filter(wav, atten=40):
+    """Шумодав DeepFilterNet (нейросеть: шум в паузах уходит, голос почти не трогается). Программа deep-filter
+    (готовая сборка DeepFilterNet на Rust, модель внутри; ставится в программы сборщика) или deepFilter (python).
+    atten — предел подавления, дБ (40 — заметно чище, но голос живой). Длина файла сохраняется. True — получилось."""
     import shutil, tempfile
-    exe = shutil.which("deepFilter")
+    exe = shutil.which("deep-filter") or shutil.which("deepFilter")
     if not exe:
         return False
     out = Path(tempfile.mkdtemp())
     try:
-        subprocess.run([exe, "-o", str(out), str(wav)], check=True, capture_output=True, timeout=1800)
+        n = probe_samples(wav)
+        args = [exe, "-D", "-a", str(atten), "-o", str(out), str(wav)] if exe.endswith("deep-filter") else [exe, "--atten-lim", str(atten), "-o", str(out), str(wav)]
+        subprocess.run(args, check=True, capture_output=True, timeout=1800)
         got = next(out.glob("*.wav"), None)
         if not got:
             return False
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(got), "-c:a", "pcm_f32le", "-ar", "48000", str(wav)], check=True)
+        tmp = Path(wav).with_suffix(".dfn.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(got), "-af", f"apad=whole_len={n},atrim=end_sample={n}", "-c:a", "pcm_f32le", "-ar", "48000", str(tmp)], check=True)
+        tmp.replace(wav)
         return True
     except Exception as e:
         print("шумодав DeepFilterNet не сработал:", type(e).__name__, file=sys.stderr)
         return False
     finally:
         shutil.rmtree(out, ignore_errors=True)
+
+
+def probe_samples(wav):
+    """Число отсчётов в файле (на канал)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-count_packets", "-show_entries", "stream=duration_ts,sample_rate", "-of", "json", str(wav)], capture_output=True, text=True)
+    st = json.loads(r.stdout or "{}").get("streams", [{}])[0]
+    return int(st.get("duration_ts") or 0) or int(float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(wav)], capture_output=True, text=True).stdout or 0) * 48000)
 
 
 def mix_sounds(voice, sounds, T, out_wav, speech=None):
