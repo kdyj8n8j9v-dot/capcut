@@ -18,6 +18,12 @@ async function run(label, viewport, scale) {
   const root = await ed(() => window.__ed.P.scene.elements[0]);
   ok(root.comp?.id === "card-shine" && root.life.from.w && Math.abs(root.life.from.w[1] - 2.3) < 0.01, "вставка: привязка к слову под линией " + JSON.stringify(root.life.from));
   ok(await ed(() => window.__ed.scSel) === root.id, "вставленный приём выбран");
+  // поля приёма в «Свойствах»: текст и цвет карточки
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.waitForTimeout(200);
+  await page.locator('.panel textarea[data-field="title"]').fill("Новый заголовок"); await page.waitForTimeout(150);
+  const tx = await ed(() => window.__ed.P.scene.elements.find((e) => e.kind === "text").style.text);
+  ok(tx === "Новый заголовок", "поле приёма «Текст» меняет текст внутри карточки");
+  await page.screenshot({ path: `tests/shots/scene-comp-${label}.png` });
   // вырезали начало клипа — приём поехал за словом
   await ed(() => { const c = window.__ed.P.clips[0]; c.in += 1; window.__ed.layout(); });
   const t1 = await ed(() => window.__ed.job().scene.elements[0].life.from.t);

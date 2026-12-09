@@ -3045,6 +3045,7 @@ export async function openEditor(P, onExit) {
     if (objView === "sc-anim") return sceneAnimPanel(sc, el);
     const anims = (sc.anims || []).filter((a) => a.target === el.id).length;
     const out = [h("div.ov-name", {}, h("span", {}, (el.name || SC_KIND[el.kind] || "Элемент") + (anims ? ` · анимаций: ${anims}` : "")))];
+    out.push(...compFields(sc, el));
     if (el.kind === "text") {
       const ta = h("textarea.sc-text", { rows: 2, "aria-label": "Текст", onfocus: begin, oninput: () => { setProp(sc, el.id, "text", ta.value); draw(); save(); } });
       ta.value = get("text") || "";
@@ -3082,6 +3083,22 @@ export async function openEditor(P, onExit) {
     g.strokeStyle = "rgba(255,255,255,.2)"; g.strokeRect(20, 20, 200, 80); g.strokeStyle = "#ffd60a"; g.lineWidth = 2; g.beginPath();
     for (let i = 0; i <= 100; i++) { const x = 20 + i * 2, y = 100 - f(i / 100) * 80; i ? g.lineTo(x, y) : g.moveTo(x, y); }
     g.stroke(); return c;
+  }
+  // поля приёма (у корня, вставленного из библиотеки): одно поле меняет все свои элементы сразу
+  function compFields(sc, el) {
+    let root = el;
+    while (root && !root.comp && root.parent) root = sc.elements.find((e) => e.id === root.parent);
+    const c = root && root.comp; if (!c || !(c.schema || []).length) return [];
+    const val = (f) => c.values?.[f.key] ?? f.def, put = (f, v) => { applyParams(sc, root.id, { [f.key]: v }); draw(); save(); };
+    const rows = c.schema.map((f) => {
+      if (f.type === "text") { const ta = h("textarea.sc-text", { rows: 1, "aria-label": f.label, "data-field": f.key, onfocus: begin, oninput: () => put(f, ta.value) }); ta.value = val(f) ?? ""; return [h("div.sl-top", {}, f.label), ta]; }
+      if (f.type === "color") return [h("div.sl-top", {}, f.label), colorPicker(() => val(f) || "#ffffff", (v) => put(f, v), begin)];
+      if (f.type === "number") return [slider(f.label, () => val(f) ?? 0, (v) => applyParams(sc, root.id, { [f.key]: v }), { min: f.min ?? 0, max: f.max ?? 1, step: 0.001, def: f.def ?? 0, show: (v) => (Math.round(v * 1000) / 10).toString().replace(".", ",") })];
+      if (f.type === "select") return [h("div.sl-top", {}, f.label), h("div.seg", {}, (f.options || []).map(([v, n]) => h("button" + (val(f) === v ? ".on" : ""), { onclick: () => { begin(); put(f, v); renderPanel(); } }, n)))];
+      if (f.type === "image") return [h("button.btn.wide", { "data-field": f.key, onclick: () => { pause(); openOverlayPicker({ onImage: (rec) => { begin(); P.images[rec.key] = { name: rec.name, w: rec.w, h: rec.h, path: rec.path }; loadMaskImg(rec.key); put(f, rec.key); renderPanel(); }, onVideo: () => toast("Здесь — картинка") }); } }, icon("photo", 16), val(f) ? "Другая картинка" : f.label)];
+      return [h("p.hint", {}, f.label + ": поле вида «" + f.type + "» — правится в данных")];   // неизвестное не выбрасываем
+    });
+    return [h("div.sl-top.strong", {}, "Приём «" + (c.name || root.name || "") + "»"), ...rows.flat()];
   }
   function sceneAnimPanel(sc, el) {
     const list = (sc.anims || []).filter((a) => a.target === el.id);
