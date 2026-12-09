@@ -183,6 +183,17 @@ for i, o in enumerate(p.get("overlays") or []):
         o["file"] = local
     else:
         print("картинка-наложение не скачалась — её не будет в видео", file=sys.stderr)
+# картинки графики сцены: по ключу из scene.paths, откуда и картинки-наложения
+sc = p.get("scene") or {}
+for i, (k, path) in enumerate((sc.get("paths") or {}).items()):
+    if not (path.startswith("Для монтажа ПАК/") or path.startswith("10 бит/.studio/media/")) or ".." in path:
+        continue
+    os.makedirs("work/sc", exist_ok=True)
+    local = os.path.abspath(f"work/sc/{i}{os.path.splitext(path)[1].lower()}")
+    if subprocess.run(["mega-get", "/" + path, local], capture_output=True).returncode == 0 and os.path.exists(local):
+        sc.setdefault("files", {})[k] = local
+    else:
+        print("картинка графики не скачалась — её не будет в видео", file=sys.stderr)
 # картинки-фоны за масками на дорожке — так же, как картинки-наложения
 for i, m in enumerate((p.get("subs") or {}).get("masks") or []):
     path = m.get("fillPath", "")

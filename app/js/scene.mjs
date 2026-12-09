@@ -81,6 +81,22 @@ export function resolveScene(P) {
   return { els, anims, lost, byTarget };
 }
 
+// Сцена для сборщика: все опоры уже посчитаны в секунды ролика ({ t }), потерянные элементы и анимации убраны.
+// Сборщик рисует её тем же drawScene — времена совпадают с превью без клипов и слов.
+export function bakeScene(P) {
+  const sc = P.scene;
+  if (!sc || !sc.elements || !sc.elements.length) return null;
+  const r = resolveScene(P), r3 = (x) => Math.round(x * 1000) / 1000;
+  const elements = sc.elements.filter((e) => { const x = r.els.get(e.id); return x.from != null && x.to != null; }).map((e) => {
+    const x = r.els.get(e.id), life = { from: { t: r3(x.from) } };
+    if (x.to !== Infinity) life.to = { t: r3(x.to) };
+    return { ...e, life };
+  });
+  const ids = new Set(elements.map((e) => e.id));
+  const anims = r.anims.filter((a) => ids.has(a.target)).map(({ t0, t1, ...a }) => ({ ...a, at: { t: r3(t0) } }));
+  return { v: sc.v || SCENE_V, elements, anims };
+}
+
 // ── Кривые: те же имена и формулы, что у GSAP 3 (своя реализация, без библиотеки) ──
 // "power2.out", "sine.inOut", "back.out(1.7)", "elastic.out(1, 0.3)", "steps(5)", "none"/"linear"; без .in/.out — это .out.
 // Сверено с эталонными значениями GSAP: tests/gsap-ease.json.
@@ -253,7 +269,7 @@ export function boxBlur(data, w, h, sigma) {
 //        top — только элементы top: true (над титрами) / false (между облаками и субтитрами) / не задан — все }
 export function drawScene(ctx, W, H, t, P, env) {
   const sc = P.scene;
-  if (!sc || !sc.elements || !sc.elements.length) return;
+  if (!sc || !sc.elements || !sc.elements.length) return false;
   const res = env.res || resolveScene(P), tree = treeOf(sc);
   const live = (el) => { const r = res.els.get(el.id); return r && r.from != null && r.to != null && t >= r.from && t < r.to; };
   const propsOf = (el) => animate(baseProps(el), res.byTarget.get(el.id), t);
@@ -301,8 +317,11 @@ export function drawScene(ctx, W, H, t, P, env) {
     }
   };
   ctx.save();
-  for (const el of tree.roots) if (live(el) && (env.top == null || !!el.top === env.top)) drawEl(ctx, el, ID, 1, false);
+  let any = false;
+  const T = ctx.getTransform ? ctx.getTransform() : null, base = T ? [T.a, T.b, T.c, T.d, T.e, T.f] : ID;   // внешний сдвиг холста (полоса кадра) сохраняется
+  for (const el of tree.roots) if (live(el) && (env.top == null || !!el.top === env.top)) { drawEl(ctx, el, base, 1, false); any = true; }
   ctx.restore();
+  return any;
 }
 
 // ── Анимации: { target, prop, from?, to, at?, dur, ease, repeat?, yoyo? } ──

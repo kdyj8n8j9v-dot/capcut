@@ -1184,7 +1184,9 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
         layer["overlays"] = ovs
     if project.get("effects"):
         layer["effects"] = project["effects"]
-    if layer.get("lines") or layer.get("clouds") or layer.get("masks") or layer.get("overlays") or layer.get("transitions") or layer.get("effects"):
+    if project.get("scene"):   # графика сцены (app/js/scene.mjs) — тот же рисовальщик, что в превью
+        layer["scene"] = project["scene"]
+    if layer.get("scene") or layer.get("lines") or layer.get("clouds") or layer.get("masks") or layer.get("overlays") or layer.get("transitions") or layer.get("effects"):
         # subtitles: the app's own drawing code renders a transparent strip (worker/subs.mjs); it is laid over the graded
         # picture already in 10-bit 4:2:2, so the grade never touches the text and the video stays 10-bit
         sub = work / "subs.mov"

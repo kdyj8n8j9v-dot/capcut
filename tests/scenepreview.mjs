@@ -2,6 +2,9 @@
 // Запуск: node tests/scenepreview.mjs (сервер tests/serve.py 8765)
 import { createRequire } from "module";
 import fs from "fs";
+import os from "os";
+import path from "path";
+import { execFileSync } from "child_process";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const fake = fs.readFileSync(new URL("./fake.js", import.meta.url), "utf8");
 let failed = 0;
@@ -10,6 +13,7 @@ export const SAMPLE = (clip) => ({ v: 1, elements: [
   { id: "card", kind: "group", life: { from: { c: clip, d: 0.5 }, to: { c: clip, edge: "end" } }, box: { x: 0.5, y: 0.3, w: 0.8, h: 0.18 } },
   { id: "bg", parent: "card", kind: "shape", box: { x: 0.4, y: 0.09, w: 0.8, h: 0.18 }, style: { fill: { type: "linear", angle: 90, stops: [[0, "#101018"], [1, "#3a3a66"]] }, radius: 0.03, shadow: { x: 0, y: 0.01, blur: 0.02, color: "rgba(0,0,0,.6)" } } },
   { id: "tx", parent: "card", kind: "text", box: { x: 0.4, y: 0.09, w: 0.7, h: 0.16 }, style: { text: "Графика сцены", size: 0.07, color: "#ffffff" } },
+  { id: "soft", kind: "text", life: { from: { c: clip } }, box: { x: 0.5, y: 0.85, w: 0.9, h: 0.08 }, style: { text: "РАЗМЫТО", size: 0.1, color: "#ffd60a", blur: 0.012 } },
   { id: "dot", kind: "shape", life: { from: { c: clip } }, box: { x: 0.5, y: 0.62, w: 0.3, h: 0.3 }, style: { shape: "ellipse", fill: "#ff3b30" } },
 ], anims: [
   { id: "a1", target: "card", prop: "clip.r", from: 1, to: 0, dur: 0.4, ease: "power2.out" },
@@ -45,6 +49,24 @@ async function run(label, viewport, scale) {
   // шторка: в середине анимации правая часть карточки ещё срезана
   await ed(() => window.__ed.seek(0.62)); await page.waitForTimeout(300);
   ok((await pix(0.8, 0.3))[3] === 0 && (await pix(0.2, 0.3))[3] > 200, "шторка clip.r в середине анимации");
+  // сборщик: тот же кадр из worker/subs.mjs по заданию экспорта — попиксельно как превью
+  for (const t of [2, 0.62]) {
+    await ed((t) => window.__ed.seek(t), t); await page.waitForTimeout(300);
+    const { w, h, data, scene } = await ed(() => { const c = document.querySelector("canvas.over"); return { w: c.width, h: c.height, data: Array.from(c.getContext("2d").getImageData(0, 0, c.width, c.height).data), scene: window.__ed.job().scene }; });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-")), pj = path.join(dir, "p.json"), mov = path.join(dir, "o.mov");
+    fs.writeFileSync(pj, JSON.stringify({ subs: { style: {}, lines: [], scene } }));
+    execFileSync("node", ["worker/subs.mjs", pj, mov, "50/1", String(w), String(h), "1", String(Math.round(t * 50))], { stdio: ["ignore", "ignore", "inherit"] });
+    const got = execFileSync("ffmpeg", ["-v", "error", "-i", mov, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"], { maxBuffer: 1 << 28 });
+    let sum = 0, big = 0;
+    for (let i = 0; i < data.length; i += 4) {   // сравнение по предумноженному цвету (прозрачные пиксели — не важно, какой цвет)
+      const aa = data[i + 3] / 255, ab = got[i + 3] / 255;
+      const d = Math.max(Math.abs(data[i + 3] - got[i + 3]), ...[0, 1, 2].map((k) => Math.abs(data[i + k] * aa - got[i + k] * ab)));
+      sum += d; if (d > 40) big++;
+    }
+    const mean = sum / (w * h), share = big / (w * h);
+    ok(mean < 1.5 && share < 0.004, `сборщик = превью в ${t} с: среднее ${mean.toFixed(2)}/255, сильно отличаются ${(share * 100).toFixed(2)} % (${w}×${h})`);
+    fs.rmSync(dir, { recursive: true });
+  }
   ok(!errors.length, "без ошибок " + errors.join("; "));
   await ctx.close();
 }

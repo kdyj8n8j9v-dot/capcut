@@ -18,6 +18,7 @@ import { buildLines, normStyle, textLines, FONTS } from "./subs.mjs";
 import { clipLen, curveMap, clipStarts, overlapAfter } from "./speed.mjs";
 import { keysForJob, easeTail, frameAt, withCam } from "./keys.mjs";
 import { packFont } from "./fonts.js";
+import { bakeScene } from "./scene.mjs";
 
 const safe = (n) => (n || "Ролик").replace(/[\/\\:*?"<>|]/g, "-").trim() || "Ролик";
 const r3 = (x) => Math.round(x * 1000) / 1000;
@@ -54,6 +55,7 @@ export function buildJob(P, out, req) {
     clips: Object.fromEntries(used.map((k) => [k, { file: "#" + k }])),
     timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(c.flipH ? { flipH: true } : {}), ...(c.flipV ? { flipV: true } : {}), ...(c.bg ? { bg: c.bg.kind === "color" ? { kind: "color", color: c.bg.color || "#000000" } : { kind: "blur", a: c.bg.a ?? 0.5 } } : {}), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...retimeJob(c, P), ...(c.shutter ? { shutter: c.shutter } : {}), ...(c.pitch ? { pitch: c.pitch } : {}), ...(c.reverse ? { reverse: true } : {}), ...(c.freeze != null ? { freeze: r3(c.freeze) } : {}), ...(c.stab && c.stab !== "off" && stabOf(c) ? { stab: stabForJob(stabCorr(stabOf(c), c.stab, stabOpt(c)), c.in, c.out) } : {}), ...(c.mute ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}), ...(c.fadeIn > 0 ? { fadeIn: r3(c.fadeIn) } : {}), ...(c.fadeOut > 0 ? { fadeOut: r3(c.fadeOut) } : {}) })),
     ...(effects.length ? { effects } : {}),
+    ...sceneJob(P, hid("sc")),
     grade: P.grade || {}, audio: { volume: TR.vid && TR.vid.mute ? 0 : P.volume ?? 1, ...(P.voice || {}) },
     ...((P.cam || []).length ? { cam: P.cam.map((k) => [r3(k.t), +(k.scale ?? 1).toFixed(4), +(k.x ?? 0).toFixed(4), +(k.y ?? 0).toFixed(4), +(k.rot ?? 0).toFixed(4), k.curve || "smooth", ...easeTail(k)]) } : {}),   // движение всего ролика
     ...((P.sounds || []).length && !(TR.sn && TR.sn.mute) ? { sounds: P.sounds.filter((x) => x.start < dur && P.audios?.[x.audio]?.path).map(({ id, audio, layer, ...x }) => ({ ...x, path: P.audios[audio].path, start: r3(x.start), end: r3(Math.min(x.end, dur)), from: r3(x.from || 0) })) } : {}),
@@ -169,4 +171,13 @@ export function openExport(P, out) {
   if (P.export?.done) progress("done");
   else if (P.export && Date.now() - P.export.at < 8 * 3600e3) follow();
   else intro();
+}
+
+// графика сцены: опоры уже в секундах (bakeScene); картинки — путь в MEGA по ключу (run.sh скачивает их в scene.files)
+function sceneJob(P, hidden) {
+  const sc = hidden ? null : bakeScene(P);
+  if (!sc || !sc.elements.length) return {};
+  const keys = new Set(sc.elements.filter((e) => (e.kind === "image") && e.style?.src).map((e) => e.style.src));
+  const paths = Object.fromEntries([...keys].filter((k) => P.images?.[k]?.path).map((k) => [k, P.images[k].path]));
+  return { scene: { ...sc, ...(Object.keys(paths).length ? { paths } : {}) } };
 }

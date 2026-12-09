@@ -8,16 +8,17 @@ import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
 import { drawSubs, drawClouds, drawMaskCached, drawTransitions, band, FONTS, maskAt, masksAt } from "../app/js/subs.mjs";
 import { drawOverlays } from "../app/js/overlays.mjs";
 import { drawEffects, blendModes, blendGroups, drawBlend, blendOf } from "../app/js/effects.mjs";
+import { drawScene } from "../app/js/scene.mjs";
 
 const [, , proj, out, fpsS, Ws, Hs, Ns, Ss] = process.argv;   // Ss — с какого кадра ролика (часть при параллельной сборке)
 const S0 = +(Ss || 0), W = +Ws, H = +Hs, N = +Ns, [fn, fd] = fpsS.split("/").map(Number), fps = fn / (fd || 1);
-const { style, lines = [], fonts, clouds = [], masks = [], overlays = [], transitions = [], effects = [] } = JSON.parse(fs.readFileSync(proj, "utf8")).subs;
+const { style, lines = [], fonts, clouds = [], masks = [], overlays = [], transitions = [], effects = [], scene = null } = JSON.parse(fs.readFileSync(proj, "utf8")).subs;
 for (const f of fonts || []) if (f.file && fs.existsSync(f.file)) GlobalFonts.registerFromPath(f.file, f.name);   // свой шрифт владельца из MEGA
 for (const [name, file] of Object.entries(FONTS)) GlobalFonts.registerFromPath(fileURLToPath(new URL("../app/fonts/" + file, import.meta.url)), name);
 // картинки-фоны за масками (run.sh скачивает их в work/mk и пишет путь в fillFile)
 const maskImgs = new Map();
 for (const m of masks) if (m.fillFile && fs.existsSync(m.fillFile) && !maskImgs.has(m.fillFile)) { try { maskImgs.set(m.fillFile, await loadImage(fs.readFileSync(m.fillFile))); } catch {} }
-const b = masks.length || overlays.length || transitions.length || effects.length ? { y: 0, h: H } : band(W, H, style, lines, clouds);   // маска и наложения — весь кадр
+const b = scene || masks.length || overlays.length || transitions.length || effects.length ? { y: 0, h: H } : band(W, H, style, lines, clouds);   // маска и наложения — весь кадр
 const cv = createCanvas(W, b.h), ctx = cv.getContext("2d");
 const ff = spawn("ffmpeg", ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${b.h}`, "-r", fpsS, "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", out], { stdio: ["pipe", "inherit", "inherit"] });
 const done = new Promise((res, rej) => ff.on("close", (c) => c ? rej(new Error("ffmpeg " + c)) : res()));
@@ -67,6 +68,10 @@ for (const o of overlays) {
   if (o.kind === "image" && o.file && fs.existsSync(o.file)) { try { const img = await loadImage(fs.readFileSync(o.file)); srcs.set(o, { img, w: img.width, h: img.height }); } catch {} }
 }
 const ovSrc = (o) => srcs.get(o) || null;
+// сцена: времена уже в секундах ролика (bakeScene в приложении), картинки — скачанные run.sh файлы по ключу
+const SP = scene ? { clips: [], scene } : null, scImgs = new Map();
+for (const [k, f] of Object.entries((scene && scene.files) || {})) if (fs.existsSync(f)) { try { scImgs.set(k, await loadImage(fs.readFileSync(f))); } catch {} }
+const scEnv = SP ? { img: (k) => scImgs.get(k) || null, mk: (w, h) => createCanvas(w, h) } : null;
 const make = (w, h) => createCanvas(w, h);
 for (let n0 = 0; n0 < N; n0++) {
   const n = n0 + S0;   // номер кадра в ролике
@@ -96,9 +101,9 @@ for (let n0 = 0; n0 < N; n0++) {
   const cO = drawOverlays(ctx, W, H, n / fps, normal, src, make);
   const cT = drawTransitions(ctx, W, H, n / fps, transitions);   // переход закрывает видео и наложения, но не текст
   const cE = drawEffects(ctx, W, H, n / fps, effects, make, true);   // виньетка, зерно, полосы — под текстом
-  const c1 = drawClouds(ctx, W, H, n / fps, clouds), c2 = drawSubs(ctx, W, H, n / fps, lines, style);
-  const cP = tops.length ? drawOverlays(ctx, W, H, n / fps, tops, src, make) : false;
-  const cF = drawEffects(ctx, W, H, n / fps, effects, make, false), any = c0 || cO || cT || cE || c1 || c2 || cP || cF;   // вспышка, затемнение — поверх всего
+  const c1 = drawClouds(ctx, W, H, n / fps, clouds), cS = SP ? drawScene(ctx, W, H, n / fps, SP, { ...scEnv, top: false }) : false, c2 = drawSubs(ctx, W, H, n / fps, lines, style);
+  const cP = tops.length ? drawOverlays(ctx, W, H, n / fps, tops, src, make) : false, cS2 = SP ? drawScene(ctx, W, H, n / fps, SP, { ...scEnv, top: true }) : false;
+  const cF = drawEffects(ctx, W, H, n / fps, effects, make, false), any = c0 || cO || cT || cE || c1 || cS || c2 || cP || cS2 || cF;   // вспышка, затемнение — поверх всего
   ctx.restore();
   const buf = any ? Buffer.from(ctx.getImageData(0, 0, W, b.h).data.buffer) : blank;
   if (!ff.stdin.write(buf)) await new Promise((r) => ff.stdin.once("drain", r));
