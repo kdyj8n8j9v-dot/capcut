@@ -431,7 +431,9 @@ await page.click(".panel-head >> text=Готово").catch(() => {});
   await page.waitForTimeout(300);
   const r = await ed(() => { const o = window.__ed.P.overlays.at(-1), j = window.__ed.job().overlays?.at(-1); return { vol: o.volume, txt: document.body.textContent.includes("Звук этого видео"), jv: j?.volume }; });
   await page.screenshot({ path: "tests/shots/mouse-ovsound.png" });
-  ok(r.vol === 1 && r.txt && r.jv === 1, "видео-наложение со звуком: громкость в панели и в задании " + JSON.stringify(r)); }
+  await page.waitForTimeout(1500);
+  r.thumb = await page.evaluate(() => { const c = [...document.querySelectorAll(".ov.vid canvas.ovt")].at(-1); if (!c || c.width < 2) return 0; const d = c.getContext("2d").getImageData(c.width / 2 | 0, 20, 1, 1).data; return d[0] + d[1] + d[2]; });
+  ok(r.vol === 1 && r.txt && r.jv === 1 && r.thumb > 30, "видео-наложение со звуком: громкость в панели и в задании " + JSON.stringify(r)); }
 // «Фон» клипа (Холст CapCut Pro): «Показать целиком» + «Размытие» — поля залиты размытой копией, уходит сборщику; «Ко всем»
 { await page.click(".panel-head >> text=Готово").catch(() => {}); await page.keyboard.press("Escape").catch(() => {});
   await ed(() => window.__ed.seek(0.3)); await page.locator(".clip").first().click(); await page.waitForTimeout(200);

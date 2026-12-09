@@ -518,3 +518,5 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 .keys-help td { padding: 5px 4px; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 14px; }
 .keys-help td:first-child { width: 44%; white-space: nowrap; }
 .keys-help kbd { font: 600 12px/1 ui-monospace, Menlo, monospace; background: #2c2c30; border: 1px solid #44444a; border-bottom-width: 2px; border-radius: 6px; padding: 4px 7px; color: #fff; }
+.ov canvas.ovt { position: absolute; left: 0; top: 0; height: 100%; width: auto; pointer-events: none; opacity: .9; }
+.ov.vid span { position: relative; }

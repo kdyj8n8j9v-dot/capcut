@@ -946,10 +946,26 @@ export async function openEditor(P, onExit) {
     ovRow.replaceChildren(...Array.from({ length: n }, (_, k) => h("div.orow", {}, P.overlays.filter((o) => (o.layer | 0) === n - 1 - k).map((o) => {
       const r = o.kind === "image" ? ovImgs.get(o.image) : null;
       return h("div.ov" + (o.id === ovSel ? ".sel" : "") + (o.kind === "video" ? ".vid" : "") + (o.top ? ".top" : ""), { "data-id": o.id, style: { left: o.start * pps + "px", width: Math.max(8, (o.end - o.start) * pps - 2) + "px", ...(r && r.img ? { backgroundImage: `url(${r.img.src})` } : {}) } },
+        o.kind === "video" ? h("canvas.ovt") : null,
         h("span", {}, icon(o.kind === "video" ? "film" : o.kind === "shape" ? "arrow" : "photo", 12), ovName(o)), h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }),
         ...(o.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })));
     }))));
-    autoTl(); reveal(ovRow.querySelector(".ov.sel"));
+    paintOvs(); autoTl(); reveal(ovRow.querySelector(".ov.sel"));
+  }
+  // кадры видео-наложения на его полоске (как у клипов): та же лента миниатюр, время — от «from»
+  function paintOvs(key) {
+    for (const el of ovRow.querySelectorAll(".ov.vid")) {
+      const o = P.overlays.find((x) => x.id === el.dataset.id); if (!o || (key && o.media !== key)) continue;
+      const list = thumbs.get(o.media); if (!list) { makeThumbs(o.media); continue; }
+      const cv = el.querySelector("canvas.ovt"); if (!cv || !list.length) continue;
+      const w = Math.min(8000, Math.max(1, Math.round((o.end - o.start) * pps))), hh = 40; cv.width = w; cv.height = hh;
+      const g = cv.getContext("2d"), tw = Math.round(hh * list[0].c.width / list[0].c.height);
+      for (let x = 0; x < w; x += tw) {
+        const time = (o.from || 0) + (x + tw / 2) / pps;
+        let best = list[0]; for (const th of list) if (Math.abs(th.t - time) < Math.abs(best.t - time)) best = th;
+        g.drawImage(best.c, x, 0, tw, hh);
+      }
+    }
   }
   function selectOverlay(id) {
     clearObjSel("overlay"); ovSel = id; pause(); objView = "o-view"; ovTab = 0;
@@ -1612,7 +1628,7 @@ export async function openEditor(P, onExit) {
       const c = document.createElement("canvas"); c.width = tw; c.height = th;
       c.getContext("2d").drawImage(v, 0, 0, tw, th);
       list.push({ t: time, c });
-      if (i === 0 || i % 4 === 3 || i === n - 1) paintClips(key);
+      if (i === 0 || i % 4 === 3 || i === n - 1) { paintClips(key); paintOvs(key); }
     }
     v.src = "";
     if (!P.thumb && P.clips[0]?.media === key && list[0]) { try { P.thumb = list[Math.min(1, list.length - 1)].c.toDataURL("image/jpeg", 0.7); save(); } catch {} }
