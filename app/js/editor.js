@@ -8,7 +8,8 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls } from "./scene.mjs";
+import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf } from "./scene.mjs";
+import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
@@ -3116,13 +3117,18 @@ export async function openEditor(P, onExit) {
     return out;
   }
   // привязка нового в месте линии: к клипу под линией (едет вместе с клипом), без клипов — к секундам
+  // привязка в месте линии: к слову под линией (или следующему в пределах 0,6 с) — едет за речью; иначе к клипу; без клипов — к секундам
   function sceneAnchor(rel) {
     const { starts } = clipStarts(P.clips), i = P.clips.findIndex((c, k) => t >= starts[k] && t < starts[k] + len(c));
-    return i >= 0 ? { c: P.clips[i].id, d: +(t - starts[i] + rel).toFixed(3) } : { t: +(t + rel).toFixed(3) };
+    if (i < 0) return { t: +(t + rel).toFixed(3) };
+    const c = P.clips[i], s = srcAt(c, t - starts[i]), ws = (P.words && P.words[c.media]) || [];
+    const w = ws.find((x) => x.start <= s && x.end > s && x.start >= Math.min(c.in, c.out)) || ws.find((x) => x.start > s && x.start - s < 0.6 && x.start <= Math.max(c.in, c.out));
+    if (w) { const at = { w: [c.media, w.start], c: c.id }, tw = timeOf(P, at); if (tw != null) return { ...at, d: +(t - tw + rel).toFixed(3) }; }
+    return { c: c.id, d: +(t - starts[i] + rel).toFixed(3) };
   }
-  function sceneInsert(pack, msg) {
+  function sceneInsert(pack, msg, comp) {
     begin(); pause(); P.scene ||= { v: 1, elements: [], anims: [] };
-    const id = unpackEls(P.scene, pack, sceneAnchor, uid);
+    const id = comp ? insertComp(P.scene, pack, sceneAnchor, uid) : unpackEls(P.scene, pack, sceneAnchor, uid);
     clearObjSel("scene"); scSel = id; scAnim = null; objView = "sc-edit"; if (panel !== "scene") { panel = "scene"; requestAnimationFrame(fit); }
     layoutScene(); draw(); renderPanel(); syncBar(); save(); if (msg) toast(msg);
   }
@@ -3145,9 +3151,35 @@ export async function openEditor(P, onExit) {
     const pack = packEls(P, el.id), name = el.name || (el.kind === "text" ? String(propOf(el, "text") || "").slice(0, 20) : SC_KIND[el.kind]) || "Моё";
     settings.set("myScene", [{ id: uid(), name, pack }, ...myScene()].slice(0, 60)); toast("Сохранено в «Мои» — вставляется в любом проекте");
   }
+  // живая плитка приёма: тот же drawScene на маленьком холсте, по кругу
+  const libTiles = new Set(); let libRaf = 0;
+  const tilePic = (() => { let c = null; return () => { if (c) return c; c = document.createElement("canvas"); c.width = 120; c.height = 80; const g = c.getContext("2d"), gr = g.createLinearGradient(0, 0, 120, 80); gr.addColorStop(0, "#ff9f0a"); gr.addColorStop(1, "#5e5ce6"); g.fillStyle = gr; g.fillRect(0, 0, 120, 80); return c; }; })();
+  function libTile(comp) {
+    const cv = h("canvas", { width: 240, height: 240 }), P1 = { clips: [], scene: { v: 1, elements: [], anims: [] } }; let n = 0;
+    insertComp(P1.scene, comp, (s) => ({ t: s }), () => "e" + n++);
+    const L = Math.max(2, ...comp.elements.map((e) => e.life?.to?.t || 0)), FW = 240, FH = Math.round(FW * 16 / 9);   // кадр 9:16 шириной с плитку
+    let cy = FH / 2; try { const g = [...sceneGeo(P1, FW, FH, L * 0.6).values()].flatMap((x) => x.quad.map((q) => q[1])); if (g.length) cy = (Math.min(...g) + Math.max(...g)) / 2; } catch {}
+    libTiles.add({ cv, P: P1, len: L + 0.4, FW, FH, dy: 120 - cy });   // приём — в середине квадратной плитки
+    if (!libRaf) libRaf = requestAnimationFrame(libLoop);
+    return cv;
+  }
+  function libLoop(now) {
+    libRaf = 0;
+    for (const x of libTiles) {
+      if (!x.cv.isConnected) { libTiles.delete(x); continue; }
+      const g = x.cv.getContext("2d"), tt = (now / 1000) % x.len;
+      g.clearRect(0, 0, x.cv.width, x.cv.height);
+      g.save(); g.translate(0, x.dy);
+      try { drawScene(g, x.FW, x.FH, tt, x.P, { mk: newCv, img: (k) => (k ? ovImgs.get(k)?.img || null : tilePic()) }); } catch {}
+      g.restore();
+    }
+    if (libTiles.size) libRaf = requestAnimationFrame(libLoop);
+  }
   function sceneAddPanel() {
     const mine = myScene();
-    return [h("p.hint", {}, "Графика рисуется поверх видео и едет за клипом. Нажмите на неё на видео: первое касание — группа, второе — то, что внутри."),
+    const lib = SCENE_LIB;
+    return [h("p.hint", {}, "Графика рисуется поверх видео и едет за словом под линией. Нажмите на неё на видео: первое касание — группа, второе — то, что внутри."),
+      ...libGroups(lib).flatMap((g) => [h("div.sl-top.strong", {}, g), h("div.tiles.anim.sc-lib", {}, lib.filter((c) => (c.group || "Мои") === g).map((c) => h("button", { "data-comp": c.id, "aria-label": c.name, onclick: () => sceneInsert(c, "«" + c.name + "» — в месте линии. Поля приёма — в «Свойствах»", true) }, libTile(c), h("span", {}, c.name))))]),
       h("div.sl-top.strong", {}, "Добавить в месте линии"),
       h("div.seg.sc-presets", {}, [["text", "Текст"], ["rect", "Плашка"], ["ellipse", "Обводка"], ["check", "Галочка"], ["arrow", "Стрелка"]].map(([k, n]) => h("button", { "data-sc-new": k, onclick: () => scNew(k) }, n)),
         h("button", { "data-sc-new": "image", onclick: scNewImage }, "Картинка")),

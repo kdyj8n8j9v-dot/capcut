@@ -1,0 +1,35 @@
+// Библиотека приёмов в приложении: меню «Графика» с живыми плитками, вставка в месте линии с привязкой к слову,
+// поля приёма в «Свойствах». Запуск: node tests/scenelibapp.mjs (сервер tests/serve.py 8765)
+import fs from "fs";
+import { browser, openApp } from "./sceneapp.mjs";
+let failed = 0;
+const ok = (c, name) => { console.log((c ? "  ✓ " : "  ✗ ") + name); if (!c) failed++; };
+const br = await browser();
+async function run(label, viewport, scale) {
+  console.log(label);
+  const { ctx, page, errors, ed } = await openApp(br, viewport, scale);
+  await ed(() => { const P = window.__ed.P, k = P.clips[0].media; P.words = { [k]: Array.from({ length: 14 }, (_, i) => ({ text: "слово" + i, start: 0.3 + i * 0.5, end: 0.7 + i * 0.5 })) }; window.__ed.pause(); window.__ed.seek(2.4); });
+  await page.locator("nav.tools:not([hidden]) [data-tool=scene]").click(); await page.waitForTimeout(600);
+  const tiles = await page.locator(".panel .sc-lib [data-comp]").count();
+  const inked = await ed(() => { const c = document.querySelector('.panel [data-comp="card-shine"] canvas'), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
+  ok(tiles >= 8 && inked > 100, `меню «Графика»: ${tiles} приёмов, плитки живые (${inked} точек)`);
+  await page.screenshot({ path: `tests/shots/scene-lib-${label}.png` });
+  await page.locator('.panel [data-comp="card-shine"]').click(); await page.waitForTimeout(300);
+  const root = await ed(() => window.__ed.P.scene.elements[0]);
+  ok(root.comp?.id === "card-shine" && root.life.from.w && Math.abs(root.life.from.w[1] - 2.3) < 0.01, "вставка: привязка к слову под линией " + JSON.stringify(root.life.from));
+  ok(await ed(() => window.__ed.scSel) === root.id, "вставленный приём выбран");
+  // вырезали начало клипа — приём поехал за словом
+  await ed(() => { const c = window.__ed.P.clips[0]; c.in += 1; window.__ed.layout(); });
+  const t1 = await ed(() => window.__ed.job().scene.elements[0].life.from.t);
+  ok(Math.abs(t1 - 1.4) < 0.05, "вырезали 1 с в начале — приём на 1 с раньше (" + t1 + ")");
+  await ed(() => { const c = window.__ed.P.clips[0]; c.in -= 1; window.__ed.layout(); });
+  ok(!errors.length, "без ошибок " + errors.join("; "));
+  await ctx.close();
+}
+fs.mkdirSync("tests/shots", { recursive: true });
+const only = process.env.ONLY;
+if (!only || only === "ipad") await run("ipad", { width: 1180, height: 820 }, 2);
+if (!only || only === "iphone") await run("iphone", { width: 390, height: 844 }, 2);
+await br.close();
+console.log(failed ? "библиотека: ошибок " + failed : "библиотека: всё верно");
+process.exit(failed ? 1 : 0);

@@ -536,3 +536,4 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 .seg.sc-ease, .seg.sc-presets, .seg.sc-anims { flex-wrap: wrap; }
 .sh-rot { left: 50%; top: 0; margin-top: -44px; }
 .sh-sz { left: 100%; top: 100%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 7px; cursor: nwse-resize; font-size: 15px; }
+.tiles.anim.sc-lib { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); }
