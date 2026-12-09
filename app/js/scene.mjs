@@ -468,3 +468,29 @@ export function parentDelta(geo, id, dx, dy, W, H) {
   const [a, b, c, d] = pg.m, det = a * d - b * c || 1;
   return [(d * dx - c * dy) / det / W, (-b * dx + a * dy) / det / H];
 }
+// значение свойства из панели: число — сдвиг базы и анимаций на ту же разницу; не число (цвет, текст, шрифт) — только база
+export function setProp(sc, id, prop, v) {
+  const el = sc.elements.find((e) => e.id === id);
+  if (!el) return;
+  const cur = getP(baseProps(el), prop);
+  if (typeof v === "number" && typeof cur === "number") { const d = v - cur; shiftProp(sc, id, prop, (x) => x + d); }
+  else setBase(el, prop, v);
+}
+export const propOf = (el, prop) => getP(baseProps(el), prop);
+// копия элемента с детьми и анимациями (новые id), чуть сдвинута
+export function copyEl(sc, id, newId) {
+  const ids = new Set([id]);
+  for (let n = 0; n !== ids.size;) { n = ids.size; for (const e of sc.elements) if (e.parent && ids.has(e.parent)) ids.add(e.id); }
+  const map = new Map([...ids].map((x) => [x, newId()]));
+  const els = sc.elements.filter((e) => ids.has(e.id)).map((e) => ({ ...JSON.parse(JSON.stringify(e)), id: map.get(e.id), ...(e.parent && map.has(e.parent) ? { parent: map.get(e.parent) } : {}) }));
+  const top = els.find((e) => e.id === map.get(id));
+  top.box = { ...(top.box || {}), x: (baseProps(top).x || 0) + 0.04, y: (baseProps(top).y || 0) + 0.03 };
+  const at = sc.elements.findIndex((e) => e.id === id), last = Math.max(...[...ids].map((x) => sc.elements.findIndex((e) => e.id === x)));
+  sc.elements.splice(Math.max(at, last) + 1, 0, ...els);
+  for (const a of (sc.anims || []).filter((a) => ids.has(a.target))) {
+    const b = { ...JSON.parse(JSON.stringify(a)), id: newId(), target: map.get(a.target) };
+    if (b.target === top.id && (b.prop === "x" || b.prop === "y")) { const d = b.prop === "x" ? 0.04 : 0.03; if (typeof b.from === "number") b.from += d; if (typeof b.to === "number") b.to += d; }
+    sc.anims.push(b);
+  }
+  return map.get(id);
+}

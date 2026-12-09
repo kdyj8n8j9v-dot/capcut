@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta } from "./scene.mjs";
+import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS } from "./scene.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
@@ -199,7 +199,8 @@ export async function openEditor(P, onExit) {
       tool("dup", "copy", "Копия", copyObj)),
     cloud: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("cl-edit", "cloud", "Облако", () => openObj("cloud")), tool("dup", "copy", "Копия", copyObj)),
     mask: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("mk-edit", "mask", "Маска", () => openObj("mask")), tool("dup", "copy", "Копия", copyObj)),
-    scene: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj)),
+    scene: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("sc-edit", "magic", "Свойства", () => openObj("scene", "sc-edit")),
+      tool("sc-up", "lup", "Выше", () => sceneOrder(1)), tool("sc-down", "ldown", "Ниже", () => sceneOrder(-1)), tool("dup", "copy", "Копия", copyObj)),
   };
   const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab"]);
   const acts = h("div.acts", {}, h("button.round.act", { "data-tool": "split", onclick: split, "aria-label": "Разрезать", title: "Разрезать в месте линии (⌘B)" }, icon("split", 20)), h("button.round.act.act-del", { "data-tool": "delete", onclick: remove, "aria-label": "Удалить", title: "Удалить выбранное (Delete)" }, icon("trash", 18)),
@@ -2006,6 +2007,7 @@ export async function openEditor(P, onExit) {
   function pickOverlay() { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES }); }
   // «Копия» выбранного текста, наложения, звука, облака, эффекта: встаёт сразу после него (или на свободный ряд)
   function copyObj() {
+    if (objKind() === "scene" && scSel) { begin(); scSel = copyEl(P.scene, scSel, uid); draw(); syncBar(); renderPanel(); save(); toast("Копия"); return; }
     const kinds = { text: [P.texts, txtSel], overlay: [P.overlays, ovSel], sound: [P.sounds, sndSel], cloud: [P.clouds, cloudSel], fx: [P.effects, fxSel], mask: [P.masks, maskSel] };
     const kind = objKind() || panel, [list, id] = kinds[kind] || [];
     const o = list && list.find((x) => x.id === id); if (!o) return;
@@ -2761,6 +2763,8 @@ export async function openEditor(P, onExit) {
       side.replaceChildren(head("Наложение · " + ["Вид", "Анимация", "Маска"][ovTab]),
         h("div.ov-name", {}, icon(o.kind === "video" ? "film" : o.kind === "shape" ? "arrow" : "photo", 16), h("span", {}, ovName(o))),
         h("div.sliders", {}, body.filter(Boolean)));
+    } else if (panel === "scene") {
+      side.replaceChildren(head("Графика"), ...scenePanel());
     } else if (panel === "cloud") {
       const c = P.clouds.find((x) => x.id === cloudSel);
       const csl = (label, key, min, max, show) => CLOUD_KEYS.includes(key)
@@ -3011,6 +3015,55 @@ export async function openEditor(P, onExit) {
     for (let n = 0; n !== gone.size;) { n = gone.size; for (const e of sc.elements) if (e.parent && gone.has(e.parent)) gone.add(e.id); }
     begin(); sc.elements = sc.elements.filter((e) => !gone.has(e.id)); sc.anims = (sc.anims || []).filter((a) => !gone.has(a.target));
     unselectObj(); draw(); save(); toast(gone.size > 1 ? `Удалено: ${gone.size} элемента` : "Удалено");
+  }
+  // порядок рисования: выше/ниже среди соседей (того же родителя)
+  function sceneOrder(dir) {
+    const sc = P.scene, el = sc?.elements.find((e) => e.id === scSel); if (!el) return;
+    const sib = sc.elements.filter((e) => (e.parent || null) === (el.parent || null)), i = sib.indexOf(el), j = i + dir;
+    if (j < 0 || j >= sib.length) return toast(dir > 0 ? "Уже выше всех" : "Уже ниже всех");
+    begin(); const a = sc.elements.indexOf(el), b = sc.elements.indexOf(sib[j]); sc.elements[a] = sib[j]; sc.elements[b] = el; draw(); save();
+  }
+  const SC_KIND = { text: "Текст", shape: "Фигура", image: "Картинка", video: "Видео", group: "Группа" };
+  const SC_SHAPES = [["rect", "Прямоугольник"], ["ellipse", "Круг"], ["line", "Линия"], ["check", "Галочка"], ["cross", "Крестик"], ["arrow", "Стрелка"]];
+  // панель свойств выбранного элемента: всё, что может записать чат, правится здесь
+  function scenePanel() {
+    const sc = P.scene, el = sc?.elements.find((e) => e.id === scSel);
+    if (!el) return [h("p.hint", {}, "Нажмите на графику прямо на видео: первое касание выбирает группу, второе — то, что внутри.")];
+    const get = (k) => propOf(el, k), set = (k) => (v) => { setProp(sc, el.id, k, v); };
+    const pct = (v) => Math.round(v * 100) + " %", num2 = (v) => (Math.round(v * 1000) / 10).toString().replace(".", ",");
+    const sl = (label, k, min, max, o = {}) => slider(label, () => get(k) ?? o.def ?? 0, set(k), { min, max, step: o.step || 0.001, def: o.def ?? 0, show: o.show || num2 });
+    const seg = (k, opts) => h("div.seg", {}, opts.map(([v, n]) => h("button" + (get(k) === v ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, k, v); draw(); renderPanel(); save(); } }, n)));
+    const color = (label, k) => [h("div.sl-top", {}, label), typeof get(k) === "string" || get(k) == null ? colorPicker(() => get(k) || "#ffffff", (v) => { setProp(sc, el.id, k, v); draw(); save(); }, begin) : h("p.hint", {}, "Градиент — правится в данных сцены (чат «Монтаж»).")];
+    const anims = (sc.anims || []).filter((a) => a.target === el.id).length;
+    const out = [h("div.ov-name", {}, h("span", {}, (el.name || SC_KIND[el.kind] || "Элемент") + (anims ? ` · анимаций: ${anims}` : "")))];
+    if (el.kind === "text") {
+      const ta = h("textarea.sc-text", { rows: 2, "aria-label": "Текст", onfocus: begin, oninput: () => { setProp(sc, el.id, "text", ta.value); draw(); save(); } });
+      ta.value = get("text") || "";
+      out.push(ta, h("div.sl-top", {}, "Шрифт"), h("select.sc-font", { "aria-label": "Шрифт", onchange: (e) => { begin(); setProp(sc, el.id, "font", e.target.value); loadFont(e.target.value); draw(); save(); } },
+        Object.keys(SUB_FONTS).map((f) => h("option", { value: f, selected: f === get("font") }, f))),
+        sl("Размер", "size", 0.01, 0.3, { def: 0.06 }), ...color("Цвет", "color"),
+        seg("align", [["left", "Слева"], ["center", "По центру"], ["right", "Справа"]]),
+        sl("Разрядка", "ls", -0.1, 0.5), sl("Межстрочный", "lh", 0.7, 2, { def: 1.15, show: (v) => v.toFixed(2).replace(".", ",") }),
+        sl("Обводка", "stroke", 0, 0.02), ...(get("stroke") > 0 ? color("Цвет обводки", "strokeColor") : []));
+    } else if (el.kind === "shape") {
+      out.push(seg("shape", SC_SHAPES), ...color("Заливка", "fill"),
+        ...(get("shape") === "rect" ? [sl("Скругление", "radius", 0, 0.2)] : []),
+        sl("Обводка", "stroke", 0, 0.03), ...(get("stroke") > 0 ? [...color("Цвет обводки", "strokeColor"), sl("Прорисовка линии", "draw", 0, 1, { def: 1, show: pct })] : []));
+    } else if (el.kind === "image" || el.kind === "video") {
+      out.push(seg("fit", [["cover", "Заполнить"], ["contain", "Вписать"], ["fill", "Растянуть"]]), sl("Скругление", "radius", 0, 0.2),
+        sl("Наезд внутри рамки", "iscale", 1, 3, { def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") }), sl("Сдвиг внутри ↔", "ix", -0.5, 0.5), sl("Сдвиг внутри ↕", "iy", -0.5, 0.5));
+    } else if (el.kind === "group") {
+      out.push(h("button.check" + (get("overflow") === "hidden" ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, "overflow", get("overflow") === "hidden" ? "visible" : "hidden"); draw(); renderPanel(); save(); } },
+        h("i", {}, get("overflow") === "hidden" ? icon("check", 14) : null), "Обрезать по рамке"), sl("Скругление", "radius", 0, 0.2));
+    }
+    out.push(h("div.sl-top.strong", {}, "Вид"),
+      sl("Прозрачность", "opacity", 0, 1, { def: 1, show: pct }), sl("Размер", "scale", 0.05, 5, { def: 1, step: 0.01, show: (v) => "×" + v.toFixed(2).replace(".", ",") }),
+      sl("Поворот", "rot", -180, 180, { step: 0.5, show: (v) => Math.round(v) + "°" }), sl("Размытие", "blur", 0, 0.05));
+    const sh = get("shadow");
+    if (el.kind !== "group") out.push(h("button.check" + (sh ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, "shadow", sh ? null : { x: 0, y: 0.006, blur: 0.012, color: "rgba(0,0,0,0.6)" }); draw(); renderPanel(); save(); } }, h("i", {}, sh ? icon("check", 14) : null), "Тень"),
+      ...(sh ? [sl("Мягкость тени", "shadow.blur", 0, 0.05), sl("Сдвиг тени вниз", "shadow.y", -0.03, 0.03)] : []));
+    out.push(h("div.sl-top.strong", {}, "Обрезка (шторка)"), sl("Слева", "clip.l", 0, 1, { show: pct }), sl("Справа", "clip.r", 0, 1, { show: pct }), sl("Сверху", "clip.t", 0, 1, { show: pct }), sl("Снизу", "clip.b", 0, 1, { show: pct }));
+    return out;
   }
   function selectScene(id) { clearObjSel("scene"); scSel = id; if (panel && panel !== "scene") { panel = null; objView = null; requestAnimationFrame(fit); } pause(); layoutTexts(); layoutOvs(); renderPanel(); syncBar(); draw(); }
   function syncScGizmo() {

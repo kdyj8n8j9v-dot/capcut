@@ -58,6 +58,19 @@ async function run(label, viewport, scale) {
   ok(near(s / sc0, 2, 0.08), `два пальца: размер ×2 (${sc0} → ${s})`);
   await ed(() => window.__ed.seek(2.01)); await page.waitForTimeout(300);
   await page.screenshot({ path: `tests/shots/scene-edit-${label}.png` });
+  // панель «Свойства»: фигура → круг, прозрачность; «Копия»; удалить
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.waitForTimeout(200);
+  await page.locator(".panel .seg button >> text=Круг").click();
+  await page.locator('.panel input[aria-label="Прозрачность"]').fill("0.5");
+  s = await ed(() => window.__ed.P.scene.elements[1].style);
+  ok(s.shape === "ellipse" && Math.abs(s.opacity - 0.5) < 0.01, "панель: фигура «Круг», прозрачность 50 %");
+  await page.screenshot({ path: `tests/shots/scene-panel-${label}.png` });
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=dup]").click(); await page.waitForTimeout(200);
+  const n1 = await ed(() => ({ n: window.__ed.P.scene.elements.length, a: window.__ed.P.scene.anims.length, sel: window.__ed.scSel }));
+  ok(n1.n === 4 && n1.a === 2 && n1.sel !== "a", "«Копия»: элемент и его анимация, выбрана копия");
+  await page.locator('[aria-label="Удалить"]').first().click(); await page.waitForTimeout(200);
+  ok(await ed(() => window.__ed.P.scene.elements.length) === 3, "удалить выбранный");
+  await tap(0.35, 0.4); await tap(0.35, 0.4);
   // касание мимо — выбор снят
   await tap(0.5, 0.9);
   ok(await ed(() => window.__ed.scSel) === null, "касание мимо снимает выбор");
