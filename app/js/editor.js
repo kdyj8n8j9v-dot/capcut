@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES } from "./scene.mjs";
+import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn } from "./scene.mjs";
 import { cloud } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
@@ -199,7 +199,7 @@ export async function openEditor(P, onExit) {
       tool("dup", "copy", "Копия", copyObj)),
     cloud: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("cl-edit", "cloud", "Облако", () => openObj("cloud")), tool("dup", "copy", "Копия", copyObj)),
     mask: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("mk-edit", "mask", "Маска", () => openObj("mask")), tool("dup", "copy", "Копия", copyObj)),
-    scene: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("sc-edit", "magic", "Свойства", () => openObj("scene", "sc-edit")),
+    scene: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("sc-edit", "magic", "Свойства", () => openObj("scene", "sc-edit")), tool("sc-anim", "speed", "Анимация", () => openObj("scene", "sc-anim")),
       tool("sc-up", "lup", "Выше", () => sceneOrder(1)), tool("sc-down", "ldown", "Ниже", () => sceneOrder(-1)), tool("dup", "copy", "Копия", copyObj)),
   };
   const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab"]);
@@ -1369,7 +1369,7 @@ export async function openEditor(P, onExit) {
   let scAnim = null;   // выбранная анимация (id)
   const scLabel = (b) => b.el.name || (b.el.kind === "text" ? String(propOf(b.el, "text") || "").slice(0, 24) : ({ group: "Группа", shape: "Фигура", image: "Картинка", video: "Видео" })[b.el.kind] || "Элемент");
   const layoutScRow = spanRow(scRow, () => lifeBars(P, total()), () => scSel, (id) => { clearObjSel("scene"); scSel = id; scAnim = null; objView = "sc-edit"; }, "sc", scLabel, "scene");
-  const layoutScaRow = spanRow(scaRow, () => (scSel ? scAnimBars(P, scSel) : []), () => scAnim, (id) => { scAnim = id; objView = "sc-edit"; }, "sca", (b) => PROP_NAMES[b.a.prop] || b.a.prop, "scene");
+  const layoutScaRow = spanRow(scaRow, () => (scSel ? scAnimBars(P, scSel) : []), () => scAnim, (id) => { scAnim = id; objView = "sc-anim"; }, "sca", (b) => PROP_NAMES[b.a.prop] || b.a.prop, "scene");
   function layoutScene() { layoutScRow(); layoutScaRow(); }
   // ——— облака: отдельные объекты на своей дорожке
   let cloudSel = null;
@@ -2074,6 +2074,7 @@ export async function openEditor(P, onExit) {
     add.disabled = !k || !!k.miss; del.disabled = !here;
   }
   function keyHere(on) {
+    if (objKind() === "scene") { openObj("scene", "sc-anim"); return toast("У графики движение — это анимации: добавьте готовую или поправьте свою"); }
     const k = keySpot(); if (!k) return toast("Поставьте линию на клип или выберите объект на дорожке");
     if (k.miss) return toast("Поставьте линию на выбранн" + (k.miss === "mk" ? "ую" : "ый") + " " + KEY_NAME[k.miss]);
     if (k.obj) {   // наложение или текст
@@ -3040,6 +3041,7 @@ export async function openEditor(P, onExit) {
     const sl = (label, k, min, max, o = {}) => slider(label, () => get(k) ?? o.def ?? 0, set(k), { min, max, step: o.step || 0.001, def: o.def ?? 0, show: o.show || num2 });
     const seg = (k, opts) => h("div.seg", {}, opts.map(([v, n]) => h("button" + (get(k) === v ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, k, v); draw(); renderPanel(); save(); } }, n)));
     const color = (label, k) => [h("div.sl-top", {}, label), typeof get(k) === "string" || get(k) == null ? colorPicker(() => get(k) || "#ffffff", (v) => { setProp(sc, el.id, k, v); draw(); save(); }, begin) : h("p.hint", {}, "Градиент — правится в данных сцены (чат «Монтаж»).")];
+    if (objView === "sc-anim") return sceneAnimPanel(sc, el);
     const anims = (sc.anims || []).filter((a) => a.target === el.id).length;
     const out = [h("div.ov-name", {}, h("span", {}, (el.name || SC_KIND[el.kind] || "Элемент") + (anims ? ` · анимаций: ${anims}` : "")))];
     if (el.kind === "text") {
@@ -3069,6 +3071,47 @@ export async function openEditor(P, onExit) {
     if (el.kind !== "group") out.push(h("button.check" + (sh ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, "shadow", sh ? null : { x: 0, y: 0.006, blur: 0.012, color: "rgba(0,0,0,0.6)" }); draw(); renderPanel(); save(); } }, h("i", {}, sh ? icon("check", 14) : null), "Тень"),
       ...(sh ? [sl("Мягкость тени", "shadow.blur", 0, 0.05), sl("Сдвиг тени вниз", "shadow.y", -0.03, 0.03)] : []));
     out.push(h("div.sl-top.strong", {}, "Обрезка (шторка)"), sl("Слева", "clip.l", 0, 1, { show: pct }), sl("Справа", "clip.r", 0, 1, { show: pct }), sl("Сверху", "clip.t", 0, 1, { show: pct }), sl("Снизу", "clip.b", 0, 1, { show: pct }));
+    return out;
+  }
+  // анимации элемента: список (выбранная — на дорожке тоже), свойство, от/до, кривая с графиком, длительность, повторы; готовые
+  const EASE_RU = { none: "Ровно", power1: "Мягко", power2: "Средне", power3: "Сильно", power4: "Резко", sine: "Синус", expo: "Экспонента", circ: "Круг", back: "С заходом", elastic: "Пружина", bounce: "Отскок", steps: "Шаги" };
+  function easeGraph(name) {
+    const c = h("canvas.ease-graph", { width: 240, height: 120 }), g = c.getContext("2d"), f = easeFn(name);
+    g.strokeStyle = "rgba(255,255,255,.2)"; g.strokeRect(20, 20, 200, 80); g.strokeStyle = "#ffd60a"; g.lineWidth = 2; g.beginPath();
+    for (let i = 0; i <= 100; i++) { const x = 20 + i * 2, y = 100 - f(i / 100) * 80; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke(); return c;
+  }
+  function sceneAnimPanel(sc, el) {
+    const list = (sc.anims || []).filter((a) => a.target === el.id);
+    if (scAnim && !list.some((a) => a.id === scAnim)) scAnim = null;
+    const a = list.find((x) => x.id === scAnim);
+    const re = () => { layoutScene(); draw(); renderPanel(); save(); };
+    const out = [h("div.ov-name", {}, h("span", {}, (el.name || SC_KIND[el.kind] || "Элемент") + " · анимации"))];
+    out.push(h("div.seg.sc-anims", {}, list.map((x) => h("button" + (x.id === scAnim ? ".on" : ""), { "data-anim": x.id, onclick: () => { scAnim = x.id; const b = scAnimBars(P, el.id).find((y) => y.id === x.id); if (b) seek(b.start); layoutScene(); renderPanel(); } }, PROP_NAMES[x.prop] || x.prop))));
+    if (a) {
+      const [lo, hi] = PROP_RANGE[a.prop] || [-1, 1], cur = propOf(el, a.prop), isNum = typeof cur === "number" || typeof a.to === "number";
+      const ch = (fn) => { begin(); fn(); re(); };
+      out.push(h("div.sl-top", {}, "Свойство"), h("select.sc-prop", { "aria-label": "Свойство", onchange: (e) => ch(() => { a.prop = e.target.value; const v = propOf(el, a.prop); a.to = v; if (a.from !== undefined) a.from = v; }) },
+        Object.entries(PROP_NAMES).map(([k, n]) => h("option", { value: k, selected: k === a.prop }, n))));
+      if (isNum) {
+        const show = (v) => (Math.round(v * 1000) / 1000).toString().replace(".", ",");
+        out.push(h("button.check" + (a.from !== undefined ? ".on" : ""), { onclick: () => ch(() => { if (a.from !== undefined) delete a.from; else a.from = cur; }) }, h("i", {}, a.from !== undefined ? icon("check", 14) : null), "Своё начальное значение (иначе — откуда было)"),
+          ...(a.from !== undefined ? [slider("От", () => a.from, (v) => { a.from = v; }, { min: lo, max: hi, step: 0.001, def: cur, show })] : []),
+          slider("До", () => a.to, (v) => { a.to = v; }, { min: lo, max: hi, step: 0.001, def: cur, show }));
+      } else if (typeof a.to === "string" && a.to.startsWith("#") || /color|fill/i.test(a.prop)) {
+        out.push(h("div.sl-top", {}, "До цвета"), colorPicker(() => (typeof a.to === "string" ? a.to : "#ffffff"), (v) => { a.to = v; draw(); save(); }, begin));
+      }
+      const [fam0, type0] = String(a.ease || "power1.out").split(/[.(]/), fam = EASE_NAMES.includes(fam0) ? fam0 : "power1", type = ["in", "out", "inOut"].includes(type0) ? type0 : "out";
+      const setEase = (f, tp) => ch(() => { a.ease = f === "none" ? "none" : f === "steps" ? "steps(5)" : f + "." + tp; });
+      out.push(h("div.sl-top", {}, "Кривая"), h("div.seg.sc-ease", {}, EASE_NAMES.map((f) => h("button" + (f === fam ? ".on" : ""), { "data-ease": f, onclick: () => setEase(f, type) }, EASE_RU[f] || f))),
+        fam !== "none" && fam !== "steps" ? h("div.seg", {}, [["in", "Разгон"], ["out", "Торможение"], ["inOut", "Плавно"]].map(([k, n]) => h("button" + (k === type ? ".on" : ""), { onclick: () => setEase(fam, k) }, n))) : null,
+        easeGraph(a.ease),
+        slider("Длительность", () => a.dur ?? 0.5, (v) => { a.dur = v; layoutScene(); }, { min: 0, max: 5, step: 0.01, def: 0.5, show: (v) => v.toFixed(2).replace(".", ",") + " с" }),
+        slider("Повторов", () => (a.repeat ?? 0), (v) => { a.repeat = Math.round(v); layoutScene(); }, { min: -1, max: 10, step: 1, def: 0, show: (v) => (v < 0 ? "∞" : String(Math.round(v))) }),
+        h("button.check" + (a.yoyo ? ".on" : ""), { onclick: () => ch(() => { a.yoyo = !a.yoyo; }) }, h("i", {}, a.yoyo ? icon("check", 14) : null), "Туда и обратно"),
+        h("button.btn.wide", { "data-anim-del": "1", onclick: () => ch(() => { sc.anims = sc.anims.filter((x) => x !== a); scAnim = null; }) }, icon("trash", 16), "Убрать эту анимацию"));
+    }
+    out.push(h("div.sl-top.strong", {}, "Добавить здесь (в месте линии)"), h("div.seg.sc-presets", {}, ANIM_PRESETS.filter(([k]) => k !== "draw" || el.kind === "shape").map(([k, n]) => h("button", { "data-preset": k, onclick: () => { begin(); const ids = addPreset(P, el.id, k, t, uid); scAnim = ids[0] || null; re(); } }, n))));
     return out;
   }
   function selectScene(id) { clearObjSel("scene"); scSel = id; scAnim = null; queueMicrotask(layoutScene); if (panel && panel !== "scene") { panel = null; objView = null; requestAnimationFrame(fit); } pause(); layoutTexts(); layoutOvs(); renderPanel(); syncBar(); draw(); }

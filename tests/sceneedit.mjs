@@ -90,6 +90,17 @@ async function run(label, viewport, scale) {
   const dur = await ed(() => window.__ed.P.scene.anims[0].dur);
   ok(Math.abs(dur - 1) < 0.08, "край полоски анимации: длительность 0,5 → " + dur);
   await page.screenshot({ path: `tests/shots/scene-track-${label}.png` });
+  // панель «Анимация»: кривая, готовая анимация в месте линии
+  await ed(() => window.__ed.seek(1.6)); await page.waitForTimeout(150);
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-anim]").click(); await page.waitForTimeout(200);
+  await page.locator(".panel .sc-anims button").first().click(); await page.waitForTimeout(150);
+  await page.locator('.panel .sc-ease [data-ease="back"]').click(); await page.waitForTimeout(150);
+  ok(await ed(() => window.__ed.P.scene.anims[0].ease) === "back.out", "кривая «С заходом»: back.out");
+  await ed(() => window.__ed.seek(1.6)); await page.waitForTimeout(150);
+  await page.locator('.panel [data-preset="pop"]').click(); await page.waitForTimeout(150);
+  const pa = await ed(() => window.__ed.P.scene.anims.at(-1));
+  ok(pa.prop === "scale" && pa.target === "a" && pa.from === 0 && Math.abs((pa.at.t ?? 0) + (pa.at.d || 0) - 1.6) < 0.05, "готовая «Прыжок» в месте линии " + JSON.stringify(pa.at));
+  await page.screenshot({ path: `tests/shots/scene-anim-${label}.png` });
   // касание мимо — выбор снят
   await tap(0.5, 0.9);
   ok(await ed(() => window.__ed.scSel) === null, "касание мимо снимает выбор");

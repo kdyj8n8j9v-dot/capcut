@@ -533,3 +533,34 @@ export function animBars(P, id) {
 export const PROP_NAMES = { x: "Сдвиг ↔", y: "Сдвиг ↕", scale: "Размер", sx: "Ширина", sy: "Высота", rot: "Поворот", opacity: "Прозрачность", blur: "Размытие",
   "clip.l": "Шторка слева", "clip.r": "Шторка справа", "clip.t": "Шторка сверху", "clip.b": "Шторка снизу", color: "Цвет", fill: "Заливка", draw: "Прорисовка",
   iscale: "Наезд внутри", ix: "Сдвиг внутри ↔", iy: "Сдвиг внутри ↕", size: "Размер шрифта", text: "Текст" };
+// пределы значений свойств для ползунков «от/до»
+export const PROP_RANGE = { x: [-0.5, 1.5], y: [-0.5, 1.5], w: [0, 1.5], h: [0, 1.5], scale: [0, 5], sx: [0, 3], sy: [0, 3], rot: [-360, 360], opacity: [0, 1], blur: [0, 0.05],
+  "clip.l": [0, 1], "clip.r": [0, 1], "clip.t": [0, 1], "clip.b": [0, 1], draw: [0, 1], iscale: [1, 3], ix: [-0.5, 0.5], iy: [-0.5, 0.5], size: [0.01, 0.3], radius: [0, 0.2], ls: [-0.1, 0.5] };
+// готовые анимации: что добавить к элементу (from/to — функции от текущих свойств p); end — от конца жизни элемента
+export const ANIM_PRESETS = [
+  ["fadeIn", "Проявление", (p) => [{ prop: "opacity", from: 0, to: p.opacity, dur: 0.4, ease: "power1.out" }]],
+  ["fadeOut", "Исчезновение", (p) => [{ prop: "opacity", to: 0, dur: 0.4, ease: "power1.in", end: true }]],
+  ["wipe", "Шторка", () => [{ prop: "clip.r", from: 1, to: 0, dur: 0.5, ease: "power3.out" }]],
+  ["up", "Выезд снизу", (p) => [{ prop: "y", from: p.y + 0.05, to: p.y, dur: 0.45, ease: "power3.out" }, { prop: "opacity", from: 0, to: p.opacity, dur: 0.3, ease: "none" }]],
+  ["left", "Выезд слева", (p) => [{ prop: "x", from: p.x - 0.08, to: p.x, dur: 0.45, ease: "power3.out" }, { prop: "opacity", from: 0, to: p.opacity, dur: 0.3, ease: "none" }]],
+  ["pop", "Прыжок", (p) => [{ prop: "scale", from: 0, to: p.scale, dur: 0.4, ease: "back.out(2)" }]],
+  ["zoom", "Наезд", (p) => [{ prop: "scale", from: p.scale * 1.25, to: p.scale, dur: 0.5, ease: "power2.out" }, { prop: "opacity", from: 0, to: p.opacity, dur: 0.3, ease: "none" }]],
+  ["draw", "Прорисовка", () => [{ prop: "draw", from: 0, to: 1, dur: 0.6, ease: "power2.inOut" }]],
+  ["blurIn", "Из размытия", (p) => [{ prop: "blur", from: 0.02, to: p.blur, dur: 0.5, ease: "power2.out" }, { prop: "opacity", from: 0, to: p.opacity, dur: 0.3, ease: "none" }]],
+  ["pulse", "Пульс", (p) => [{ prop: "scale", from: p.scale, to: p.scale * 1.06, dur: 0.25, ease: "sine.inOut", repeat: 1, yoyo: true }]],
+  ["swing", "Качание", (p) => [{ prop: "rot", from: p.rot - 3, to: p.rot + 3, dur: 0.8, ease: "sine.inOut", repeat: -1, yoyo: true }]],
+];
+// добавить готовую анимацию в момент t (секунды ролика): опора — та же, что у появления элемента (или его конца), сдвиг — до t
+export function addPreset(P, id, key, t, newId) {
+  const sc = P.scene, el = sc.elements.find((e) => e.id === id), pr = ANIM_PRESETS.find((x) => x[0] === key);
+  if (!el || !pr) return [];
+  const r = resolveScene(P).els.get(id), p = baseProps(el), made = [];
+  for (const a of pr[2](p)) {
+    const { end, ...rest } = a, anchor = end && el.life && el.life.to ? el.life.to : (el.life && el.life.from) || { t: 0 };
+    const base = end && el.life && el.life.to ? r.to : r.from, at0 = end && r.to !== Infinity ? r.to - a.dur : Math.max(t, base);
+    const b = { id: newId(), target: id, ...rest, at: shiftAt(anchor, at0 - (end && el.life && el.life.to ? r.to : r.from)) };
+    for (const k of ["from", "to"]) if (typeof b[k] === "number") b[k] = +b[k].toFixed(4);
+    sc.anims.push(b); made.push(b.id);
+  }
+  return made;
+}
