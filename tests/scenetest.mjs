@@ -103,17 +103,17 @@ eq("приём: корень помнит значения", SC3.elements[0].com
 // проверка сцены (5.1)
 const C = { clips: [{ id: "c1", media: "A", in: 0, out: 3 }], words, images: { k1: {} }, scene: { v: 1, extra: 1, elements: [
   { id: "ok", kind: "text", style: { text: "А", font: "Montserrat" } }, { id: "bad", kind: "sparkle" }, { id: "v", kind: "video" },
-  { id: "s", kind: "shape", style: { shape: "star", glow: 3 } }, { id: "f", kind: "text", style: { font: "Нет такого" } }, { id: "i", kind: "image", style: { src: "k2" } },
+  { id: "s", kind: "shape", style: { shape: "star", wobble: 3 } }, { id: "f", kind: "text", style: { font: "Нет такого" } }, { id: "i", kind: "image", style: { src: "k2" } },
   { id: "w", kind: "shape", life: { from: { w: ["A", 6] } } }],
-  anims: [{ id: "a1", target: "ok", prop: "opacity", to: 1, ease: "wiggle(3)" }, { id: "a2", target: "ok", prop: "glow", to: 1 }, { id: "a3", target: "nope", prop: "x", to: 1 }] } };
+  anims: [{ id: "a1", target: "ok", prop: "opacity", to: 1, ease: "wiggle(3)" }, { id: "a2", target: "ok", prop: "wobble", to: 1 }, { id: "a3", target: "nope", prop: "x", to: 1 }] } };
 const ck = checkScene(C, { fonts: ["Montserrat"] }), has = (id, lv, re) => ck.items.some((x) => x.id === id && x.level === lv && re.test(x.msg));
 eq("check: неизвестный вид — не поддержан", has("bad", "unsupported", /sparkle/) ? 1 : 0, 1);
 eq("check: видео в графике — не поддержано", has("v", "unsupported", /видео/) ? 1 : 0, 1);
-eq("check: неизвестная фигура — упрощено", has("s", "simplified", /star/) && has("s", "simplified", /glow/) ? 1 : 0, 1);
+eq("check: неизвестная фигура — упрощено", has("s", "simplified", /star/) && has("s", "simplified", /wobble/) ? 1 : 0, 1);
 eq("check: шрифт — запасной", has("f", "simplified", /шрифта/) ? 1 : 0, 1);
 eq("check: картинки нет", has("i", "unsupported", /k2/) ? 1 : 0, 1);
 eq("check: слово вырезано — опоры нет", has("w", "unsupported", /опоры/) ? 1 : 0, 1);
-eq("check: кривая и свойство анимации", has("ok", "simplified", /wiggle/) && has("ok", "simplified", /glow/) ? 1 : 0, 1);
+eq("check: кривая и свойство анимации", has("ok", "simplified", /wiggle/) && has("ok", "simplified", /wobble/) ? 1 : 0, 1);
 eq("check: анимация без элемента", has("a3", "unsupported", /nope/) ? 1 : 0, 1);
 eq("check: чистая сцена — без замечаний", checkScene({ clips: [], scene: { v: 1, elements: [{ id: "x", kind: "shape" }], anims: [] } }).items.length, 0);
 // ключи в анимации (6.1) = старые ключи (keys.mjs keyedAt)
