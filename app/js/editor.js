@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { sceneBlends, sceneVideos, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp } from "./scene.mjs";
+import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -396,7 +396,7 @@ export async function openEditor(P, onExit) {
     if (migrateMasks()) save();   // маски клипов → дорожка масок
     await Promise.all(Object.keys(P.media).map(video));
     P.overlays.forEach(loadOv); P.sounds.forEach(loadSnd);
-    for (const o of P.overlays) if (o.behind) for (const k of Object.keys(personRanges(o))) personOf(k, P.media[k]?.name, draw).then(() => alive && draw()).catch(() => {});
+    for (const o of [...P.overlays, ...sceneBehinds(P, null, total())]) if (o.behind) for (const k of Object.keys(personRanges(o))) personOf(k, P.media[k]?.name, draw).then(() => alive && draw()).catch(() => {});
     layout(); seek(t);
     restoreMissing().then(checkProject);
   }
@@ -488,7 +488,7 @@ export async function openEditor(P, onExit) {
       const name = P.media[k]?.name;
       let pm = await personOf(k, name, () => alive && draw()).catch(() => null);
       if (pm && covered(pm, rs)) continue;
-      const all = [...(pm ? pm.ranges : []), ...P.overlays.filter((x) => x.behind).flatMap((x) => personRanges(x)[k] || [])];
+      const all = [...(pm ? pm.ranges : []), ...[...P.overlays, ...sceneBehinds(P, null, total())].filter((x) => x.behind).flatMap((x) => personRanges(x)[k] || [])];
       try { pm = await requestPerson(k, name, all, () => alive && draw()); if (pm) { persons.set(k, pm); draw(); } } catch (e) { if (alive) toast(e.message, 5000); }
     }
     if (alive) { draw(); renderPanel(); }
@@ -554,7 +554,12 @@ export async function openEditor(P, onExit) {
         const only = new Set(list.filter((o) => o.scene).map((o) => o.scene)); if (only.size) drawScene(bx, b.width, b.height, t, P, { ...sceneEnv(), only }); });
     }
     const plain = (hiddenT("ov") ? [] : P.overlays).filter((o) => !blendOf(o.blend)).map((o) => (!playing && o.id === ovSel ? { ...o, in: "none", out: "none" } : o)), behind = plain.filter((o) => o.behind && t >= o.start && t < o.end);
-    if (behind.length) { drawOverlays(c2, over.width, over.height, t, behind, ovSource, makeCv, newCv); personCut(c2, loc, rec, fr); }   // «за человеком»
+    const scBh = P.scene?.elements?.length && !hiddenT("sc") ? sceneBehinds(P, sceneEnv().res, total()).filter((o) => t >= o.start && t < o.end) : [];
+    if (behind.length || scBh.length) {   // «за человеком»: наложения и графика — в слой под человеком
+      drawOverlays(c2, over.width, over.height, t, behind, ovSource, makeCv, newCv);
+      if (scBh.length) drawScene(c2, over.width, over.height, t, P, { ...sceneEnv(), only: new Set(scBh.map((o) => o.scene)) });
+      personCut(c2, loc, rec, fr);
+    }
     drawOverlays(c2, over.width, over.height, t, plain.filter((o) => !o.top && !(behind.length && o.behind)), ovSource, makeCv, newCv);
     const sc = P.scene?.elements?.length && !hiddenT("sc") ? sceneEnv() : null;   // графика сцены: слой «с видео» (under) — здесь, как наложения
     if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, under: true });
@@ -3107,6 +3112,9 @@ export async function openEditor(P, onExit) {
       out.push(h("button.check" + (get("overflow") === "hidden" ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, "overflow", get("overflow") === "hidden" ? "visible" : "hidden"); draw(); renderPanel(); save(); } },
         h("i", {}, get("overflow") === "hidden" ? icon("check", 14) : null), "Обрезать по рамке"), sl("Скругление", "radius", 0, 0.2));
     }
+    if (!el.parent) { const bo = sceneBehinds(P, null, total()).find((x) => x.scene === el.id);
+      out.push(h("button.check" + (get("behind") ? ".on" : ""), { "data-sc-behind": "1", onclick: () => { begin(); setProp(sc, el.id, "behind", !get("behind")); draw(); renderPanel(); save(); const b2 = sceneBehinds(P, null, total()).find((x) => x.scene === el.id); if (b2) ensurePerson(b2); } },
+        h("i", {}, get("behind") ? icon("check", 14) : null), "За человеком (рисунок уходит за голову и руки)")); }
     if (!el.parent) out.push(h("div.sl-top", {}, "Смешивание с видео"), h("div.seg.sc-presets", {}, BLENDS.map(([k, n]) => h("button" + ((get("blend") || "normal") === k ? ".on" : ""), { "data-blend": k, onclick: () => { begin(); setProp(sc, el.id, "blend", k === "normal" ? null : k); draw(); renderPanel(); save(); } }, n))));
     out.push(h("div.sl-top.strong", {}, "Вид"),
       sl("Прозрачность", "opacity", 0, 1, { def: 1, show: pct }), sl("Размер", "scale", 0.05, 5, { def: 1, step: 0.01, show: (v) => "×" + v.toFixed(2).replace(".", ",") }),

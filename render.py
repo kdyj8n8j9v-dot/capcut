@@ -562,6 +562,16 @@ def duck_gain(spans, n, sr, db=-12.0, att=0.08, rel=0.35):
     return 1 - (1 - 10 ** (db / 20)) * a
 
 
+def scene_behind_spans(project):
+    """Время графики сцены «за человеком» (корни со style.behind; время уже в секундах ролика — bakeScene)."""
+    out = []
+    for e in (project.get("scene") or {}).get("elements") or []:
+        if not e.get("parent") and (e.get("style") or {}).get("behind"):
+            lf = e.get("life") or {}
+            out.append((float((lf.get("from") or {}).get("t", 0)), float((lf.get("to") or {}).get("t", 1e9))))
+    return out
+
+
 def deep_filter(wav, atten=40):
     """Шумодав DeepFilterNet (нейросеть: шум в паузах уходит, голос почти не трогается). Программа deep-filter
     (готовая сборка DeepFilterNet на Rust, модель внутри; ставится в программы сборщика) или deepFilter (python).
@@ -1289,7 +1299,7 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
     own = own or bool(fxp)   # pixel effects come after the colour: colour per frame here too
     # «за человеком»: наложение под человеком — смешивается здесь же (поверх цвета), поэтому цвет тоже считается здесь
     PERSON["mattes"].clear(); PERSON["out"].clear(); PERSON["fps"] = float(fps)
-    PERSON["spans"] = [(float(o["start"]), float(o["end"])) for o in project.get("overlays") or [] if o.get("behind")]
+    PERSON["spans"] = [(float(o["start"]), float(o["end"])) for o in project.get("overlays") or [] if o.get("behind")] + scene_behind_spans(project)
     if PERSON["spans"]:
         own = True
         for k, c in clips.items():

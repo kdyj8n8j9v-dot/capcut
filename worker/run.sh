@@ -217,7 +217,7 @@ for i, x in enumerate(p.get("sounds") or []):
     else:
         print("звук не скачался — его не будет в видео", file=sys.stderr)
 # «за человеком»: маски человека для клипов (worker/person.py) — из MEGA «.studio/<имя>.person.pm»
-if any(o.get("behind") for o in p.get("overlays") or []):
+if any(o.get("behind") for o in p.get("overlays") or []) or any(not e.get("parent") and (e.get("style") or {}).get("behind") for e in (p.get("scene") or {}).get("elements") or []):
     os.makedirs("originals", exist_ok=True)
     for k, c in p["clips"].items():
         st = os.path.splitext(c["file"])[0]

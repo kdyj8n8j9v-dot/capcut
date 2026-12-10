@@ -407,7 +407,7 @@ export function drawScene(ctx, W, H, t, P, env) {
   const T = ctx.getTransform ? ctx.getTransform() : null, base = T ? [T.a, T.b, T.c, T.d, T.e, T.f] : ID;   // внешний сдвиг холста (полоса кадра) сохраняется
   // проходы: under — слой «с видео» (там, где наложения: под переходами и эффектами «под текст»); иначе — текстовый слой (top — над титрами)
   // only — только эти корни (слой смешивания); иначе элементы со смешиванием (style.blend) пропускаются: их рисует слой режима
-  const isBlend = (el) => !!(el.style && el.style.blend && el.style.blend !== "normal");
+  const isBlend = (el) => !!(el.style && ((el.style.blend && el.style.blend !== "normal") || el.style.behind));   // смешивание и «за человеком» — свои слои
   const pass = (el) => (env.only ? env.only.has(el.id) : !isBlend(el) && (env.under === true ? !!el.under : (env.under === false ? !el.under : true) && (env.top == null || !!el.top === env.top)));
   for (const el of tree.roots) if (live(el) && pass(el)) { drawEl(ctx, el, base, 1, false); any = true; }
   ctx.restore();
@@ -727,7 +727,7 @@ export function checkComp(c) {
 // Ничего не выбрасывается: неизвестное остаётся в данных, но не рисуется или рисуется проще — и об этом сказано.
 // opt.fonts — список известных шрифтов (иначе шрифты не проверяются). Итог: { items: [{ id, level, msg }], n: { simplified, unsupported } }
 const SHAPES_OK = new Set(["rect", "ellipse", "line", "path", ...Object.keys(PATHS)]);
-const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under", "blend", "mask", "chroma"]);
+const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under", "blend", "mask", "chroma", "behind"]);
 const PROP_KNOWN = (p) => STYLE_KNOWN.has(p) || /^(clip\.[lrtb]|shadow\.(x|y|blur|color)|fill\.(a|soft|color))$/.test(p);
 const FAMS = new Set(["none", "linear", "power0", "power1", "power2", "power3", "power4", "power5", "power6", "quad", "cubic", "quart", "quint", "strong", "sine", "expo", "circ", "back", "elastic", "bounce", "steps"]);
 export function easeKnown(name) {
@@ -821,5 +821,16 @@ export function sceneVideos(P, res, total = Infinity) {
   return sc.elements.filter((e) => e.kind === "video" && e.style && e.style.src).map((e) => {
     const r = life(e);
     return r ? { id: "sc:" + e.id, scene: e.id, kind: "video", media: e.style.src, from: e.style.from || 0, start: r.from, end: Math.min(total, r.to), volume: e.style.volume || 0, fadeIn: e.style.fadeIn || 0, fadeOut: e.style.fadeOut || 0 } : null;
+  }).filter(Boolean);
+}
+
+// корни «за человеком» (style.behind): { id, scene, behind: true, start, end } — рисуются в слое под человеком (как наложения behind)
+export function sceneBehinds(P, res, total = Infinity) {
+  const sc = P.scene;
+  if (!sc || !sc.elements) return [];
+  res = res || resolveScene(P);
+  return sc.elements.filter((e) => !e.parent && e.style && e.style.behind).map((e) => {
+    const r = res.els.get(e.id);
+    return r && r.from != null && r.to != null ? { id: "sc:" + e.id, scene: e.id, behind: true, start: r.from, end: Math.min(total, r.to) } : null;
   }).filter(Boolean);
 }

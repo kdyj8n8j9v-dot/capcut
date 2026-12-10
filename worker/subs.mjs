@@ -8,7 +8,7 @@ import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
 import { drawSubs, drawClouds, drawMaskCached, drawTransitions, band, FONTS, maskAt, masksAt } from "../app/js/subs.mjs";
 import { drawOverlays } from "../app/js/overlays.mjs";
 import { drawEffects, blendModes, blendGroups, drawBlend, blendOf } from "../app/js/effects.mjs";
-import { drawScene, sceneBlends } from "../app/js/scene.mjs";
+import { drawScene, sceneBlends, sceneBehinds } from "../app/js/scene.mjs";
 
 const [, , proj, out, fpsS, Ws, Hs, Ns, Ss] = process.argv;   // Ss — с какого кадра ролика (часть при параллельной сборке)
 const S0 = +(Ss || 0), W = +Ws, H = +Hs, N = +Ns, [fn, fd] = fpsS.split("/").map(Number), fps = fn / (fd || 1);
@@ -27,7 +27,8 @@ const normal = overlays.filter((o) => !blendOf(o.blend) && !o.behind && !o.top),
 // «За человеком»: такие наложения — свой слой во весь кадр с прозрачностью; render.py кладёт его на видео, а поверх — человека
 // из кадра по маске (worker/person.py). Так рисунок уходит за голову и руки.
 const behindList = overlays.filter((o) => o.behind && !blendOf(o.blend));
-const BH = behindList.length ? (() => {
+const scBehind = scene ? sceneBehinds({ clips: [], scene }) : [];   // графика «за человеком» — в том же слое
+const BH = behindList.length || scBehind.length ? (() => {
   const c = createCanvas(W, H), x = c.getContext("2d"), f = out.replace(/\.mov$/, "") + ".behind.mov";
   const p = spawn("ffmpeg", ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", fpsS, "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", f], { stdio: ["pipe", "inherit", "inherit"] });
   return { c, x, f, p, done: new Promise((res, rej) => p.on("close", (k) => k ? rej(new Error("ffmpeg " + k)) : res())), empty: Buffer.alloc(W * H * 4) };
@@ -108,7 +109,9 @@ for (let n0 = 0; n0 < N; n0++) {
   }
   if (BH) {
     BH.x.clearRect(0, 0, W, H);
-    const img = drawOverlays(BH.x, W, H, n / fps, behindList, src, make) ? Buffer.from(BH.x.getImageData(0, 0, W, H).data.buffer) : BH.empty;
+    const on = scBehind.filter((o) => n / fps >= o.start && n / fps < o.end), a1 = drawOverlays(BH.x, W, H, n / fps, behindList, src, make);
+    const a2 = on.length ? drawScene(BH.x, W, H, n / fps, SP, { ...scEnv, only: new Set(on.map((o) => o.scene)) }) : false;
+    const img = a1 || a2 ? Buffer.from(BH.x.getImageData(0, 0, W, H).data.buffer) : BH.empty;
     if (!BH.p.stdin.write(img)) await new Promise((r) => BH.p.stdin.once("drain", r));
   }
   const cO = drawOverlays(ctx, W, H, n / fps, normal, src, make);

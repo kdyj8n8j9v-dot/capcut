@@ -56,6 +56,11 @@ for (const o of [{ shape: "arrow" }, { shape: "dash", glow: 1 }, { shape: "curve
   const raw = (f) => [...execFileSync("ffmpeg", ["-v", "error", "-i", f, "-frames:v", "1", "-vf", "crop=1:1:32:32,format=rgba", "-f", "rawvideo", "-"])];
   const inBlend = out.blend?.[0] && raw(out.blend[0].file), inMain = raw(mov);
   ok(out.blend?.length === 1 && inBlend[0] > 200 && inBlend[1] < 60 && inMain[3] === 0, `сборщик: графика со смешиванием — в слое «${out.blend?.[0]?.mode}», не в обычном (${inBlend} / ${inMain})`);
+  // «за человеком» (6.5d): элемент со style.behind — в слое под человеком, не в обычном
+  fs.writeFileSync(pj, JSON.stringify({ subs: { style: {}, lines: [], scene: { v: 1, elements: [{ id: "h", kind: "shape", life: { from: { t: 0 }, to: { t: 1 } }, box: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }, style: { fill: "#00ff00", behind: true } }], anims: [] } } }));
+  const ob = JSON.parse(execFileSync("node", ["worker/subs.mjs", pj, mov, "10/1", "64", "64", "2"]).toString().trim().split("\n").pop());
+  const inB = ob.behind && raw(ob.behind), inM = raw(mov);
+  ok(!!ob.behind && inB[1] > 200 && inB[0] < 60 && inM[3] === 0, `сборщик: графика «за человеком» — в слое под человеком (${inB} / ${inM})`);
   // видео в графике (6.5c): кадры исходника идут по времени элемента (from — секунда исходника)
   const vid = path.join(d, "v.mp4");
   execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=1,format=yuv420p[a];color=c=blue:s=64x64:d=2[b];[a][b]concat=n=2:v=1", "-r", "10", vid]);
