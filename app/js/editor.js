@@ -3094,7 +3094,9 @@ export async function openEditor(P, onExit) {
     } else if (el.kind === "shape") {
       out.push(seg("shape", SC_SHAPES), ...color("Заливка", "fill"),
         ...(get("shape") === "rect" ? [sl("Скругление", "radius", 0, 0.2)] : []),
-        sl("Обводка", "stroke", 0, 0.03), ...(get("stroke") > 0 ? [...color("Цвет обводки", "strokeColor"), sl("Прорисовка линии", "draw", 0, 1, { def: 1, show: pct })] : []));
+        sl("Обводка", "stroke", 0, 0.03), ...(get("stroke") > 0 ? [...color("Цвет обводки", "strokeColor"), sl("Прорисовка линии", "draw", 0, 1, { def: 1, show: pct })] : []),
+        ...(get("shape") === "line" ? [sl("Изгиб", "bend", -1, 1), sl("Свечение", "glow", 0, 2, { show: pct }), ...(get("glow") > 0 ? color("Цвет свечения", "glowColor") : []),
+          ...[["head", "Наконечник-стрелка"], ["dash", "Пунктир"]].map(([k, n]) => h("button.check" + (get(k) ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, k, !get(k)); draw(); renderPanel(); save(); } }, h("i", {}, get(k) ? icon("check", 14) : null), n))] : []));
     } else if (el.kind === "image" || el.kind === "video") {
       out.push(seg("fit", [["cover", "Заполнить"], ["contain", "Вписать"], ["fill", "Растянуть"]]), sl("Скругление", "radius", 0, 0.2),
         sl("Наезд внутри рамки", "iscale", 1, 3, { def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") }), sl("Сдвиг внутри ↔", "ix", -0.5, 0.5), sl("Сдвиг внутри ↕", "iy", -0.5, 0.5));

@@ -1,6 +1,7 @@
 // Перевод старого в сцену (этап 6): старое рисование = новое попиксельно. node tests/migratetest.mjs
 import { createRequire } from "module";
 import { drawClouds } from "../app/js/subs.mjs";
+import { drawShape as oldShape } from "../app/js/overlays.mjs";
 import { drawScene, migrateClouds, resolveScene } from "../app/js/scene.mjs";
 const { createCanvas } = createRequire(import.meta.url)("@napi-rs/canvas");
 let bad = 0;
@@ -25,5 +26,15 @@ for (const t of [0.1, 0.6, 1.2, 2.1, 2.25, 3, 3.9, 4.8, 5.9]) {
   if (mean > worst[0]) worst = [mean, max, t];
 }
 ok(worst[0] < 0.2 && worst[1] <= 6, `облака: старое = новое (худшее: в среднем ${worst[0].toFixed(3)}/255, наибольшее ${worst[1]} в ${worst[2]} с)`);
+// линии наложений (6.4): старая фигура = линия сцены (без анимаций появления; прорисовка — анимацией draw power2.out)
+for (const o of [{ shape: "arrow" }, { shape: "dash", glow: 1 }, { shape: "curve", bend: 0.5, color: "#ff3b30" }, { shape: "curvearrow", bend: -0.4, width: 0.02, glow: 0.6, glowColor: "#00ffff", rot: 25 }, { shape: "line", draw: 0 }]) {
+  const ov = { start: 0, end: 5, x: 0.45, y: 0.5, scale: 0.6, rot: 0, opacity: 1, in: "none", out: "none", ...o }, S = { shape: "arrow", color: "#ffffff", width: 0.012, glow: 0, glowColor: "#ffd60a", draw: 0.6, bend: 0.35, aspect: 0.3, ...o };
+  const sh = S.shape, w = ov.scale, h = w * W * S.aspect / H;
+  const el = { id: "l", kind: "shape", box: { x: ov.x, y: ov.y, w, h }, style: { shape: "line", rot: ov.rot, stroke: S.width, strokeColor: S.color, bend: sh.startsWith("curve") ? S.bend : 0, head: sh === "arrow" || sh === "curvearrow", dash: sh === "dash", glow: S.glow, glowColor: S.glowColor } };
+  const Q = { clips: [], scene: { v: 1, elements: [el], anims: S.draw > 0 ? [{ id: "d", target: "l", prop: "draw", from: 0, to: 1, at: { t: 0 }, dur: S.draw, ease: "power2.out" }] : [] } };
+  let wst = [0, 0];
+  for (const t of [0.1, 0.3, 1, 3]) { const r = diff(px((x) => oldShape(x, W, H, t, ov)), px((x) => drawScene(x, W, H, t, Q, { mk: (a, b) => createCanvas(a, b) }))); if (r[0] > wst[0]) wst = [...r, t]; }
+  ok(wst[0] < 0.1, `линия «${sh}»${o.glow ? " со свечением" : ""}: старое = новое (худшее ${wst[0].toFixed(3)}/255, наибольшее ${wst[1]})`);
+}
 console.log(bad ? "перевод: ошибок " + bad : "перевод: всё верно");
 process.exit(bad ? 1 : 0);

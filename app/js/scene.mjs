@@ -150,7 +150,7 @@ export function easeFn(name) {
 export const EL_BASE = { x: 0.5, y: 0.5, w: 0, h: 0, ax: 0.5, ay: 0.5, scale: 1, sx: 1, sy: 1, rot: 0, opacity: 1, blur: 0 };
 export const STYLE_DEFAULT = {
   text: { text: "", font: "Montserrat", size: 0.06, color: "#ffffff", align: "center", valign: "middle", lh: 1.15, ls: 0, stroke: 0, strokeColor: "#000000", italic: false },
-  shape: { shape: "rect", fill: "#ffffff", stroke: 0, strokeColor: "#000000", radius: 0, draw: 1 },
+  shape: { shape: "rect", fill: "#ffffff", stroke: 0, strokeColor: "#000000", radius: 0, draw: 1, bend: 0, head: false, dash: false, glow: 0, glowColor: "#ffd60a" },
   image: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0 },
   video: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0 },
   group: { overflow: "visible", radius: 0 },
@@ -253,7 +253,34 @@ function shapeLen(p, g) {
   if (pts) { let L = 0; for (let i = 1; i < pts.length; i++) if (pts[i] && pts[i - 1]) L += Math.hypot((pts[i][0] - pts[i - 1][0]) * g.w, (pts[i][1] - pts[i - 1][1]) * g.h); return L; }
   return 2 * (Math.abs(g.w) + Math.abs(g.h));
 }
+// линия (как у наложений-фигур): по середине box слева направо, bend — изгиб (доля высоты box), прорисовка draw — путь до этой доли,
+// head — залитый наконечник на кончике, dash — пунктир, glow — свечение цветом glowColor
+function drawLine(ctx, p, g, W) {
+  const b = p.bend || 0, n = b ? 64 : 1, pts = [];
+  for (let i = 0; i <= n; i++) { const u = i / n; pts.push([g.x0 + u * g.w, g.y0 + g.h / 2 + (b / 2 - b * 4 * u * (1 - u)) * g.h]); }
+  const L = [0]; for (let i = 1; i < pts.length; i++) L.push(L[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const stop = L[L.length - 1] * Math.max(0, Math.min(1, p.draw ?? 1)), path = [pts[0]];
+  if (stop <= 1e-6) return;
+  for (let i = 1; i < pts.length; i++) {
+    if (L[i] <= stop) { path.push(pts[i]); continue; }
+    const k = (stop - L[i - 1]) / Math.max(1e-6, L[i] - L[i - 1]); path.push([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * k, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k]); break;
+  }
+  const lw = Math.max(1, (p.stroke || 0.01) * W), col = typeof p.strokeColor === "string" ? p.strokeColor : "#ffffff";
+  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = lw;
+  if (p.glow > 0) { ctx.shadowColor = p.glowColor || "#ffd60a"; ctx.shadowBlur = lw * 3 * p.glow; ctx.shadowOffsetX = ctx.shadowOffsetY = 0; }
+  if (p.dash) ctx.setLineDash([lw * 2.5, lw * 2]);
+  const stroke = () => { ctx.beginPath(); ctx.moveTo(path[0][0], path[0][1]); for (const q of path.slice(1)) ctx.lineTo(q[0], q[1]); ctx.stroke(); };
+  stroke(); if (p.glow > 0) stroke();
+  if (p.head && path.length > 1) {
+    const [x1, y1] = path[path.length - 1], [x0, y0] = path[Math.max(0, path.length - 3)], a = Math.atan2(y1 - y0, x1 - x0), hs = lw * 3.2;
+    ctx.setLineDash([]); ctx.beginPath();
+    ctx.moveTo(x1 + Math.cos(a) * hs * 0.4, y1 + Math.sin(a) * hs * 0.4); ctx.lineTo(x1 + Math.cos(a + 2.5) * hs, y1 + Math.sin(a + 2.5) * hs); ctx.lineTo(x1 + Math.cos(a - 2.5) * hs, y1 + Math.sin(a - 2.5) * hs);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.setLineDash([]);
+}
 function drawShape(ctx, p, g, W) {
+  if (p.shape === "line") { drawLine(ctx, p, g, W); return; }
   ctx.beginPath();
   const pts = p.points || PATHS[p.shape];   // shape "path" + points [[x, y] | null (разрыв), …] в долях box; closed — замкнуть
   if (p.shape === "ellipse") ctx.ellipse(g.x0 + g.w / 2, g.y0 + g.h / 2, Math.abs(g.w) / 2, Math.abs(g.h) / 2, 0, -Math.PI / 2, Math.PI * 1.5);   // контур от верхней точки — так «рисуется» обводка
