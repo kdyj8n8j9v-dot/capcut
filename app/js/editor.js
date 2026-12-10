@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp } from "./scene.mjs";
+import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp, migrateOverlays, ovComp } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -102,7 +102,7 @@ export async function openEditor(P, onExit) {
       if (!r || !alive) return;
       if (dirty && !(await ask("В облаке новая версия проекта", (r.by === "claude" ? "Её прислал чат «Монтаж»." : "Она сохранена с другого вашего устройства.") + " Загрузить её? Ваши последние правки на этом устройстве заменятся.", "Загрузить", false))) return;
       for (const k of Object.keys(P)) delete P[k];
-      Object.assign(P, r); P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= []; P.masks ||= []; migrateClouds(P, uid);   // старые облака → графика сцены (рисуется так же)
+      Object.assign(P, r); queueMicrotask(() => { if (migrateOvs()) { layout(); draw(); } }); P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= []; P.masks ||= []; migrateClouds(P, uid);   // старые облака → графика сцены (рисуется так же)
       dirty = false; undo.length = redo.length = 0; sel = null; cloudSel = null; subSel = []; subAll = true; subWord = null; subRowSel = null;
       await db.put("projects", P); titleBtn.textContent = P.name;
       pause(); await loadAll(); fit(); renderPanel(); syncBar(); seek(Math.min(t, total()));
@@ -111,7 +111,7 @@ export async function openEditor(P, onExit) {
   }
   const remoteTimer = setInterval(checkRemote, 25000);
   // дорожки (как в CapCut Pro / Resolve): P.tracks[вид] = { hide, mute, lock } — скрыть (и в готовом видео), без звука, закрепить
-  const TRK = [["vid", "Видео", ["mute", "lock"]], ["ov", "Наложения", ["hide", "lock"]], ["tx", "Текст", ["hide", "lock"]], ["sub", "Субтитры", ["hide"]],
+  const TRK = [["vid", "Видео", ["mute", "lock"]], ["ov", "Наложения", ["hide", "lock"]], ["sc", "Графика", ["hide", "lock"]], ["tx", "Текст", ["hide", "lock"]], ["sub", "Субтитры", ["hide"]],
     ["fx", "Эффекты", ["hide", "lock"]], ["cl", "Облака", ["hide", "lock"]], ["mk", "Маски", ["hide", "lock"]], ["sn", "Музыка и звуки", ["mute", "lock"]]];
   const trk = (k) => (P.tracks && P.tracks[k]) || {}, hiddenT = (k) => !!trk(k).hide, lockedT = (k) => !!trk(k).lock, fxOn = () => (hiddenT("fx") ? [] : P.effects);
   let oneStep = false;   // помощник: много действий — один шаг отмены
@@ -394,6 +394,7 @@ export async function openEditor(P, onExit) {
   function stopFast(rec) { if (rec.stream) { if (rec.stream.cur) rec.hold = rec.stream.cur; rec.stream.stop(); } if (rec.a) rec.a.pause(); }
   async function loadAll() {
     if (migrateMasks()) save();   // маски клипов → дорожка масок
+    if (migrateOvs()) save();   // наложения → графика сцены (рисуется так же)
     await Promise.all(Object.keys(P.media).map(video));
     P.overlays.forEach(loadOv); P.sounds.forEach(loadSnd);
     for (const o of [...P.overlays, ...sceneBehinds(P, null, total())]) if (o.behind) for (const k of Object.keys(personRanges(o))) personOf(k, P.media[k]?.name, draw).then(() => alive && draw()).catch(() => {});
@@ -957,7 +958,17 @@ export async function openEditor(P, onExit) {
     }
   }
   const freeLayer = (s, e, skip) => { for (let n = 0; ; n++) if (!P.overlays.some((o) => o !== skip && (o.layer | 0) === n && o.start < e && o.end > s)) return n; };
+  // наложения стали графикой сцены: размер картинки/кадра для перевода; R — ширина кадра / высота
+  const ovSizeOf = (o) => (o.kind === "video" ? P.media[o.media] : P.images[o.image]) || null;
+  const migrateOvs = () => migrateOverlays(P, uid, ovSizeOf, out().w / out().h);
+  // новое наложение (картинка, видео, линия) — сразу графикой сцены: тот же вид и анимации, что были у наложения
+  function ovToScene(o, msg) {
+    const sz = o.kind === "shape" ? { w: 1000, h: 1000 } : ovSizeOf(o);
+    if (!sz || !sz.w || !sz.h) return toast("Нет размера картинки — попробуйте ещё раз");
+    sceneInsert(ovComp(o, sz.w, sz.h, out().w / out().h), msg, true);
+  }
   function placeOverlay(o) {
+    if (o.kind === "image" || o.kind === "video") return ovToScene({ ...o, start: 0, end: Math.min(o.end - o.start, Math.max(0.5, total())) }, (o.kind === "video" ? "Видео" : "Картинка") + " — в месте линии. Анимация, маска, смешивание — в строке внизу");
     const tot = total(), len = Math.min(o.end - o.start, Math.max(0.5, tot));
     o.start = Math.max(0, Math.min(t, tot - len)); o.end = Math.min(tot, o.start + len);
     o.layer = freeLayer(o.start, o.end);
@@ -966,13 +977,13 @@ export async function openEditor(P, onExit) {
     layoutOvs(); syncOv(); draw(); renderPanel(); syncBar(); save();
   }
   function addOverlayImage(rec) {
-    begin(); pause();
+    pause();
     P.images[rec.key] = { name: rec.name, w: rec.w, h: rec.h, path: rec.path };
     const o = out(), fit0 = Math.min(0.6, 0.6 * (o.h / o.w) * (rec.w / rec.h));
     placeOverlay({ id: uid(), kind: "image", image: rec.key, start: 0, end: 3, ...OV_DEFAULT, scale: Math.round(fit0 * 100) / 100 });
   }
   function addOverlayVideo(rec) {
-    begin(); pause();
+    pause();
     P.media[rec.key] = { name: rec.name, dur: rec.dur, w: rec.w, h: rec.h };
     placeOverlay({ id: uid(), kind: "video", media: rec.key, from: 0, start: 0, end: rec.dur, ...OV_DEFAULT, scale: 0.5, radius: 0.15, volume: 1 });
   }
@@ -980,6 +991,12 @@ export async function openEditor(P, onExit) {
   const ovName = (o) => (o.kind === "shape" ? (SHAPES.find(([k]) => k === (o.shape || SHAPE_DEFAULT.shape)) || [, "Фигура"])[1] : o.kind === "video" ? P.media[o.media]?.name : P.images[o.image]?.name) || "Наложение";
   // векторная фигура (линия, стрелка, пунктир, кривая) — наложение со своим цветом и прорисовкой
   function addShape(shape) {
+    if (true) {   // линия — графикой сцены
+      const o = { kind: "shape", ...SHAPE_DEFAULT, shape, start: 0, end: 3, x: 0.5, y: 0.45, rot: shape.startsWith("curve") ? 0 : -20 };
+      ovToScene(o, "Линия — в месте линии. Изгиб, свечение, наконечник — в «Свойствах»");
+      if (!playing && o.draw > 0) { const s0 = t; stopAt = Math.min(total(), s0 + o.draw + 0.4); play(); }   // сразу показать прорисовку
+      return;
+    }
     begin(); pause();
     const tot = total(), start = Math.max(0, Math.min(t, tot - 0.3)), o = { id: uid(), kind: "shape", ...SHAPE_DEFAULT, shape, start, end: Math.min(tot, start + 3), x: 0.5, y: 0.45, rot: shape.startsWith("curve") ? 0 : -20, layer: 0 };
     o.layer = Math.max(0, ...P.overlays.filter((x) => x.start < o.end && x.end > o.start).map((x) => (x.layer | 0) + 1));

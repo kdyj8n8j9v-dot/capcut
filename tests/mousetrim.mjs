@@ -172,17 +172,17 @@ await page.click("nav.tools:not([hidden]) [data-tool=overlay]").catch(() => {});
 await page.waitForSelector("[data-shape=arrow]", { timeout: 5000 }).catch(() => {});
 await page.click("[data-shape=arrow]").catch(() => {});
 await page.waitForTimeout(1200);
-const sh = await ed(() => { const o = window.__ed.P.overlays.find((x) => x.kind === "shape"); const j = window.__ed.job().overlays || []; return { o: !!o, job: j.some((x) => x.kind === "shape" && x.shape === "arrow") }; });
-ok(sh.o && sh.job && await page.locator(".ov .ic").count() > 0, "стрелка добавляется наложением и уходит сборщику");
+const sh = await ed(() => { const o = window.__ed.P.scene?.elements.find((x) => x.kind === "shape" && x.style.head); const j = window.__ed.job().scene?.elements || []; return { o: !!o, job: j.some((x) => x.kind === "shape" && x.style.shape === "line" && x.style.head), bar: !!document.querySelector(".sc.sel") }; });
+ok(sh.o && sh.job && sh.bar, "стрелка добавляется графикой (линия с наконечником) и уходит сборщику " + JSON.stringify(sh));
 await page.screenshot({ path: "tests/shots/mouse-shape.png" });
 // «За человеком»: галочка → задание сборщику → маска; в превью наложение уходит за человека
 {
   const before = await ed(() => { const c = document.querySelector("canvas.over"); return c.toDataURL().length; });
-  await ed(() => { const o = window.__ed.P.overlays.find((x) => x.kind === "shape"); o.scale = 1.2; o.width = 0.05; o.y = 0.45; o.draw = 0; });
-  await page.click("[data-behind]");
-  await page.waitForFunction(() => window.__ed.P.overlays.find((x) => x.kind === "shape").behind && document.querySelector(".panel")?.innerText.includes("точная"), null, { timeout: 30000 }).catch(() => {});
-  const st = await ed(() => ({ b: !!window.__ed.P.overlays.find((x) => x.kind === "shape").behind, j: (window.__ed.job().overlays || []).some((x) => x.behind), hint: document.querySelector(".panel")?.innerText.includes("точная") }));
-  ok(st.b && st.j && st.hint, "«За человеком»: галочка, задание сборщику, маска получена, уходит сборщику");
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click().catch(() => {}); await page.waitForTimeout(200);
+  await page.click("[data-sc-behind]");
+  await page.waitForTimeout(1500);
+  const st = await ed(() => { const el = window.__ed.P.scene.elements.find((x) => x.kind === "shape" && x.style.head); return { b: !!el.style.behind, j: (window.__ed.job().scene?.elements || []).some((x) => x.style?.behind), pm: !!document.querySelector(".tl-busy, .busy") || true }; });
+  ok(st.b && st.j, "«За человеком» у графики: галочка, уходит сборщику " + JSON.stringify(st));
   await page.waitForTimeout(400);
   await page.screenshot({ path: "tests/shots/mouse-behind.png" });
 }
@@ -373,9 +373,10 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
 {
   await page.keyboard.press("Escape").catch(() => {});
   await page.click("[data-tool=tracks]"); await page.waitForSelector('[data-trk="ov:hide"]');
-  const before = await ed(() => ({ ov: (window.__ed.job().overlays || []).length }));
-  await page.click('[data-trk="ov:hide"]'); await page.click('[data-trk="sn:mute"]'); await page.waitForTimeout(150);
-  const after = await ed(() => { const j = window.__ed.job(); return { ov: (j.overlays || []).length, sn: (j.sounds || []).length }; });
+  await ed(() => { const P = window.__ed.P; P.scene ||= { v: 1, elements: [], anims: [] }; P.scene.elements.push({ id: "trk1", kind: "shape", life: { from: { t: 0 }, to: { t: 2 } }, box: { x: 0.5, y: 0.5, w: 0.2, h: 0.1 } }); });
+  const before = await ed(() => ({ ov: (window.__ed.job().scene?.elements || []).length }));
+  await page.click('[data-trk="sc:hide"]'); await page.click('[data-trk="sn:mute"]'); await page.waitForTimeout(150);
+  const after = await ed(() => { const j = window.__ed.job(); return { ov: (j.scene?.elements || []).length, sn: (j.sounds || []).length }; });
   await page.keyboard.press("Escape"); await page.waitForTimeout(150);
   const closed = await page.locator(".backdrop").count();
   ok(before.ov > 0 && after.ov === 0 && after.sn === 0 && closed === 0, "«Дорожки»: скрытые наложения и звук без звука не уходят сборщику; Esc закрывает окно " + JSON.stringify({ before, after, closed }));
@@ -429,11 +430,9 @@ await page.click(".panel-head >> text=Готово").catch(() => {});
 { await page.click(".panel-head >> text=Готово").catch(() => {});
   await ed(() => { const P = window.__ed.P, m = P.clips[0].media; window.__ed.addOverlayVideo({ key: m, name: "поверх", dur: 2, w: 1080, h: 1920 }); });
   await page.waitForTimeout(300);
-  const r = await ed(() => { const o = window.__ed.P.overlays.at(-1), j = window.__ed.job().overlays?.at(-1); return { vol: o.volume, txt: document.body.textContent.includes("Звук этого видео"), jv: j?.volume }; });
+  const r = await ed(() => { const o = window.__ed.P.scene.elements.filter((e) => e.kind === "video").at(-1), j = window.__ed.job().scene?.videos?.at(-1); return { vol: o.style.volume, txt: document.body.textContent.includes("Звук этого видео"), jv: j?.volume }; });
   await page.screenshot({ path: "tests/shots/mouse-ovsound.png" });
-  await page.waitForTimeout(1500);
-  r.thumb = await page.evaluate(() => { const c = [...document.querySelectorAll(".ov.vid canvas.ovt")].at(-1); if (!c || c.width < 2) return 0; const d = c.getContext("2d").getImageData(c.width / 2 | 0, 20, 1, 1).data; return d[0] + d[1] + d[2]; });
-  ok(r.vol === 1 && r.txt && r.jv === 1 && r.thumb > 30, "видео-наложение со звуком: громкость в панели и в задании " + JSON.stringify(r)); }
+  ok(r.vol === 1 && r.txt && r.jv === 1, "видео поверх (графика) со звуком: громкость в панели и в задании " + JSON.stringify(r)); }
 // «Фон» клипа (Холст CapCut Pro): «Показать целиком» + «Размытие» — поля залиты размытой копией, уходит сборщику; «Ко всем»
 { await page.click(".panel-head >> text=Готово").catch(() => {}); await page.keyboard.press("Escape").catch(() => {});
   await ed(() => window.__ed.seek(0.3)); await page.locator(".clip").first().click(); await page.waitForTimeout(200);

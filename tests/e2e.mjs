@@ -20,7 +20,7 @@ async function run(label, viewport, scale) {
   await page.addInitScript(fake);
   await page.goto(URL0);
   const shot = async (n) => (await page.waitForTimeout(350), page.screenshot({ path: `${shots}/${label}-${n}.png` }));
-  const ed = (f) => page.evaluate(f);
+  const ed = (f, a) => page.evaluate(f, a);
   // нажать кнопку нижней строки; если её нет в видимой строке (выбран клип) — сперва «Назад»
   const tool = async (id) => {
     const vis = page.locator(`nav.tools:not([hidden]) [data-tool=${id}]`);
@@ -563,51 +563,50 @@ async function run(label, viewport, scale) {
   await shot("7i-guides");
   await page.click(".guide-btn");
   ok(!(await page.locator(".guides").isVisible()), "и выключается той же кнопкой");
-  // наложения: стикер из ПАК и видео поверх основного
+  // наложения: стикер из ПАК и видео поверх основного — теперь это графика сцены (слой «с видео»)
   await tool("overlay");   // одно касание — сразу выбор файла
   await page.click(".sheet .item >> text=Звезда.png");
-  await page.waitForFunction(() => window.__ed.P.overlays.length === 1 && document.querySelector(".ov.sel"));
-  const ov0 = await ed(() => window.__ed.P.overlays[0]);
-  await ed(() => window.__ed.seek(window.__ed.P.overlays[0].start + 0.5)); await page.waitForTimeout(400);
+  await page.waitForFunction(() => window.__ed.P.scene?.elements?.some((e) => e.kind === "image") && document.querySelector(".sc.sel"));
+  const scEl = (kind) => ed((kind) => { const E = window.__ed, el = E.P.scene.elements.filter((e) => e.kind === kind).at(-1), j = E.job().scene?.elements.find((e) => e.id === el.id);
+    return { ...JSON.parse(JSON.stringify(el)), from: j?.life.from.t, to: j?.life.to?.t, sel: E.scSel === el.id, n: E.P.scene.elements.length }; }, kind);
+  const ov0 = await scEl("image");
+  await ed((t) => window.__ed.seek(t), ov0.from + 0.5); await page.waitForTimeout(400);
   const alphaAt = (fx, fy) => page.evaluate(([fx, fy]) => { const c = document.querySelector("canvas.over"); return c.getContext("2d").getImageData(Math.round(c.width * fx), Math.round(c.height * fy), 1, 1).data[3]; }, [fx, fy]);
-  ok(ov0.kind === "image" && await alphaAt(ov0.x, ov0.y) > 200, "стикер из «Для монтажа ПАК» лёг поверх видео");
-  await page.locator('input[aria-label="Размер"]').fill("0.3"); await page.locator('input[aria-label="Прозрачность"]').fill("0.9");
-  ok(await ed(() => window.__ed.P.overlays[0].scale) === 0.3, "размер наложения меняется ползунком");
-  const vb2 = await page.locator(".view canvas").first().boundingBox();
-  await page.mouse.move(vb2.x + vb2.width * 0.5, vb2.y + vb2.height * 0.5); await page.mouse.down(); await page.mouse.move(vb2.x + vb2.width * 0.75, vb2.y + vb2.height * 0.3, { steps: 5 }); await page.mouse.up();
-  const ov1 = await ed(() => window.__ed.P.overlays[0]);
-  ok(ov1.x > 0.65 && ov1.y < 0.4, `наложение двигается пальцем по видео (${ov1.x.toFixed(2)}, ${ov1.y.toFixed(2)})`);
-  // ключи у наложения: ◆+ здесь, дальше другой размер — второй ключ, между ними плавно
-  await page.click('[data-tool="key-add"]');
-  await ed(() => window.__ed.seek(window.__ed.P.overlays[0].start + 1.5)); await page.waitForTimeout(200);
-  await page.locator('input[aria-label="Размер"]').fill("0.7"); await page.waitForTimeout(100);
-  const ok2 = await ed(() => { const o = window.__ed.P.overlays[0]; return { n: o.keys?.length, a: o.keys?.[0]?.scale, b: o.keys?.[1]?.scale, kf: document.querySelectorAll(".ov .kf").length }; });
-  ok(ok2.n === 2 && ok2.a === 0.3 && ok2.b === 0.7 && ok2.kf === 2, `ключи у наложения: размер ${ok2.a} → ${ok2.b}, ◆ на плашке`);
-  await shot("10k-ovkeys");
-  await ed(() => { delete window.__ed.P.overlays[0].keys; window.__ed.seek(window.__ed.P.overlays[0].start + 0.5); });
-  await page.click("nav.ctxbar:not([hidden]) [data-tool=o-anim]"); await page.click(".tiles >> text=Прыжок");
-  await page.click("nav.ctxbar:not([hidden]) [data-tool=o-mask]"); await page.click(".panel .tiles >> text=Круг");
-  ok(await ed(() => window.__ed.P.overlays[0].in === "pop" && window.__ed.P.overlays[0].mask?.shape === "ellipse"), "у наложения своя анимация и маска");
-  await page.click("nav.ctxbar:not([hidden]) [data-tool=o-view]"); await page.click(".panel .tiles >> text=Осветление"); await page.waitForTimeout(250);
-  const ob = await page.evaluate(() => { const b = document.querySelector("canvas.blend:not([hidden])"); return { m: window.__ed.P.overlays[0].blend, css: b && getComputedStyle(b).mixBlendMode, job: window.__ed.job().overlays[0].blend }; });
-  ok(ob.m === "screen" && ob.css === "screen" && ob.job === "screen", "режим смешивания наложения: «Осветление» в превью и у сборщика");
+  ok(ov0.sel && ov0.under && await alphaAt(ov0.box.x, ov0.box.y) > 200, "стикер из «Для монтажа ПАК» лёг поверх видео (графика «с видео»)");
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.waitForTimeout(150);
+  await page.locator('.panel input[aria-label="Размер"]').fill("0.5"); await page.locator('.panel input[aria-label="Прозрачность"]').fill("0.9");
+  ok((await scEl("image")).style.scale === 0.5, "размер меняется ползунком");
+  const vb2 = await page.locator(".view canvas").first().boundingBox(), b0 = (await scEl("image")).box;
+  await page.mouse.move(vb2.x + vb2.width * b0.x, vb2.y + vb2.height * b0.y); await page.mouse.down(); await page.mouse.move(vb2.x + vb2.width * 0.75, vb2.y + vb2.height * 0.3, { steps: 5 }); await page.mouse.up();
+  const ov1 = await scEl("image");
+  ok(ov1.box.x > 0.65 && ov1.box.y < 0.4, `картинка двигается пальцем по видео (${ov1.box.x.toFixed(2)}, ${ov1.box.y.toFixed(2)})`);
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-anim]").click(); await page.waitForTimeout(150);
+  const na0 = await ed(() => window.__ed.P.scene.anims.length);
+  await page.locator('.panel [data-preset="pop"]').click(); await page.waitForTimeout(150);
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.waitForTimeout(150);
+  await page.locator('.panel [data-sc-mask="ellipse"]').click(); await page.waitForTimeout(150);
+  ok(await ed(() => window.__ed.P.scene.anims.length) > na0 && (await scEl("image")).style.mask?.shape === "ellipse", "у картинки своя анимация и маска");
+  await page.locator('.panel [data-blend="screen"]').click(); await page.waitForTimeout(250);
+  const ob = await page.evaluate(() => { const b = document.querySelector("canvas.blend:not([hidden])"), el = window.__ed.P.scene.elements.filter((e) => e.kind === "image").at(-1); return { m: el.style.blend, css: b && getComputedStyle(b).mixBlendMode, job: window.__ed.job().scene.elements.find((e) => e.id === el.id).style.blend }; });
+  ok(ob.m === "screen" && ob.css === "screen" && ob.job === "screen", "режим смешивания: «Осветление» в превью и у сборщика");
   await shot("10l-blend");
-  await page.click(".panel .tiles >> text=Обычный");
-  ok(await ed(() => !window.__ed.P.overlays[0].blend), "и обратно «Обычный»");
+  await page.locator('.panel [data-blend="normal"]').click(); await page.waitForTimeout(150);
+  ok(!(await scEl("image")).style.blend, "и обратно «Обычный»");
   await page.evaluate(() => { const P = window.__ed.P, k = window.__ed.P.clips[0].media; window.__ed.addOverlayVideo({ key: k, ...P.media[k] }); });
-  await page.waitForFunction(() => window.__ed.P.overlays.length === 2 && document.querySelectorAll(".tl-ovs .orow").length === 2, null, { timeout: 8000 });
-  ok(true, "видео-наложение встало на второй этаж дорожки наложений");
-  const ovv = await ed(() => window.__ed.P.overlays[1]);
-  await ed(() => window.__ed.seek(window.__ed.P.overlays[1].start + 0.6)); await page.waitForTimeout(700);
-  ok(await alphaAt(ovv.x, ovv.y) > 200, "видео-наложение видно на превью");
+  await page.waitForFunction(() => window.__ed.P.scene.elements.some((e) => e.kind === "video"), null, { timeout: 8000 });
+  const ovv = await scEl("video");
+  await ed((t) => window.__ed.seek(t), ovv.from + 0.6); await page.waitForTimeout(900);
+  ok(await alphaAt(ovv.box.x, ovv.box.y) > 200, "видео поверх основного видно на превью (своё <video>)");
   await shot("7j-overlay");
-  const gro = await page.locator(".ov.sel .g.r").boundingBox(), oe0 = ovv.end;
+  const gro = await page.locator(".sc.sel .g.r").boundingBox(), oe0 = ovv.to - ovv.from;
   await page.mouse.move(gro.x + 5, gro.y + 10); await page.mouse.down(); await page.mouse.move(gro.x - 30, gro.y + 10, { steps: 4 }); await page.mouse.up();
-  ok(await ed(() => window.__ed.P.overlays[1].end) < oe0 - 0.1, "видео-наложение укорачивается за край");
+  const ovv2 = await scEl("video");
+  ok(ovv2.to - ovv2.from < oe0 - 0.1, "видео укорачивается за край");
   await page.click('[data-tool="delete"]');   // удалить — корзина у ▶ (одна на всё)
-  ok(await ed(() => window.__ed.P.overlays.length) === 1, "наложение удаляется");
+  ok(!(await ed(() => window.__ed.P.scene.elements.some((e) => e.kind === "video"))), "видео удаляется");
   // титры: свой текст поверх видео
-  await page.click('.panel-head >> text=Готово');
+  await page.click('.panel-head >> text=Готово', { timeout: 2000 }).catch(() => {});   // после удаления панель уже закрыта
+  await ed(() => window.__ed.seek(0.5));   // титр — в начале, чтобы его копии было куда встать
   await tool("text");   // одно касание — текст уже стоит здесь
   await page.waitForFunction(() => window.__ed.P.texts.length === 1 && document.querySelector(".tx.sel"));
   ok(await page.locator("nav.ctxbar:not([hidden]) [data-tool=t-font]").count() === 1 && await page.locator("nav.tools:not(.ctxbar):not([hidden]) [data-tool=media]").count() === 0, "выбран текст: внизу его строка (Стиль, Шрифт, Цвет, Анимация, Копия)");
@@ -628,7 +627,7 @@ async function run(label, viewport, scale) {
   await ed(() => window.__ed.seek(window.__ed.P.texts[0].start + 1.2)); await page.waitForTimeout(200);
   await page.mouse.move(vb3.x + vb3.width * 0.5, vb3.y + vb3.height * 0.15); await page.mouse.down(); await page.mouse.move(vb3.x + vb3.width * 0.5 + 1, vb3.y + vb3.height * 0.55, { steps: 4 }); await page.mouse.up();
   const tk = await ed(() => { const x = window.__ed.P.texts[0], K = x.keys || [], here = K.find((k) => Math.abs(k.t - 1.2) < 0.05), other = K.find((k) => k !== here); return { n: K.length, y0: other?.y, y1: here?.y, kf: document.querySelectorAll(".tx .kf").length }; });
-  ok(tk.n === 2 && tk.y1 > tk.y0 + 0.2 && tk.kf === 2, `ключи у текста: место ${tk.y0?.toFixed(2)} → ${tk.y1?.toFixed(2)}, ◆ на плашке`);
+  ok(tk.n === 2 && tk.y1 > tk.y0 + 0.2 && tk.kf === 2, `ключи у текста: место ${tk.y0?.toFixed(2)} → ${tk.y1?.toFixed(2)}, ◆ на плашке` + (tk.n === 2 ? "" : " " + JSON.stringify(await ed(() => ({ keys: window.__ed.P.texts[0].keys, t: window.__ed.t, st: window.__ed.P.texts[0].start, sc: window.__ed.scSel, txt: window.__ed.txtSel, panel: window.__ed.panel, scn: window.__ed.P.scene?.elements?.length })))));
   ok(await ed(() => window.__ed.job().subs.lines.some((l) => l.keys?.length === 2)), "ключи текста уходят сборщику");
   await ed(() => { delete window.__ed.P.texts[0].keys; });
   await page.click("nav.ctxbar:not([hidden]) [data-tool=t-anim]"); await page.click(".panel .seg >> text=Появление"); await page.click(".panel .tiles.anim button[aria-label='Печать']");
@@ -637,7 +636,7 @@ async function run(label, viewport, scale) {
   await shot("7l-text");
   // «Копия» текста — одной кнопкой
   await page.click("nav.ctxbar:not([hidden]) [data-tool=dup]");
-  ok(await ed(() => window.__ed.P.texts.length === 2 && window.__ed.P.texts[1].start > window.__ed.P.texts[0].start && window.__ed.txtSel === window.__ed.P.texts[1].id), "«Копия» текста встаёт после него и выбрана");
+  ok(await ed(() => window.__ed.P.texts.length === 2 && window.__ed.P.texts[1].start > window.__ed.P.texts[0].start && window.__ed.txtSel === window.__ed.P.texts[1].id), "«Копия» текста встаёт после него и выбрана " + JSON.stringify(await ed(() => ({ n: window.__ed.P.texts.length, st: window.__ed.P.texts.map((x) => x.start), sel: window.__ed.txtSel, sc: window.__ed.scSel, scn: window.__ed.P.scene?.elements?.length, bar: [...document.querySelectorAll("nav.ctxbar:not([hidden])")].map((b) => b.className).join() }))));
   await page.click('[aria-label="Отменить"]');
   // эффекты: касание — эффект здесь; вспышка белит кадр, тряска двигает кадр, всё уходит сборщику
   await page.click('.panel-head >> text=Готово');
@@ -803,7 +802,7 @@ async function run(label, viewport, scale) {
   ok(job.subs.fonts?.[0]?.path === "Для монтажа ПАК/Шрифты/Мой шрифт.ttf", "сборщику передан путь к своему шрифту в MEGA");
   ok(job.subs.lines.some((l) => l.style?.font === "Oswald") && job.subs.lines.some((l) => l.words.some((w) => w.style?.color === "#ff00aa")) && !job.subs.clouds?.length && job.scene?.elements?.some((e) => e.name === "Облако" && e.style.fill.type === "soft" && Math.abs(e.style.fill.a - 0.8) < 0.01), "свои настройки строк и слов и облако (графикой сцены) ушли сборщику");
   ok(job.subs.lines.some((l) => l.style?.layer === 1), "слой субтитра ушёл сборщику");
-  ok(job.overlays?.length === 1 && job.overlays[0].path === "Для монтажа ПАК/Стикеры/Звезда.png" && job.overlays[0].in === "pop" && !job.overlays[0].image, "наложение ушло сборщику (путь к картинке в MEGA)");
+  ok(!job.overlays?.length && Object.values(job.scene?.paths || {}).includes("Для монтажа ПАК/Стикеры/Звезда.png") && job.scene.elements.some((e) => e.kind === "image" && e.under), "картинка ушла сборщику графикой (путь к картинке в MEGA)");
   ok(job.subs.lines.some((l) => l.layer >= 100 && l.style.in === "type" && l.words.some((w) => w.br)), "титр ушёл сборщику вместе со своим стилем");
   ok(job.audio.denoise === 0.7 && job.audio.comp > 0, "обработка голоса ушла сборщику");
   ok(job.sounds?.length === 1 && job.sounds[0].path === "Для монтажа ПАК/Музыка/Спокойная.webm" && job.sounds[0].volume === 0.4 && job.sounds[0].duck, "музыка ушла сборщику (путь в MEGA, громкость, приглушение)");

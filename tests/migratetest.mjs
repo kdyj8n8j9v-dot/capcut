@@ -2,7 +2,7 @@
 import { createRequire } from "module";
 import { drawClouds } from "../app/js/subs.mjs";
 import { drawShape as oldShape, drawOverlays } from "../app/js/overlays.mjs";
-import { drawScene, migrateClouds, migrateOverlays, resolveScene } from "../app/js/scene.mjs";
+import { drawScene, migrateClouds, migrateOverlays, resolveScene, checkScene } from "../app/js/scene.mjs";
 import { OV_IN, OV_OUT, OV_LOOP } from "../app/js/overlays.mjs";
 const { createCanvas } = createRequire(import.meta.url)("@napi-rs/canvas");
 let bad = 0;
@@ -20,6 +20,7 @@ const clouds = [
 const P = { clips: [], clouds: JSON.parse(JSON.stringify(clouds)) };
 let n = 0;
 ok(migrateClouds(P, () => "e" + n++) === 4 && P.clouds.length === 0 && P.scene.elements.length === 4, "4 облака → сцена (мягкое пятно), P.clouds пуст");
+ok(!checkScene(P).items.length, "переведённые облака — проверка без замечаний");
 const env = { res: resolveScene(P), mk: (w, h) => createCanvas(w, h) };
 let worst = [0, 0];
 for (const t of [0.1, 0.6, 1.2, 2.1, 2.25, 3, 3.9, 4.8, 5.9]) {

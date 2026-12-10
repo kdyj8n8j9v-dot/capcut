@@ -754,7 +754,7 @@ export function checkScene(P, opt = {}) {
     if (e.kind === "text" && fonts && !fonts.has(p.font)) add(e.id, "simplified", `шрифта «${p.font}» нет — будет запасной`);
     if (e.kind === "image" && p.src && P.images && !P.images[p.src]) add(e.id, "unsupported", `картинки «${p.src}» нет в images`);
     if (e.kind === "video" && p.src && P.media && !P.media[p.src]) add(e.id, "unsupported", `видео «${p.src}» нет в media`);
-    if ((p.fill && typeof p.fill === "object" && !Array.isArray(p.fill.stops))) add(e.id, "simplified", "градиент без stops");
+    if (p.fill && typeof p.fill === "object" && p.fill.type !== "soft" && !Array.isArray(p.fill.stops)) add(e.id, "simplified", "градиент без stops");
     const r = res.els.get(e.id);
     if (r && (r.from == null || r.to == null)) add(e.id, "unsupported", "опоры времени нет (слово вырезано, клип или метка удалены) — элемент не показывается");
   }
