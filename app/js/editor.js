@@ -3108,6 +3108,19 @@ export async function openEditor(P, onExit) {
     } else if (el.kind === "image" || el.kind === "video") {
       out.push(seg("fit", [["cover", "Заполнить"], ["contain", "Вписать"], ["fill", "Растянуть"]]), sl("Скругление", "radius", 0, 0.2),
         sl("Наезд внутри рамки", "iscale", 1, 3, { def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") }), sl("Сдвиг внутри ↔", "ix", -0.5, 0.5), sl("Сдвиг внутри ↕", "iy", -0.5, 0.5));
+      // маска и хромакей — как во вкладках наложения (тот же код рисования)
+      const mk = get("mask"), ck = get("chroma"), tog = (k, v) => { begin(); setProp(sc, el.id, k, v); draw(); renderPanel(); save(); };
+      out.push(h("div.sl-top.strong", {}, "Маска"), h("div.seg.sc-presets", {}, MASK_SHAPES.map(([k, n]) => h("button" + ((mk?.shape || "none") === k ? ".on" : ""), { "data-sc-mask": k, onclick: () => tog("mask", k === "none" ? null : { ...MASK_DEFAULT, ...(mk || {}), shape: k }) }, n))),
+        ...(mk ? [sl("Маска ↔", "mask.x", 0, 1, { def: 0.5, show: pct }), sl("Маска ↕", "mask.y", 0, 1, { def: 0.5, show: pct }), sl("Ширина маски", "mask.w", 0.02, 2, { def: MASK_DEFAULT.w, show: pct }),
+          sl("Высота маски", "mask.h", 0.02, 2, { def: MASK_DEFAULT.h, show: pct }), sl("Поворот маски", "mask.rot", -180, 180, { step: 1, show: (v) => Math.round(v) + "°" }), sl("Растушёвка", "mask.feather", 0, 1, { def: MASK_DEFAULT.feather, show: pct }),
+          ...(mk.shape === "rect" ? [sl("Скругление маски", "mask.round", 0, 1, { def: MASK_DEFAULT.round, show: pct })] : []),
+          h("button.check" + (mk.invert ? ".on" : ""), { onclick: () => tog("mask.invert", !mk.invert) }, h("i", {}, mk.invert ? icon("check", 14) : null), "Наоборот (видно снаружи)")] : []),
+        h("button.check" + (ck ? ".on" : ""), { "data-sc-chroma": "1", onclick: () => tog("chroma", ck ? null : { ...CHROMA_DEFAULT }) }, h("i", {}, ck ? icon("check", 14) : null), "Хромакей (убрать зелёный фон)"),
+        ...(ck ? [h("div.sl-top", {}, "Цвет фона"), colorPicker(() => ck.color || CHROMA_DEFAULT.color, (v) => { setProp(sc, el.id, "chroma.color", v); draw(); save(); }, begin),
+          sl("Похожесть", "chroma.sim", 0, 1, { def: CHROMA_DEFAULT.sim, show: pct }), sl("Мягкость края", "chroma.soft", 0, 1, { def: CHROMA_DEFAULT.soft, show: pct }), sl("Убрать зелёный ореол", "chroma.spill", 0, 1, { def: CHROMA_DEFAULT.spill, show: pct })] : []));
+      if (el.kind === "video") out.push(h("div.sl-top.strong", {}, "Звук этого видео"), sl("Громкость", "volume", 0, 2, { def: 0, show: pct }),
+        sl("Плавное начало", "fadeIn", 0, 5, { show: (v) => v.toFixed(1).replace(".", ",") + " с" }), sl("Плавный конец", "fadeOut", 0, 5, { show: (v) => v.toFixed(1).replace(".", ",") + " с" }),
+        sl("Начало в исходнике", "from", 0, Math.max(1, P.media[get("src")]?.dur || 60), { step: 0.01, show: (v) => v.toFixed(2).replace(".", ",") + " с" }));
     } else if (el.kind === "group") {
       out.push(h("button.check" + (get("overflow") === "hidden" ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, "overflow", get("overflow") === "hidden" ? "visible" : "hidden"); draw(); renderPanel(); save(); } },
         h("i", {}, get("overflow") === "hidden" ? icon("check", 14) : null), "Обрезать по рамке"), sl("Скругление", "radius", 0, 0.2));

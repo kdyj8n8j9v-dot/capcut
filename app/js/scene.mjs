@@ -154,7 +154,7 @@ export const STYLE_DEFAULT = {
   text: { text: "", font: "Montserrat", size: 0.06, color: "#ffffff", align: "center", valign: "middle", lh: 1.15, ls: 0, stroke: 0, strokeColor: "#000000", italic: false },
   shape: { shape: "rect", fill: "#ffffff", stroke: 0, strokeColor: "#000000", radius: 0, draw: 1, bend: 0, head: false, dash: false, glow: 0, glowColor: "#ffd60a" },
   image: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },
-  video: { src: "", from: 0, volume: 0, fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },   // src — ключ медиа, from — секунда исходника в начале
+  video: { src: "", from: 0, volume: 0, fadeIn: 0, fadeOut: 0, fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },   // src — ключ медиа, from — секунда исходника в начале
   group: { overflow: "visible", radius: 0 },
 };
 // shadow: { x, y, blur, color } — доли ширины кадра; clip: { l, t, r, b } — срез с каждой стороны, доли своего box

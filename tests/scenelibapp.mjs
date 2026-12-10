@@ -65,6 +65,17 @@ async function run(label, viewport, scale) {
   await page.touchscreen.tap(gx, gy); await page.waitForTimeout(200);
   await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.waitForTimeout(200);
   ok((await page.locator(".panel .sc-issues").textContent()).includes("sparkle"), "в «Свойствах» — что именно не поддержано");
+  // 6.6b: у картинки графики — маска и хромакей в «Свойствах»
+  await ed(() => { const E = window.__ed; E.P.images.k1 = { name: "Звезда.png", w: 300, h: 200, path: "Для монтажа ПАК/Стикеры/Звезда.png" }; E.P.scene = { v: 1, elements: [{ id: "im", kind: "image", life: { from: { t: 0 }, to: { t: 3 } }, box: { x: 0.5, y: 0.5, w: 0.6, h: 0.3 }, style: { src: "k1", fit: "fill" } }], anims: [] }; E.layout(); E.seek(1); });
+  await page.waitForTimeout(300);
+  const [ix, iy] = await ed(() => { const r = document.querySelector("canvas.over").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  await page.touchscreen.tap(ix, iy); await page.waitForTimeout(200);
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.waitForTimeout(200);
+  await page.locator('.panel [data-sc-mask="ellipse"]').click(); await page.waitForTimeout(150);
+  await page.locator('.panel input[aria-label="Растушёвка"]').fill("0.3"); await page.waitForTimeout(100);
+  await page.locator('.panel [data-sc-chroma]').click(); await page.waitForTimeout(150);
+  const st = await ed(() => window.__ed.P.scene.elements[0].style);
+  ok(st.mask?.shape === "ellipse" && Math.abs(st.mask.feather - 0.3) < 0.01 && st.chroma?.sim > 0, "картинка графики: маска с растушёвкой и хромакей из «Свойств»");
   ok(!errors.length, "без ошибок " + errors.join("; "));
   await ctx.close();
 }
