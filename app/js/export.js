@@ -18,7 +18,7 @@ import { buildLines, normStyle, textLines, FONTS } from "./subs.mjs";
 import { clipLen, curveMap, clipStarts, overlapAfter } from "./speed.mjs";
 import { keysForJob, easeTail, frameAt, withCam } from "./keys.mjs";
 import { packFont } from "./fonts.js";
-import { bakeScene } from "./scene.mjs";
+import { bakeScene, sceneVideos } from "./scene.mjs";
 import { speechSpans } from "./duck.mjs";
 
 const safe = (n) => (n || "Ролик").replace(/[\/\\:*?"<>|]/g, "-").trim() || "Ролик";
@@ -28,7 +28,8 @@ export function buildJob(P, out, req) {
   const { starts, total: dur } = clipStarts(P.clips);   // с учётом наплывов
   const TR = P.tracks || {}, hid = (k) => !!(TR[k] && TR[k].hide);   // дорожки, выключенные «глазом», в видео не идут
   const ovs = hid("ov") ? [] : (P.overlays || []).filter((o) => o.start < dur);
-  const used = [...new Set([...P.clips.map((c) => c.media), ...ovs.filter((o) => o.kind === "video").map((o) => o.media)])];
+  const scV = hid("sc") ? [] : sceneVideos(P, null, dur);   // видео в графике сцены: исходники — как у видео-наложений
+  const used = [...new Set([...P.clips.map((c) => c.media), ...ovs.filter((o) => o.kind === "video").map((o) => o.media), ...scV.map((v) => v.media)])];
   const style = normStyle(P.subs?.style), lines = [...(P.subs?.on && !hid("sub") ? buildLines(P.clips, P.words || {}, style) : []), ...(hid("tx") ? [] : textLines(P.texts))];   // субтитры + титры
   const clouds = (hid("cl") ? [] : P.clouds || []).filter((c) => c.start < dur).map(({ id, ...c }) => ({ ...c, start: r3(c.start), end: r3(Math.min(c.end, dur)) }));
   const effects = (hid("fx") ? [] : P.effects || []).filter((f) => f.start < dur).map(({ id, ...f }) => ({ ...f, start: r3(f.start), end: r3(Math.min(f.end, dur)) }));
@@ -181,5 +182,6 @@ function sceneJob(P, hidden) {
   if (!sc || !sc.elements.length) return {};
   const keys = new Set(sc.elements.filter((e) => (e.kind === "image") && e.style?.src).map((e) => e.style.src));
   const paths = Object.fromEntries([...keys].filter((k) => P.images?.[k]?.path).map((k) => [k, P.images[k].path]));
-  return { scene: { ...sc, ...(Object.keys(paths).length ? { paths } : {}) } };
+  const videos = sceneVideos(P).map(({ id, kind, ...v }) => ({ ...v, start: +v.start.toFixed(3), end: +Math.min(v.end, 1e6).toFixed(3) }));
+  return { scene: { ...sc, ...(Object.keys(paths).length ? { paths } : {}), ...(videos.length ? { videos } : {}) } };
 }

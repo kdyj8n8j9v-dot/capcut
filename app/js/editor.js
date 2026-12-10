@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { sceneBlends, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp } from "./scene.mjs";
+import { sceneBlends, sceneVideos, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -668,7 +668,7 @@ export async function openEditor(P, onExit) {
     if (rec && fastOn(rec)) { rec.unlocked = rec.aUnlocked = true; rec.v.pause(); startFast(rec, loc.clip, loc.local); }
     else if (rec && (loc.clip.freeze != null || loc.clip.reverse)) { rec.unlocked = true; rec.v.pause(); }   // стоп-кадр и обратный ход: видео не играет, кадр ставится по часам
     else if (rec) { rec.unlocked = true; rec.vt = undefined; rec.v.__mt = null; rec.rateT = 0; setRate(rec.v, rateAt(loc.clip, loc.local)); rec.v.play().catch(() => {}); }
-    for (const [id, r] of ovVids) if (!r.unlocked) { r.unlocked = true; const o = P.overlays.find((x) => x.id === id); if (o && (o.volume ?? 0) > 0) r.v.muted = false; const p = r.v.play(); p && p.then(() => syncOv()).catch(() => {}); }
+    for (const [id, r] of ovVids) if (!r.unlocked) { r.unlocked = true; const o = [...P.overlays, ...scVids].find((x) => x.id === id); if (o && (o.volume ?? 0) > 0) r.v.muted = false; const p = r.v.play(); p && p.then(() => syncOv()).catch(() => {}); }
     for (const a of sndEls.values()) if (a.el && !a.unlocked) { a.unlocked = true; const p = a.el.play(); p && p.then(() => syncSnd()).catch(() => {}); }
     syncOv(); syncSnd();
     syncBar(); requestAnimationFrame(tick);
@@ -884,7 +884,7 @@ export async function openEditor(P, onExit) {
     const r = ovImgs.get(o.image); return r && r.img ? r : null;
   }
   // сцена: время пересчитывается, когда меняется монтаж (клипы, метки, слова) или сама сцена; шрифты — при каждом пересчёте
-  let scKey = "", scRes = null, scCheck = null, scCheckSaid = false;
+  let scKey = "", scRes = null, scCheck = null, scCheckSaid = false, scVids = [];
   // замечания проверки сцены по элементу (с детьми): «упрощено» / «не поддержано» — ⚠ на полоске и список в панели
   function sceneIssues(id) {
     if (!P.scene?.elements?.length) return [];
@@ -902,9 +902,10 @@ export async function openEditor(P, onExit) {
     const key = JSON.stringify([P.scene, P.clips.map((c) => [c.id, c.media, c.in, c.out, c.speed, c.curve, c.reverse, c.freeze, c.tr]), P.markers, Object.values(P.words || {}).map((l) => l.length)]);
     if (key !== scKey) {
       scKey = key; scRes = resolveScene(P); scCheck = null;
+      scVids = sceneVideos(P, scRes, total()); for (const o of scVids) loadOv(o);   // видео в графике: свой <video>, как у видео-наложения
       for (const el of P.scene.elements) if (el.kind === "text") { const f = el.style?.font || SCENE_STYLE.text.font; if (!fontReady(f)) loadFont(f); }
     }
-    return { res: scRes, img: (k) => (k ? ovImgs.get(k)?.img || (loadMaskImg(k), null) : null), mk: newCv };
+    return { res: scRes, img: (k, el) => { if (el && el.kind === "video") { const r = ovVids.get("sc:" + el.id); return r && r.ok ? r.v : null; } return k ? ovImgs.get(k)?.img || (loadMaskImg(k), null) : null; }, mk: newCv };
   }
   function loadMaskImg(k) { if (k && !ovImgs.has(k)) loadOv({ kind: "image", image: k }); }
   async function loadOv(o) {
@@ -936,7 +937,7 @@ export async function openEditor(P, onExit) {
     return v * (fi > 0 ? Math.min(1, a / fi) : 1) * (fo > 0 ? Math.min(1, b / fo) : 1); };
   // видео-наложения идут вместе с основным: на паузе стоят на нужном кадре, при воспроизведении — играют
   function syncOv() {
-    for (const o of P.overlays) {
+    for (const o of [...P.overlays, ...scVids]) {   // и видео графики сцены (те же правила)
       if (o.kind !== "video") continue;
       const r = ovVids.get(o.id); if (!r || !r.ok) continue;
       const on = t >= o.start && t < o.end, want = (o.from || 0) + (t - o.start);

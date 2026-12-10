@@ -497,6 +497,12 @@ def build_audio(project, out_wav):
             print("шумодав: DeepFilterNet у сборщика нет — работает обычный (afftdn)", file=sys.stderr)
     nf = noise_floor(joined) if (ap["denoise"] or ap["leveler"]) else -60.0
     sounds = [x for x in project.get("sounds") or [] if x.get("file") and Path(x["file"]).exists()]
+    for v in (project.get("scene") or {}).get("videos") or []:   # звук видео в графике сцены — как у видео-наложения
+        if float(v.get("volume") or 0) > 0 and v.get("media") in clips:
+            path = clip_path(clips[v["media"]])
+            if path.exists() and has_audio(path):
+                sounds.append({"file": str(path), "from": float(v.get("from") or 0), "start": float(v["start"]), "end": float(v["end"]),
+                               "volume": float(v["volume"]), "fadeIn": v.get("fadeIn") or 0, "fadeOut": v.get("fadeOut") or 0})
     for o in project.get("overlays") or []:   # звук видео-наложения (app «Наложение» → «Звук этого видео»): как звук на дорожке
         if o.get("kind") == "video" and float(o.get("volume") or 0) > 0 and o.get("clip") in clips:
             path = clip_path(clips[o["clip"]])
@@ -1344,7 +1350,17 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
     if project.get("effects"):
         layer["effects"] = project["effects"]
     if project.get("scene"):   # графика сцены (app/js/scene.mjs) — тот же рисовальщик, что в превью
-        layer["scene"] = project["scene"]
+        sc = dict(project["scene"])
+        vf = {}
+        for v in sc.get("videos") or []:   # видео в графике: исходник и размер кадра — кадры берёт worker/subs.mjs (как у видео-наложений)
+            if v.get("media") in clips and v["media"] not in vf:
+                path = clip_path(clips[v["media"]])
+                if path.exists():
+                    info = probe(path)
+                    vf[v["media"]] = {"src": str(path), "w": info["w"], "h": info["h"]}
+        if vf:
+            sc["vfiles"] = vf
+        layer["scene"] = sc
     if layer.get("scene") or layer.get("lines") or layer.get("clouds") or layer.get("masks") or layer.get("overlays") or layer.get("transitions") or layer.get("effects"):
         # subtitles: the app's own drawing code renders a transparent strip (worker/subs.mjs); it is laid over the graded
         # picture already in 10-bit 4:2:2, so the grade never touches the text and the video stays 10-bit

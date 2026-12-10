@@ -56,6 +56,15 @@ for (const o of [{ shape: "arrow" }, { shape: "dash", glow: 1 }, { shape: "curve
   const raw = (f) => [...execFileSync("ffmpeg", ["-v", "error", "-i", f, "-frames:v", "1", "-vf", "crop=1:1:32:32,format=rgba", "-f", "rawvideo", "-"])];
   const inBlend = out.blend?.[0] && raw(out.blend[0].file), inMain = raw(mov);
   ok(out.blend?.length === 1 && inBlend[0] > 200 && inBlend[1] < 60 && inMain[3] === 0, `сборщик: графика со смешиванием — в слое «${out.blend?.[0]?.mode}», не в обычном (${inBlend} / ${inMain})`);
+  // видео в графике (6.5c): кадры исходника идут по времени элемента (from — секунда исходника)
+  const vid = path.join(d, "v.mp4");
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=1,format=yuv420p[a];color=c=blue:s=64x64:d=2[b];[a][b]concat=n=2:v=1", "-r", "10", vid]);
+  fs.writeFileSync(pj, JSON.stringify({ subs: { style: {}, lines: [], scene: { v: 1, elements: [{ id: "v", kind: "video", life: { from: { t: 0 }, to: { t: 2 } }, box: { x: 0.5, y: 0.5, w: 1, h: 1 }, style: { src: "m", from: 0.5, fit: "fill" } }], anims: [],
+    videos: [{ scene: "v", media: "m", from: 0.5, start: 0, end: 2 }], vfiles: { m: { src: vid, w: 64, h: 64 } } } } }));
+  execFileSync("node", ["worker/subs.mjs", pj, mov, "10/1", "64", "64", "15"]);
+  const fr = (k) => [...execFileSync("ffmpeg", ["-v", "error", "-i", mov, "-vf", `select=eq(n\\,${k}),crop=1:1:32:32,format=rgba`, "-frames:v", "1", "-f", "rawvideo", "-"])];
+  const a = fr(2), b = fr(8);
+  ok(a[0] > 200 && a[2] < 60 && b[2] > 200 && b[0] < 60, `сборщик: видео в графике — кадры исходника с from 0,5 с (0,2 с → красный ${a}, 0,8 с → синий ${b})`);
   fs.rmSync(d, { recursive: true }); }
 console.log(bad ? "перевод: ошибок " + bad : "перевод: всё верно");
 process.exit(bad ? 1 : 0);

@@ -72,7 +72,12 @@ const ovSrc = (o) => srcs.get(o) || null;
 // сцена: времена уже в секундах ролика (bakeScene в приложении), картинки — скачанные run.sh файлы по ключу
 const SP = scene ? { clips: [], scene } : null, scImgs = new Map();
 for (const [k, f] of Object.entries((scene && scene.files) || {})) if (fs.existsSync(f)) { try { scImgs.set(k, await loadImage(fs.readFileSync(f))); } catch {} }
-const scEnv = SP ? { img: (k) => scImgs.get(k) || null, mk: (w, h) => createCanvas(w, h) } : null;
+// видео в графике: кадры тем же декодером Frames, что у видео-наложений; размер — как рамка элемента
+const scVid = ((scene && scene.videos) || []).map((v) => {
+  const f = scene.vfiles && scene.vfiles[v.media], el = scene.elements.find((e) => e.id === v.scene);
+  return f ? { ...v, src: f.src, w: f.w, h: f.h, scale: Math.min(1, Math.max(0.05, ((el && el.box && el.box.w) || 0.5) * ((el && el.style && el.style.scale) || 1))) } : null;
+}).filter(Boolean), scFrames = new Map();
+const scEnv = SP ? { img: (k, el) => { if (el && el.kind === "video") { const f = scFrames.get(el.id); return f && f.got ? f.cv : null; } return scImgs.get(k) || null; }, mk: (w, h) => createCanvas(w, h) } : null;
 const make = (w, h) => createCanvas(w, h);
 for (let n0 = 0; n0 < N; n0++) {
   const n = n0 + S0;   // номер кадра в ролике
@@ -87,6 +92,13 @@ for (let n0 = 0; n0 < N; n0++) {
     if (on && !f && !o.dead) { f = new Frames(o, n / fps); srcs.set(o, f); f.src = { img: f.cv, w: o.w, h: o.h }; }
     if (on && f && !(await f.next())) { f.close(); o.dead = true; srcs.set(o, null); }   // видео не читается — без него
     if (!on && f && n / fps >= o.end) { f.close(); srcs.set(o, null); }
+  }
+  for (const v of scVid) {   // видео в графике: свой поток кадров на время элемента
+    const on = n / fps >= v.start && n / fps < v.end;
+    let f = scFrames.get(v.scene);
+    if (on && !f && !v.dead) { f = new Frames(v, n / fps); scFrames.set(v.scene, f); }
+    if (on && f && !(await f.next())) { f.close(); v.dead = true; scFrames.set(v.scene, null); }
+    if (!on && f && n / fps >= v.end) { f.close(); scFrames.set(v.scene, null); }
   }
   const src = (o) => { const s = ovSrc(o); return s && s.src ? s.src : s; };
   const groups = blendGroups(n / fps, [...overlays, ...scBlends], effects);
@@ -113,7 +125,8 @@ for (let n0 = 0; n0 < N; n0++) {
 ff.stdin.end();
 for (const L of bl) L.p.stdin.end();
 if (BH) BH.p.stdin.end();
-for (const f of srcs.values()) if (f && f.close) f.close();   // видео-наложения, которые шли до конца ролика
+for (const f of srcs.values()) if (f && f.close) f.close();
+for (const f of scFrames.values()) if (f && f.close) f.close();   // видео-наложения, которые шли до конца ролика
 await done;
 for (const L of bl) await L.done;
 if (BH) await BH.done;

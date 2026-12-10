@@ -96,6 +96,11 @@ async function run(label, viewport, scale) {
   const starF = path.join(os.tmpdir(), "star.png");
   { const { createCanvas } = createRequire(import.meta.url)("@napi-rs/canvas"), c = createCanvas(300, 200), g = c.getContext("2d"); g.fillStyle = "#ff2d55"; g.beginPath(); g.ellipse(150, 100, 140, 90, 0, 0, 7); g.fill(); fs.writeFileSync(starF, c.toBuffer("image/png")); }
   for (const t of [1.24, 2.2, 3]) await parity(t, { star: starF });   // времена — на сетке кадров сборщика (50 к/с)
+  // 6.5c: видео в графике (исходник клипа в рамке) — свой <video>, кадр на холсте
+  await ed(() => { const P = window.__ed.P, k = P.clips[0].media; P.scene = { v: 1, elements: [{ id: "vv", kind: "video", box: { x: 0.5, y: 0.5, w: 0.5, h: 0.3 }, style: { src: k, from: 2, fit: "cover", radius: 0.03 } }], anims: [] }; window.__ed.layout(); window.__ed.seek(1); });
+  await page.waitForFunction(() => { const c = document.querySelector("canvas.over"), d = c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data; return d[3] > 250; }, null, { timeout: 8000 }).catch(() => {});
+  const vp = await pix(0.5, 0.5);
+  ok(vp[3] > 250 && (vp[0] + vp[1] + vp[2]) > 30, "видео в графике: кадр исходника в рамке " + vp);
   ok(!errors.length, "без ошибок " + errors.join("; "));
   await ctx.close();
 }

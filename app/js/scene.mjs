@@ -154,7 +154,7 @@ export const STYLE_DEFAULT = {
   text: { text: "", font: "Montserrat", size: 0.06, color: "#ffffff", align: "center", valign: "middle", lh: 1.15, ls: 0, stroke: 0, strokeColor: "#000000", italic: false },
   shape: { shape: "rect", fill: "#ffffff", stroke: 0, strokeColor: "#000000", radius: 0, draw: 1, bend: 0, head: false, dash: false, glow: 0, glowColor: "#ffd60a" },
   image: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },
-  video: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0 },
+  video: { src: "", from: 0, volume: 0, fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },   // src — ключ медиа, from — секунда исходника в начале
   group: { overflow: "visible", radius: 0 },
 };
 // shadow: { x, y, blur, color } — доли ширины кадра; clip: { l, t, r, b } — срез с каждой стороны, доли своего box
@@ -745,7 +745,7 @@ export function checkScene(P, opt = {}) {
   }
   for (const e of sc.elements) {
     if (!SCENE_KINDS.has(e.kind)) add(e.id, "unsupported", `вид «${e.kind}» не рисуется`);
-    else if (e.kind === "video") add(e.id, "unsupported", "видео внутри графики не рисуется — поставьте видео-наложением или готовым куском (baked)");
+    else if (e.kind === "video" && !(e.style && e.style.src)) add(e.id, "unsupported", "у видео нет src (ключа медиа)");
     if (e.parent && !ids.has(e.parent)) add(e.id, "simplified", `родитель «${e.parent}» не найден — элемент стоит сам по себе`);
     for (const k of Object.keys(e.style || {})) if (!STYLE_KNOWN.has(k)) add(e.id, "simplified", `свойство «${k}» не используется`);
     const p = baseProps(e);
@@ -753,6 +753,7 @@ export function checkScene(P, opt = {}) {
     if (e.kind === "shape" && p.shape === "path" && !Array.isArray(p.points)) add(e.id, "unsupported", "у фигуры path нет points");
     if (e.kind === "text" && fonts && !fonts.has(p.font)) add(e.id, "simplified", `шрифта «${p.font}» нет — будет запасной`);
     if (e.kind === "image" && p.src && P.images && !P.images[p.src]) add(e.id, "unsupported", `картинки «${p.src}» нет в images`);
+    if (e.kind === "video" && p.src && P.media && !P.media[p.src]) add(e.id, "unsupported", `видео «${p.src}» нет в media`);
     if ((p.fill && typeof p.fill === "object" && !Array.isArray(p.fill.stops))) add(e.id, "simplified", "градиент без stops");
     const r = res.els.get(e.id);
     if (r && (r.from == null || r.to == null)) add(e.id, "unsupported", "опоры времени нет (слово вырезано, клип или метка удалены) — элемент не показывается");
@@ -808,5 +809,17 @@ export function sceneBlends(P, res, total = Infinity) {
   return sc.elements.filter((e) => !e.parent && e.style && e.style.blend && e.style.blend !== "normal").map((e) => {
     const r = res.els.get(e.id);
     return r && r.from != null && r.to != null ? { id: "sc:" + e.id, scene: e.id, blend: e.style.blend, start: r.from, end: Math.min(total, r.to) } : null;
+  }).filter(Boolean);
+}
+
+// видео в графике как «видео-наложения» (их кадры и звук ведёт та же машинерия): { id, scene, kind: "video", media, from, start, end, volume }
+export function sceneVideos(P, res, total = Infinity) {
+  const sc = P.scene;
+  if (!sc || !sc.elements) return [];
+  res = res || resolveScene(P);
+  const life = (e) => { const r = res.els.get(e.id); if (!r || r.from == null || r.to == null) return null; if (!e.parent) return r; const pr = life(sc.elements.find((x) => x.id === e.parent) || {}); return pr ? { from: Math.max(r.from, pr.from), to: Math.min(r.to, pr.to) } : r; };
+  return sc.elements.filter((e) => e.kind === "video" && e.style && e.style.src).map((e) => {
+    const r = life(e);
+    return r ? { id: "sc:" + e.id, scene: e.id, kind: "video", media: e.style.src, from: e.style.from || 0, start: r.from, end: Math.min(total, r.to), volume: e.style.volume || 0, fadeIn: e.style.fadeIn || 0, fadeOut: e.style.fadeOut || 0 } : null;
   }).filter(Boolean);
 }

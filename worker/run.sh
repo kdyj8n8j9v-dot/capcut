@@ -232,7 +232,7 @@ PY
     fi
     name=$(python3 -c 'import json,sys;p=json.load(open(sys.argv[1]));print((p.get("name") or p.get("id") or "edit").replace("/","-"))' work/project.json)
     echo "::add-mask::$name"
-    files=$(python3 -c 'import json,sys;p=json.load(open(sys.argv[1]));u={s["clip"] for s in p["timeline"]}|{o["clip"] for o in p.get("overlays") or [] if o.get("kind")=="video"};print("\n".join(p["clips"][k]["file"] for k in u))' work/project.json)
+    files=$(python3 -c 'import json,sys;p=json.load(open(sys.argv[1]));u={s["clip"] for s in p["timeline"]}|{o["clip"] for o in p.get("overlays") or [] if o.get("kind")=="video"}|{v["media"] for v in (p.get("scene") or {}).get("videos") or [] if v.get("media") in p["clips"]};print("\n".join(p["clips"][k]["file"] for k in u))' work/project.json)
     while IFS= read -r f; do echo "::add-mask::$f"; echo "::add-mask::${f%.*}"; ANY_SOURCE=1 bash scripts/cloud.sh pull "$f" </dev/null; [ -f "originals/$f" ] || { echo "оригинал не скачался" >&2; exit 1; }; done <<< "$files"
     if [ "$job" = export-prep ]; then
       if [ "$req" = selftest ]; then echo "Кодирование на настоящем видео (качество и скорость):"; bash tests/encbench.sh "originals/$first" 1 || true; fi
