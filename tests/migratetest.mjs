@@ -2,7 +2,8 @@
 import { createRequire } from "module";
 import { drawClouds } from "../app/js/subs.mjs";
 import { drawShape as oldShape, drawOverlays } from "../app/js/overlays.mjs";
-import { drawScene, migrateClouds, resolveScene } from "../app/js/scene.mjs";
+import { drawScene, migrateClouds, migrateOverlays, resolveScene } from "../app/js/scene.mjs";
+import { OV_IN, OV_OUT, OV_LOOP } from "../app/js/overlays.mjs";
 const { createCanvas } = createRequire(import.meta.url)("@napi-rs/canvas");
 let bad = 0;
 const ok = (c, n) => { console.log((c ? "  ✓ " : "  ✗ ") + n); if (!c) bad++; };
@@ -71,5 +72,28 @@ for (const o of [{ shape: "arrow" }, { shape: "dash", glow: 1 }, { shape: "curve
   const a = fr(2), b = fr(8);
   ok(a[0] > 200 && a[2] < 60 && b[2] > 200 && b[0] < 60, `сборщик: видео в графике — кадры исходника с from 0,5 с (0,2 с → красный ${a}, 0,8 с → синий ${b})`);
   fs.rmSync(d, { recursive: true }); }
+// наложения (6.6a): все появления × уходы × циклы, свои кривые, ключи, поворот, отражение — старое = новое
+{ const im = createCanvas(300, 200), g = im.getContext("2d"); g.fillStyle = "#ff2d55"; g.fillRect(0, 0, 300, 200); g.fillStyle = "#ffd60a"; g.fillRect(30, 30, 100, 60);
+  const mk = (a, b) => createCanvas(a, b), R = W / H, cases = [];
+  for (const i of OV_IN.map((x) => x[0])) for (const o of OV_OUT.map((x) => x[0])) cases.push({ in: i, out: o, loop: "none" });
+  for (const l of OV_LOOP.map((x) => x[0])) cases.push({ in: "fade", out: "fade", loop: l });
+  for (const e of ["linear", "in", "inout", "snap", "back", "bounce", "elastic"]) cases.push({ in: "up", out: "pop", inEase: e, outEase: e, inDur: 0.5, outDur: 0.6 });
+  cases.push({ in: "spin", out: "wipe", loop: "swing", rot: 30, flip: true, opacity: 0.7, radius: 0.3, shadow: 0.8 });
+  cases.push({ in: "zoom", out: "right", loop: "float", keys: [{ t: 0, x: 0.3, scale: 0.4 }, { t: 1.5, x: 0.7, y: 0.6, rot: 20, opacity: 0.5 }, { t: 3, x: 0.5, scale: 0.7, curve: "linear" }] });
+  cases.push({ kind: "shape", shape: "curvearrow", in: "pop", out: "fade", loop: "pulse" });
+  let worst = [0, 0, ""], nOk = 0;
+  for (const c of cases) {
+    const o = { id: "o", kind: "image", image: "k", start: 0.5, end: 4, x: 0.5, y: 0.45, scale: 0.5, ...c };
+    const P = { clips: [], overlays: [JSON.parse(JSON.stringify(o))] }; let k = 0;
+    migrateOverlays(P, () => "m" + k++, () => ({ w: 300, h: 200 }), R);
+    const env = { res: resolveScene(P), mk, img: () => im };
+    for (const t of [0.52, 0.6, 0.65, 0.75, 0.9, 1.3, 2.2, 3.45, 3.6, 3.75, 3.9, 3.98]) {
+      const [mean, max] = diff(px((x) => drawOverlays(x, W, H, t, [o], () => ({ img: im, w: 300, h: 200 }), mk)), px((x) => drawScene(x, W, H, t, P, env)));
+      if (mean > worst[0]) worst = [mean, max, JSON.stringify(c) + " @" + t];
+    }
+    nOk++;
+  }
+  ok(worst[0] < 0.5, `наложения: ${nOk} вариантов × 12 моментов — старое = новое (худшее ${worst[0].toFixed(3)}/255, наибольшее ${worst[1]}: ${worst[2]})`);
+}
 console.log(bad ? "перевод: ошибок " + bad : "перевод: всё верно");
 process.exit(bad ? 1 : 0);

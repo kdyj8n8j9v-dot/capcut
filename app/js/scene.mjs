@@ -834,3 +834,95 @@ export function sceneBehinds(P, res, total = Infinity) {
     return r && r.from != null && r.to != null ? { id: "sc:" + e.id, scene: e.id, behind: true, start: r.from, end: Math.min(total, r.to) } : null;
   }).filter(Boolean);
 }
+
+// Наложение (P.overlays: картинка, видео, фигура-линия) → один элемент сцены «с видео» (under; «Поверх текста» — top).
+// Поза и ключи — как были; появление, уход и цикл (OV_IN / OV_OUT / OV_LOOP в overlays.mjs) — анимации-слои op add/mul
+// с теми же кривыми. sw, sh — размер картинки/кадра, R — ширина кадра / высота. Сверка — tests/migratetest.mjs.
+const OV_EASE = { linear: "none", out: "power2.out", in: "power2.in", inout: "power2.inOut", snap: "power6.out", back: "back.out", bounce: "bounce.out", elastic: "elastic.out" };
+const mirrorEase = (e) => (e === "none" ? "none" : e.replace(/\.(in|out)$/, (m, k) => (k === "in" ? ".out" : ".in")));
+export function ovComp(o0, sw, sh, R) {
+  const D = { x: 0.5, y: 0.5, scale: 0.6, rot: 0, opacity: 1, radius: 0, flip: false, in: "fade", inDur: 0.3, out: "fade", outDur: 0.3, loop: "none" };
+  const isShape = o0.kind === "shape", SD = { shape: "arrow", color: "#ffffff", width: 0.012, glow: 0, glowColor: "#ffd60a", draw: 0.6, bend: 0.35, aspect: 0.3, in: "none", out: "fade", outDur: 0.3, scale: 0.5 };
+  const o = { ...D, ...(isShape ? SD : {}), ...o0 };
+  if (isShape) { sw = 1000; sh = 1000 * o.aspect; }
+  const len = Math.max(0.01, o.end - o.start), r3 = (v) => +(+v).toFixed(5);
+  const wF = o.scale, hF = o.scale * sh / sw * R, dW = 0.25 * o.scale * Math.max(1, sh / sw), dH = dW * R;   // смещение появления «снизу/слева»: 1/4 большей стороны
+  const style = { rot: o.rot, opacity: o.opacity, ...(o.flip ? { sx: -1 } : {}) };
+  let kind = "image";
+  if (isShape) { kind = "shape"; Object.assign(style, { shape: "line", fill: null, stroke: o.width, strokeColor: o.color, bend: o.shape.startsWith("curve") ? o.bend : 0, head: o.shape === "arrow" || o.shape === "curvearrow", dash: o.shape === "dash", glow: o.glow, glowColor: o.glowColor }); }
+  else {
+    Object.assign(style, { src: o.kind === "video" ? o.media : o.image, fit: "fill", radius: r3((o.radius || 0) * Math.min(wF, hF / R) / 2) });
+    if (o.kind === "video") { kind = "video"; Object.assign(style, { from: o.from || 0, volume: o.volume || 0, ...(o.fadeIn ? { fadeIn: o.fadeIn } : {}), ...(o.fadeOut ? { fadeOut: o.fadeOut } : {}) }); }
+    if (o.shadow > 0) { const m = Math.min(wF, hF / R); style.shadow = { x: 0, y: r3(o.shadow * 0.03 * m), blur: r3(o.shadow * 0.06 * m), color: "rgba(0,0,0,0.65)" }; }
+    if (o.mask && o.mask.shape && o.mask.shape !== "none") { const { keys, ...m } = o.mask; style.mask = m; }
+    if (o.chroma && o.chroma.on !== false) style.chroma = o.chroma;
+  }
+  if (o.blend && o.blend !== "normal") style.blend = o.blend;
+  if (o.behind) style.behind = true;
+  const el = { id: "o", kind, name: isShape ? "Линия" : o.kind === "video" ? "Видео" : "Картинка", life: { from: { t: 0 }, to: { t: r3(len) } }, box: { x: o.x, y: o.y, w: r3(wF), h: r3(hF) }, style, ...(o.top ? { top: true } : { under: true }) };
+  const A = [], an = (prop, op, from, to, at, dur, ease, more = {}) => A.push({ id: "a" + A.length, target: "o", prop, ...(op ? { op } : {}), from: r3(from), to: r3(to), at: { t: r3(at) }, dur: r3(Math.max(0.01, dur)), ease, ...more });
+  if (isShape && o.draw > 0) an("draw", null, 0, 1, 0, o.draw, "power2.out");
+  // ключи (t — от начала): место, размер (во сколько раз от исходного), поворот, прозрачность; маска по ключам
+  const ks = o.keys && o.keys.length ? o.keys : null, keyed = (prop, f) => A.push({ id: "a" + A.length, target: "o", prop, at: { t: 0 }, keys: ks.map((k) => ({ t: k.t, v: f(k), curve: k.curve, ...(k.ein ? { ein: k.ein } : {}), ...(k.eout ? { eout: k.eout } : {}) })) });
+  if (ks) {
+    if (ks.some((k) => k.x != null)) keyed("x", (k) => k.x ?? o.x);
+    if (ks.some((k) => k.y != null)) keyed("y", (k) => k.y ?? o.y);
+    if (ks.some((k) => k.scale != null)) keyed("scale", (k) => (k.scale ?? o.scale) / o.scale);
+    if (ks.some((k) => k.rot != null)) keyed("rot", (k) => k.rot ?? o.rot);
+    if (ks.some((k) => k.opacity != null)) keyed("opacity", (k) => k.opacity ?? o.opacity);
+  }
+  const mk = o.mask && o.mask.keys && o.mask.keys.length && !isShape ? o.mask.keys : null;
+  if (mk) for (const p of ["x", "y", "w", "h"]) if (mk.some((k) => k[p] != null)) A.push({ id: "a" + A.length, target: "o", prop: "mask." + p, at: { t: 0 }, keys: mk.map((k) => ({ t: k.t, v: k[p] ?? o.mask[p], curve: k.curve, ...(k.ein ? { ein: k.ein } : {}), ...(k.eout ? { eout: k.eout } : {}) })) });
+  // появление (dir 1, от начала) и уход (dir −1, к концу)
+  const fx = (kind, dir, how) => {
+    const own = how && how !== "auto", E = own ? OV_EASE[how] || "power2.out" : "power2.out", dur = dir > 0 ? o.inDur : o.outDur, at = dir > 0 ? 0 : len - dur;
+    const G = dir > 0 ? E : mirrorEase(E), lin = dir > 0 ? [0, 1] : [1, 0];   // линейное проявление p (или q у ухода)
+    const fade = () => an("opacity", "mul", lin[0], lin[1], at, dur, "none");
+    switch (kind) {
+      case "fade": own ? an("opacity", "mul", lin[0], lin[1], at, dur, G) : fade(); break;
+      case "pop": {
+        const se = own ? G : dir > 0 ? "back.out" : "power2.in";
+        an("scale", "mul", lin[0], lin[1], at, dur, se);
+        dir > 0 ? an("opacity", "mul", 0, 1, 0, dur / 3, "none") : an("opacity", "mul", 1, 0, len - dur / 3, dur / 3, "none"); break;
+      }
+      case "zoom": an("scale", "mul", dir > 0 ? 1.4 : 1, dir > 0 ? 1 : 1.4, at, dur, G); fade(); break;
+      case "up": an("y", "add", dir > 0 ? dH : 0, dir > 0 ? 0 : -dH, at, dur, G); fade(); break;
+      case "down": an("y", "add", dir > 0 ? -dH : 0, dir > 0 ? 0 : dH, at, dur, G); fade(); break;
+      case "left": an("x", "add", dir > 0 ? -1.5 * dW : 0, dir > 0 ? 0 : 1.5 * dW, at, dur, G); fade(); break;
+      case "right": an("x", "add", dir > 0 ? 1.5 * dW : 0, dir > 0 ? 0 : -1.5 * dW, at, dur, G); fade(); break;
+      case "spin": an("rot", "add", dir > 0 ? -0.6 * 180 / Math.PI : 0, dir > 0 ? 0 : -0.6 * 180 / Math.PI, at, dur, G); an("scale", "mul", dir > 0 ? 0.4 : 1, dir > 0 ? 1 : 0.4, at, dur, G); fade(); break;
+      case "wipe": dir > 0 ? an("clip.r", null, 1, 0, at, dur, G) : an("clip.l", null, 0, 1, at, dur, G); break;
+    }
+  };
+  if (o.in !== "none") fx(o.in, 1, o.inEase);
+  if (o.out !== "none") fx(o.out, -1, o.outEase);
+  // цикл: синусы — «туда-обратно» по sine.inOut с началом на четверть периода раньше (A·sin(ωτ) точно)
+  const wave = (prop, op, mid, amp, w) => { const T = Math.PI / w; an(prop, op, mid - amp, mid + amp, -T / 2, T, "sine.inOut", { repeat: -1, yoyo: true }); };
+  if (o.loop === "zoomIn") an("scale", "mul", 1, 1.12, 0, Math.max(0.1, len), "none");
+  else if (o.loop === "zoomOut") an("scale", "mul", 1.12, 1, 0, Math.max(0.1, len), "none");
+  else if (o.loop === "float") wave("y", "add", 0, 0.03 * hF, 2.5);
+  else if (o.loop === "pulse") wave("scale", "mul", 1, 0.04, 6);
+  else if (o.loop === "swing") wave("rot", "add", 0, 0.06 * 180 / Math.PI, 3);
+  return { id: "ov", name: el.name, elements: [el], anims: A };
+}
+// все наложения проекта → сцена (по слою; время — секунды ролика, как было). size(o) → { w, h } картинки/кадра; R — ширина/высота кадра
+export function migrateOverlays(P, newId, size, R) {
+  const list = [...(P.overlays || [])].filter((o) => o && o.end > o.start).sort((a, b) => (a.layer | 0) - (b.layer | 0));
+  if (!list.length) return 0;
+  P.scene ||= { v: SCENE_V, elements: [], anims: [] };
+  const under = [], rest = [];
+  let n = 0;
+  for (const o of list) {
+    const s = o.kind === "shape" ? { w: 1000, h: 1000 } : size(o);
+    if (!s || !s.w || !s.h) continue;
+    const tmp = { elements: [], anims: [] };
+    insertComp(tmp, ovComp(o, s.w, s.h, R), (x) => ({ t: +(o.start + x).toFixed(3) }), newId);
+    delete tmp.elements[0].comp;
+    under.push(...tmp.elements); rest.push(...tmp.anims); n++;
+    o._moved = true;
+  }
+  P.scene.elements = [...under, ...P.scene.elements];   // наложения — снизу (как были под графикой и текстом)
+  P.scene.anims = [...rest, ...(P.scene.anims || [])];
+  P.overlays = P.overlays.filter((o) => !o._moved);
+  return n;
+}
