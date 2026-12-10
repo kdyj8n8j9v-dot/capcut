@@ -1,5 +1,5 @@
 // Сцена: расчёт времени at (слово / клип / метка / сек) — node tests/scenetest.mjs
-import { timeOf, resolveScene, srcToTime, animate, baseProps, sceneGeo, sceneHit, sceneQuad, packEls, unpackEls, insertComp, applyParams } from "../app/js/scene.mjs";
+import { timeOf, resolveScene, srcToTime, animate, baseProps, sceneGeo, sceneHit, sceneQuad, packEls, unpackEls, insertComp, applyParams, checkScene } from "../app/js/scene.mjs";
 let bad = 0;
 const eq = (name, got, want) => { const ok = want === null ? got === null : got != null && Math.abs(got - want) < 1e-3; if (!ok) bad++; console.log((ok ? "ok  " : "FAIL") + " " + name + ": " + got + (ok ? "" : " (ждали " + want + ")")); };
 const words = { A: [{ text: "раз", start: 1, end: 1.4 }, { text: "два", start: 2, end: 2.5 }, { text: "три", start: 6, end: 6.6 }, { text: "четыре", start: 8, end: 8.5 }] };
@@ -100,5 +100,21 @@ applyParams(SC3, rid, { color: "#ff0000", y: 0.5 });
 eq("приём: цвет — во все свои элементы", SC3.elements.filter((e) => e.style?.fill === "#ff0000" || e.style?.strokeColor === "#ff0000").length, 2);
 eq("приём: число сдвигает и анимацию", SC3.anims[0].to, 0.5);
 eq("приём: корень помнит значения", SC3.elements[0].comp.values.y, 0.5);
+// проверка сцены (5.1)
+const C = { clips: [{ id: "c1", media: "A", in: 0, out: 3 }], words, images: { k1: {} }, scene: { v: 1, extra: 1, elements: [
+  { id: "ok", kind: "text", style: { text: "А", font: "Montserrat" } }, { id: "bad", kind: "sparkle" }, { id: "v", kind: "video" },
+  { id: "s", kind: "shape", style: { shape: "star", glow: 3 } }, { id: "f", kind: "text", style: { font: "Нет такого" } }, { id: "i", kind: "image", style: { src: "k2" } },
+  { id: "w", kind: "shape", life: { from: { w: ["A", 6] } } }],
+  anims: [{ id: "a1", target: "ok", prop: "opacity", to: 1, ease: "wiggle(3)" }, { id: "a2", target: "ok", prop: "glow", to: 1 }, { id: "a3", target: "nope", prop: "x", to: 1 }] } };
+const ck = checkScene(C, { fonts: ["Montserrat"] }), has = (id, lv, re) => ck.items.some((x) => x.id === id && x.level === lv && re.test(x.msg));
+eq("check: неизвестный вид — не поддержан", has("bad", "unsupported", /sparkle/) ? 1 : 0, 1);
+eq("check: видео в графике — не поддержано", has("v", "unsupported", /видео/) ? 1 : 0, 1);
+eq("check: неизвестная фигура — упрощено", has("s", "simplified", /star/) && has("s", "simplified", /glow/) ? 1 : 0, 1);
+eq("check: шрифт — запасной", has("f", "simplified", /шрифта/) ? 1 : 0, 1);
+eq("check: картинки нет", has("i", "unsupported", /k2/) ? 1 : 0, 1);
+eq("check: слово вырезано — опоры нет", has("w", "unsupported", /опоры/) ? 1 : 0, 1);
+eq("check: кривая и свойство анимации", has("ok", "simplified", /wiggle/) && has("ok", "simplified", /glow/) ? 1 : 0, 1);
+eq("check: анимация без элемента", has("a3", "unsupported", /nope/) ? 1 : 0, 1);
+eq("check: чистая сцена — без замечаний", checkScene({ clips: [], scene: { v: 1, elements: [{ id: "x", kind: "shape" }], anims: [] } }).items.length, 0);
 console.log(bad ? "сцена: ошибок " + bad : "сцена: всё верно");
 process.exit(bad ? 1 : 0);

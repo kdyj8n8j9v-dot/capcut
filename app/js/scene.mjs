@@ -634,3 +634,48 @@ export function checkComp(c) {
   for (const f of c.schema || []) for (const [id] of f.set || []) if (!ids.has(id)) warn.push(`поле «${f.key}» — нет элемента «${id}»`);
   return { ok: true, warn };
 }
+
+// ── Проверка сцены (чат «Монтаж» и приложение): что поддержано, что упрощено, что не поддержано ──
+// Ничего не выбрасывается: неизвестное остаётся в данных, но не рисуется или рисуется проще — и об этом сказано.
+// opt.fonts — список известных шрифтов (иначе шрифты не проверяются). Итог: { items: [{ id, level, msg }], n: { simplified, unsupported } }
+const SHAPES_OK = new Set(["rect", "ellipse", "line", "path", ...Object.keys(PATHS)]);
+const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top"]);
+const PROP_KNOWN = (p) => STYLE_KNOWN.has(p) || /^(clip\.[lrtb]|shadow\.(x|y|blur|color))$/.test(p);
+const FAMS = new Set(["none", "linear", "power0", "power1", "power2", "power3", "power4", "quad", "cubic", "quart", "quint", "strong", "sine", "expo", "circ", "back", "elastic", "bounce", "steps"]);
+export function easeKnown(name) {
+  if (name == null) return true;
+  const m = String(name).replace(/\s+/g, "").match(/^([a-z0-9]+)(?:\.(in|out|inOut))?(?:\(([^)]*)\))?$/i);
+  return !!m && FAMS.has(m[1].toLowerCase());
+}
+export function checkScene(P, opt = {}) {
+  const sc = P.scene, items = [], add = (id, level, msg) => items.push({ id, level, msg });
+  if (!sc || !Array.isArray(sc.elements)) return { items, n: { simplified: 0, unsupported: 0 } };
+  const ids = new Set(), res = resolveScene(P), fonts = opt.fonts ? new Set(opt.fonts) : null;
+  for (const e of sc.elements) {
+    if (!e.id || ids.has(e.id)) { add(e.id || "?", "unsupported", "у элемента нет id или он повторяется"); continue; }
+    ids.add(e.id);
+  }
+  for (const e of sc.elements) {
+    if (!SCENE_KINDS.has(e.kind)) add(e.id, "unsupported", `вид «${e.kind}» не рисуется`);
+    else if (e.kind === "video") add(e.id, "unsupported", "видео внутри графики не рисуется — поставьте видео-наложением или готовым куском (baked)");
+    if (e.parent && !ids.has(e.parent)) add(e.id, "simplified", `родитель «${e.parent}» не найден — элемент стоит сам по себе`);
+    for (const k of Object.keys(e.style || {})) if (!STYLE_KNOWN.has(k)) add(e.id, "simplified", `свойство «${k}» не используется`);
+    const p = baseProps(e);
+    if (e.kind === "shape" && !SHAPES_OK.has(p.shape)) add(e.id, "simplified", `фигура «${p.shape}» неизвестна — рисуется прямоугольником`);
+    if (e.kind === "shape" && p.shape === "path" && !Array.isArray(p.points)) add(e.id, "unsupported", "у фигуры path нет points");
+    if (e.kind === "text" && fonts && !fonts.has(p.font)) add(e.id, "simplified", `шрифта «${p.font}» нет — будет запасной`);
+    if (e.kind === "image" && p.src && P.images && !P.images[p.src]) add(e.id, "unsupported", `картинки «${p.src}» нет в images`);
+    if ((p.fill && typeof p.fill === "object" && !Array.isArray(p.fill.stops))) add(e.id, "simplified", "градиент без stops");
+    const r = res.els.get(e.id);
+    if (r && (r.from == null || r.to == null)) add(e.id, "unsupported", "опоры времени нет (слово вырезано, клип или метка удалены) — элемент не показывается");
+  }
+  for (const a of sc.anims || []) {
+    if (!ids.has(a.target)) { add(a.id, "unsupported", `анимация для несуществующего элемента «${a.target}»`); continue; }
+    if (!PROP_KNOWN(a.prop)) add(a.target, "simplified", `анимация свойства «${a.prop}» ничего не меняет`);
+    if (!easeKnown(a.ease)) add(a.target, "simplified", `кривая «${a.ease}» неизвестна — будет power1.out`);
+    if (res.lost.includes(a.id)) add(a.target, "unsupported", `у анимации «${PROP_NAMES[a.prop] || a.prop}» нет опоры времени — не играет`);
+  }
+  for (const k of Object.keys(sc)) if (!["v", "elements", "anims", "lib"].includes(k)) add("scene", "simplified", `поле сцены «${k}» не используется`);
+  const n = { simplified: items.filter((x) => x.level === "simplified").length, unsupported: items.filter((x) => x.level === "unsupported").length };
+  return { items, n };
+}

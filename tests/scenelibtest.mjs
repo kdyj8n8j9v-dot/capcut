@@ -1,7 +1,7 @@
 // Встроенные приёмы: каждый вставляется, рисуется (видно что-то) и без ошибок; лист с кадрами — tests/shots/scenelib.png
 import { createRequire } from "module";
 import fs from "fs";
-import { insertComp, drawScene } from "../app/js/scene.mjs";
+import { insertComp, drawScene, checkScene } from "../app/js/scene.mjs";
 import { SCENE_LIB } from "../app/js/scenelib.mjs";
 import { FONTS } from "../app/js/subs.mjs";
 const { createCanvas, GlobalFonts } = createRequire(import.meta.url)("@napi-rs/canvas");
@@ -21,6 +21,8 @@ SCENE_LIB.forEach((comp, i) => {
     if (j === 1) ok(!err && changed > W * H * 0.004, `${comp.name}: рисуется (${(changed / W / H * 100).toFixed(1)} % кадра)${err ? " — " + err : ""}`);
     sx.drawImage(cv, i * W, j * H);
   });
+  const ck = checkScene(P, { fonts: Object.keys(FONTS) });
+  ok(!ck.items.length, `${comp.name}: проверка без замечаний${ck.items.length ? " — " + ck.items.map((x) => x.msg).join("; ") : ""}`);
   ok((comp.schema || []).every((f) => f.set.every(([id]) => comp.elements.some((e) => e.id === id))), `${comp.name}: поля схемы указывают на свои элементы`);
 });
 fs.mkdirSync("tests/shots", { recursive: true });
