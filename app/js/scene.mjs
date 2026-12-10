@@ -12,6 +12,8 @@
 // Если опоры больше нет (слово вырезано, клип удалён) — timeOf даёт null: элемент не показывается, check об этом скажет.
 import { clipLen, clipStarts, outAt } from "./speed.mjs";
 import { curveAt, keyEases } from "./keys.mjs";
+import { drawMaskCached } from "./subs.mjs";
+import { chromaKey } from "./overlays.mjs";
 
 export const SCENE_V = 1;
 export const emptyScene = () => ({ v: SCENE_V, elements: [], anims: [] });
@@ -151,7 +153,7 @@ export const EL_BASE = { x: 0.5, y: 0.5, w: 0, h: 0, ax: 0.5, ay: 0.5, scale: 1,
 export const STYLE_DEFAULT = {
   text: { text: "", font: "Montserrat", size: 0.06, color: "#ffffff", align: "center", valign: "middle", lh: 1.15, ls: 0, stroke: 0, strokeColor: "#000000", italic: false },
   shape: { shape: "rect", fill: "#ffffff", stroke: 0, strokeColor: "#000000", radius: 0, draw: 1, bend: 0, head: false, dash: false, glow: 0, glowColor: "#ffd60a" },
-  image: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0 },
+  image: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },
   video: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0 },
   group: { overflow: "visible", radius: 0 },
 };
@@ -296,10 +298,24 @@ function drawShape(ctx, p, g, W) {
   }
 }
 // картинка/кадр видео в рамке box: fit cover/contain/fill, внутри рамки — свой наезд iscale и сдвиг ix, iy (доли рамки)
-function drawImage(ctx, p, g, W, src) {
+// картинка или кадр видео; хромакей (chroma) и маска (mask: фигура, растушёвка… — как у наложений, в долях рамки) —
+// тем же кодом, что у наложений, на своём холсте размером с рамку на экране
+function drawImage(ctx, p, g, W, src, mk) {
   if (!src) return;
   const iw = src.width || src.videoWidth, ih = src.height || src.videoHeight;
   if (!iw || !ih) return;
+  const m = p.mask && p.mask.shape && p.mask.shape !== "none" ? p.mask : null, ck = p.chroma && p.chroma.on !== false ? p.chroma : null;
+  if ((m || ck) && mk) {
+    const T = ctx.getTransform ? ctx.getTransform() : { a: 1, b: 0 }, k = Math.hypot(T.a, T.b) || 1;
+    const ow = Math.max(1, Math.round(Math.abs(g.w) * k)), oh = Math.max(1, Math.round(Math.abs(g.h) * k));
+    let img = src;
+    if (ck) { const c = mk(ow, oh); chromaKey(c.getContext("2d", { willReadFrequently: true }), src, ow, oh, ck); img = c; }
+    const c = mk(ow, oh), x = c.getContext("2d");
+    drawImage(x, { ...p, mask: null, chroma: null }, { x0: 0, y0: 0, w: ow, h: oh }, W * k, img, null);   // radius — доля ширины кадра: W·k — тот же размер в пикселях холста
+    if (m) { x.globalCompositeOperation = "destination-out"; drawMaskCached(x, ow, oh, m, mk); x.globalCompositeOperation = "source-over"; }
+    ctx.drawImage(c, g.x0, g.y0, g.w, g.h);
+    return;
+  }
   ctx.save();
   roundRect(ctx, g.x0, g.y0, g.w, g.h, p.radius * W); ctx.clip();
   let k = p.fit === "contain" ? Math.min(g.w / iw, g.h / ih) : Math.max(g.w / iw, g.h / ih), dw = iw * k, dh = ih * k;
@@ -375,7 +391,7 @@ export function drawScene(ctx, W, H, t, P, env) {
     if (p.shadow && el.kind !== "group") { cx.shadowColor = p.shadow.color || "rgba(0,0,0,0.5)"; cx.shadowBlur = (p.shadow.blur || 0) * W * 2; cx.shadowOffsetX = (p.shadow.x || 0) * W; cx.shadowOffsetY = (p.shadow.y || 0) * W; }
     if (el.kind === "text") drawText(cx, p, g, W);
     else if (el.kind === "shape") drawShape(cx, p, g, W);
-    else if (el.kind === "image" || el.kind === "video") drawImage(cx, p, g, W, env.img && env.img(p.src, el));
+    else if (el.kind === "image" || el.kind === "video") drawImage(cx, p, g, W, env.img && env.img(p.src, el), env.mk);
     cx.restore();
     if (kids.length) {
       const cm = mul(g.m, [1, 0, 0, 1, g.x0, g.y0]), cut = p.clip.l || p.clip.t || p.clip.r || p.clip.b, hide = p.overflow === "hidden";

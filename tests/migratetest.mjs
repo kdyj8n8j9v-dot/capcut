@@ -1,7 +1,7 @@
 // Перевод старого в сцену (этап 6): старое рисование = новое попиксельно. node tests/migratetest.mjs
 import { createRequire } from "module";
 import { drawClouds } from "../app/js/subs.mjs";
-import { drawShape as oldShape } from "../app/js/overlays.mjs";
+import { drawShape as oldShape, drawOverlays } from "../app/js/overlays.mjs";
 import { drawScene, migrateClouds, resolveScene } from "../app/js/scene.mjs";
 const { createCanvas } = createRequire(import.meta.url)("@napi-rs/canvas");
 let bad = 0;
@@ -36,5 +36,17 @@ for (const o of [{ shape: "arrow" }, { shape: "dash", glow: 1 }, { shape: "curve
   for (const t of [0.1, 0.3, 1, 3]) { const r = diff(px((x) => oldShape(x, W, H, t, ov)), px((x) => drawScene(x, W, H, t, Q, { mk: (a, b) => createCanvas(a, b) }))); if (r[0] > wst[0]) wst = [...r, t]; }
   ok(wst[0] < 0.1, `линия «${sh}»${o.glow ? " со свечением" : ""}: старое = новое (худшее ${wst[0].toFixed(3)}/255, наибольшее ${wst[1]})`);
 }
+// картинка с маской, скруглением и хромакеем (6.5): старое наложение = картинка сцены
+{ const im = createCanvas(300, 200), g = im.getContext("2d"); g.fillStyle = "#00d000"; g.fillRect(0, 0, 300, 200); g.fillStyle = "#ff2d55"; g.beginPath(); g.arc(150, 100, 70, 0, 7); g.fill(); g.fillStyle = "#ffd60a"; g.fillRect(20, 20, 60, 40);
+  const mk = (a, b) => createCanvas(a, b);
+  for (const [name, extra] of [["скругление", { radius: 0.4 }], ["маска-круг с растушёвкой", { mask: { shape: "ellipse", x: 0.5, y: 0.5, w: 0.8, h: 0.9, feather: 0.15 } }],
+    ["маска-прямоугольник наоборот", { mask: { shape: "rect", x: 0.4, y: 0.5, w: 0.5, h: 0.5, round: 0.3, invert: true, rot: 15 } }], ["хромакей", { chroma: { color: "#00d000", sim: 0.25, soft: 0.1 } }],
+    ["хромакей + маска + скругление", { radius: 0.3, chroma: { color: "#00d000" }, mask: { shape: "heart", x: 0.5, y: 0.5, w: 0.7, h: 0.8, feather: 0.05 } }]]) {
+    const o = { id: "o", kind: "image", start: 0, end: 5, x: 0.5, y: 0.45, scale: 0.7, rot: 10, opacity: 0.9, in: "none", out: "none", ...extra };
+    const w = o.scale, h = w * W * 200 / 300 / H, r = (o.radius || 0) * Math.min(w * W, h * H) / 2 / W;
+    const Q = { clips: [], scene: { v: 1, elements: [{ id: "i", kind: "image", box: { x: o.x, y: o.y, w, h }, style: { src: "k", fit: "fill", rot: o.rot, opacity: o.opacity, radius: r, mask: o.mask || null, chroma: o.chroma || null } }], anims: [] } };
+    const [mean, max] = diff(px((x) => drawOverlays(x, W, H, 1, [o], () => ({ img: im, w: 300, h: 200 }), mk)), px((x) => drawScene(x, W, H, 1, Q, { mk, img: () => im })));
+    ok(mean < 0.3, `картинка: ${name} — старое = новое (${mean.toFixed(3)}/255, наибольшее ${max})`);
+  } }
 console.log(bad ? "перевод: ошибок " + bad : "перевод: всё верно");
 process.exit(bad ? 1 : 0);
