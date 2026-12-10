@@ -116,6 +116,7 @@ function elastic(type, amp, period) {
 const FAM = {
   power0: trio(lin, lin, lin), linear: trio(lin, lin, lin), none: trio(lin, lin, lin),
   power1: pow(2), quad: pow(2), power2: pow(3), cubic: pow(3), power3: pow(4), quart: pow(4), power4: pow(5), quint: pow(5), strong: pow(5),
+  power5: pow(6), power6: pow(7),   // сверх GSAP: ещё резче (у старых анимаций «Резко» = power6.out)
   sine: trio((p) => (p === 1 ? 1 : 1 - Math.cos(p * HPI))),
   expo: trio((p) => (p ? 2 ** (10 * (p - 1)) : 0)),
   circ: trio((p) => -(Math.sqrt(1 - p * p) - 1)),
@@ -281,6 +282,12 @@ function drawImage(ctx, p, g, W, src) {
   ctx.restore();
 }
 
+// срез по сторонам box: только заданные стороны режут (иначе толстая линия или выносной элемент не обрезаются сверху и снизу)
+function clipRect(cx, p, g) {
+  const B = 1e5, c = p.clip, x0 = Math.min(g.x0, g.x0 + g.w), y0 = Math.min(g.y0, g.y0 + g.h), w = Math.abs(g.w), h = Math.abs(g.h);
+  const l = c.l ? x0 + c.l * w : -B, r = c.r ? x0 + w * (1 - c.r) : B, t = c.t ? y0 + c.t * h : -B, b = c.b ? y0 + h * (1 - c.b) : B;
+  cx.beginPath(); cx.rect(l, t, Math.max(0, r - l), Math.max(0, b - t));
+}
 // Размытие слоя: три прохода «ящиком» ≈ гаусс σ (как CSS blur(σ)), по предумноженной альфе — одинаково везде (свой код, не ctx.filter)
 export function boxBlur(data, w, h, sigma) {
   if (sigma < 0.3) return;
@@ -336,9 +343,7 @@ export function drawScene(ctx, W, H, t, P, env) {
     const g = geom(p, W, H, M), da = layer ? alpha : a;   // в своём слое элемент и дети рисуются в полную силу, прозрачность — при наложении слоя
     cx.save();
     cx.setTransform(...g.m);
-    if (p.clip.l || p.clip.t || p.clip.r || p.clip.b) {   // срез (шторка, жалюзи): по своему box
-      cx.beginPath(); cx.rect(g.x0 + p.clip.l * g.w, g.y0 + p.clip.t * g.h, g.w * (1 - p.clip.l - p.clip.r), g.h * (1 - p.clip.t - p.clip.b)); cx.clip();
-    }
+    if (p.clip.l || p.clip.t || p.clip.r || p.clip.b) { clipRect(cx, p, g); cx.clip(); }   // срез (шторка, жалюзи): по своему box
     cx.globalAlpha = da;
     if (p.shadow && el.kind !== "group") { cx.shadowColor = p.shadow.color || "rgba(0,0,0,0.5)"; cx.shadowBlur = (p.shadow.blur || 0) * W * 2; cx.shadowOffsetX = (p.shadow.x || 0) * W; cx.shadowOffsetY = (p.shadow.y || 0) * W; }
     if (el.kind === "text") drawText(cx, p, g, W);
@@ -348,7 +353,7 @@ export function drawScene(ctx, W, H, t, P, env) {
     if (kids.length) {
       const cm = mul(g.m, [1, 0, 0, 1, g.x0, g.y0]), cut = p.clip.l || p.clip.t || p.clip.r || p.clip.b, hide = p.overflow === "hidden";
       if (cut || hide) { cx.save(); cx.setTransform(...g.m); }
-      if (cut) { cx.beginPath(); cx.rect(g.x0 + p.clip.l * g.w, g.y0 + p.clip.t * g.h, g.w * (1 - p.clip.l - p.clip.r), g.h * (1 - p.clip.t - p.clip.b)); cx.clip(); }
+      if (cut) { clipRect(cx, p, g); cx.clip(); }
       if (hide) { roundRect(cx, g.x0, g.y0, g.w, g.h, (p.radius || 0) * W); cx.clip(); }   // overflow: "hidden" — дети только внутри box (блик по карточке)
       for (const k of kids) drawEl(cx, k, cm, da, false);
       if (cut || hide) cx.restore();
@@ -357,7 +362,9 @@ export function drawScene(ctx, W, H, t, P, env) {
   ctx.save();
   let any = false;
   const T = ctx.getTransform ? ctx.getTransform() : null, base = T ? [T.a, T.b, T.c, T.d, T.e, T.f] : ID;   // внешний сдвиг холста (полоса кадра) сохраняется
-  for (const el of tree.roots) if (live(el) && (env.top == null || !!el.top === env.top)) { drawEl(ctx, el, base, 1, false); any = true; }
+  // проходы: under — слой «с видео» (там, где наложения: под переходами и эффектами «под текст»); иначе — текстовый слой (top — над титрами)
+  const pass = (el) => (env.under === true ? !!el.under : (env.under === false ? !el.under : true) && (env.top == null || !!el.top === env.top));
+  for (const el of tree.roots) if (live(el) && pass(el)) { drawEl(ctx, el, base, 1, false); any = true; }
   ctx.restore();
   return any;
 }
@@ -397,25 +404,34 @@ export function animProgress(a, t) {
   const k = (t - a.t0) / dur, i = Math.floor(k), u = k - i;
   return f(a.yoyo && i % 2 === 1 ? 1 - u : u);
 }
+// Слои движения: обычная анимация задаёт значение; op "add" — прибавляет к нему (как «+=» у GSAP), op "mul" — умножает.
+// Сначала все обычные (по порядку времени), потом add/mul — так появление, уход и цикл складываются с базой и ключами.
+function animValue(a, t, cur, first) {   // значение анимации в t; undefined — не трогать
+  if (a.keys && a.keys.length) {
+    const ks = a.keys;
+    if (t < a.t0) return first ? ks[0].v : undefined;
+    const tau = Math.min(t - a.t0, ks[ks.length - 1].t), ys = ks.map((k) => k.v);
+    if (ys.every((v) => typeof v === "number")) return curveAt(ks.map((k) => k.t), ys, tau, ks.map((k) => k.curve), keyEases(ks));
+    let i = 0; while (i < ks.length - 1 && tau >= ks[i + 1].t) i++; return ys[i];
+  }
+  const k = animProgress(a, t);
+  if (k == null) return first && a.from !== undefined ? a.from : undefined;
+  return mix(a.from !== undefined ? a.from : cur, a.to, k);
+}
 export function animate(p, list, t) {
   if (!list || !list.length) return p;
-  // копия: вложенные clip/shadow пересобираются в setP, корень — здесь
-  const out = { ...p }, seen = new Set();
+  const out = { ...p }, seen = new Set(), mods = [];
   for (const a of list) {
-    const first = !seen.has(a.prop);
-    seen.add(a.prop);
-    if (a.keys && a.keys.length) {   // ключи: одна плавная кривая через все (как у старых объектов: keys.mjs curveAt); до первого — его значение
-      const ks = a.keys, v0 = ks[0].v;
-      if (t < a.t0) { if (first) setP(out, a.prop, v0); continue; }
-      const tau = Math.min(t - a.t0, ks[ks.length - 1].t), ys = ks.map((k) => k.v);
-      if (ys.every((v) => typeof v === "number")) setP(out, a.prop, curveAt(ks.map((k) => k.t), ys, tau, ks.map((k) => k.curve), keyEases(ks)));
-      else { let i = 0; while (i < ks.length - 1 && tau >= ks[i + 1].t) i++; setP(out, a.prop, ys[i]); }
-      continue;
-    }
-    const k = animProgress(a, t);
-    if (k == null) { if (first && a.from !== undefined) setP(out, a.prop, a.from); continue; }
-    const from = a.from !== undefined ? a.from : getP(out, a.prop);
-    setP(out, a.prop, mix(from, a.to, k));
+    if (a.op === "add" || a.op === "mul") { mods.push(a); continue; }
+    const first = !seen.has(a.prop); seen.add(a.prop);
+    const v = animValue(a, t, getP(out, a.prop), first);
+    if (v !== undefined) setP(out, a.prop, v);
+  }
+  const seenM = new Set();
+  for (const a of mods) {
+    const key = a.op + a.prop, first = !seenM.has(key); seenM.add(key);
+    const v = animValue(a, t, a.op === "mul" ? 1 : 0, first), cur = getP(out, a.prop);
+    if (typeof v === "number" && typeof cur === "number") setP(out, a.prop, a.op === "mul" ? cur * v : cur + v);
   }
   return out;
 }
@@ -666,9 +682,9 @@ export function checkComp(c) {
 // Ничего не выбрасывается: неизвестное остаётся в данных, но не рисуется или рисуется проще — и об этом сказано.
 // opt.fonts — список известных шрифтов (иначе шрифты не проверяются). Итог: { items: [{ id, level, msg }], n: { simplified, unsupported } }
 const SHAPES_OK = new Set(["rect", "ellipse", "line", "path", ...Object.keys(PATHS)]);
-const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top"]);
+const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under"]);
 const PROP_KNOWN = (p) => STYLE_KNOWN.has(p) || /^(clip\.[lrtb]|shadow\.(x|y|blur|color)|fill\.(a|soft|color))$/.test(p);
-const FAMS = new Set(["none", "linear", "power0", "power1", "power2", "power3", "power4", "quad", "cubic", "quart", "quint", "strong", "sine", "expo", "circ", "back", "elastic", "bounce", "steps"]);
+const FAMS = new Set(["none", "linear", "power0", "power1", "power2", "power3", "power4", "power5", "power6", "quad", "cubic", "quart", "quint", "strong", "sine", "expo", "circ", "back", "elastic", "bounce", "steps"]);
 export function easeKnown(name) {
   if (name == null) return true;
   const m = String(name).replace(/\s+/g, "").match(/^([a-z0-9]+)(?:\.(in|out|inOut))?(?:\(([^)]*)\))?$/i);

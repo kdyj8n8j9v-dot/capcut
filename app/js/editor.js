@@ -554,18 +554,19 @@ export async function openEditor(P, onExit) {
     const plain = (hiddenT("ov") ? [] : P.overlays).filter((o) => !blendOf(o.blend)).map((o) => (!playing && o.id === ovSel ? { ...o, in: "none", out: "none" } : o)), behind = plain.filter((o) => o.behind && t >= o.start && t < o.end);
     if (behind.length) { drawOverlays(c2, over.width, over.height, t, behind, ovSource, makeCv, newCv); personCut(c2, loc, rec, fr); }   // «за человеком»
     drawOverlays(c2, over.width, over.height, t, plain.filter((o) => !o.top && !(behind.length && o.behind)), ovSource, makeCv, newCv);
+    const sc = P.scene?.elements?.length && !hiddenT("sc") ? sceneEnv() : null;   // графика сцены: слой «с видео» (under) — здесь, как наложения
+    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, under: true });
     drawTransitions(c2, over.width, over.height, t, trList());
     if (P.effects.length && !hiddenT("fx")) drawEffects(c2, over.width, over.height, t, P.effects, newCv, true);
     if (!hiddenT("cl")) drawClouds(c2, over.width, over.height, t, P.clouds);
-    const sc = P.scene?.elements?.length && !hiddenT("sc") ? sceneEnv() : null;   // графика сцены: над облаками, под субтитрами (top — над титрами)
-    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, top: false });
+    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, under: false, top: false });   // текстовый слой: над облаками, под субтитрами
     const a2 = q();
     if (P.subs?.on && lines.length && !hiddenT("sub")) drawSubs(c2, over.width, over.height, t, lines, subStyle());
     const a3 = q();
     if (P.texts.length && !hiddenT("tx")) drawSubs(c2, over.width, over.height, t, tlines(), {});
     const tops = plain.filter((o) => o.top && !o.behind);   // «Поверх текста»: наложение выше субтитров и титров
     if (tops.length) drawOverlays(c2, over.width, over.height, t, tops, ovSource, makeCv, newCv);
-    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, top: true });
+    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, under: false, top: true });
     if (P.effects.length && !hiddenT("fx")) drawEffects(c2, over.width, over.height, t, P.effects, newCv, false);
     if (!playing && ovSel && (panel !== "overlay" || ovTab !== 2)) {   // рамка выбранного наложения (как в CapCut Pro)
       const o = P.overlays.find((x) => x.id === ovSel && t >= x.start && t < x.end), sz = o && ovSize(o);

@@ -122,5 +122,15 @@ eq("check: чистая сцена — без замечаний", checkScene({ 
   const S2 = { clips: [], scene: { elements: [{ id: "e", kind: "shape" }], anims: [{ id: "k", target: "e", prop: "x", at: { t: 1 }, keys: ks.map((k) => ({ t: k.t, v: k.x, curve: k.curve, ein: k.ein })) }] } };
   const R2 = resolveScene(S2), err = Math.max(...[0.3, 1.2, 1.9, 2.7, 3.4, 4.5].map((tt) => Math.abs(animate(baseProps(S2.scene.elements[0]), R2.byTarget.get("e"), tt).x - (tt < 1 ? 0.2 : keyedAt(ks, tt - 1, ["x"], { x: 0 }).x))));
   eq("ключи анимации = старые ключи (наибольшее расхождение)", err < 1e-9 ? 0 : err, 0); }
+// слои движения (6.3): add/mul поверх базы и ключей
+{ const S3 = { clips: [], scene: { elements: [{ id: "e", kind: "shape", box: { y: 0.5 }, style: { opacity: 0.8, scale: 2 } }], anims: [
+    { id: "k", target: "e", prop: "y", at: { t: 0 }, keys: [{ t: 0, v: 0.2, curve: "linear" }, { t: 2, v: 0.6 }] },
+    { id: "f", target: "e", prop: "opacity", op: "mul", from: 0, to: 1, at: { t: 0 }, dur: 1, ease: "none" },
+    { id: "u", target: "e", prop: "y", op: "add", from: 0.1, to: 0, at: { t: 0 }, dur: 1, ease: "none" },
+    { id: "p", target: "e", prop: "scale", op: "mul", from: 1, to: 1.5, at: { t: 0 }, dur: 2, ease: "none" }] } };
+  const R3 = resolveScene(S3), q = (tt) => animate(baseProps(S3.scene.elements[0]), R3.byTarget.get("e"), tt);
+  eq("mul: прозрачность 0,8 × половина появления", q(0.5).opacity, 0.4);
+  eq("add: ключ (0,3) + сдвиг появления (0,05)", q(0.5).y, 0.35);
+  eq("mul: размер 2 × 1,25", q(1).scale, 2.5); }
 console.log(bad ? "сцена: ошибок " + bad : "сцена: всё верно");
 process.exit(bad ? 1 : 0);

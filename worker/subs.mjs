@@ -99,11 +99,12 @@ for (let n0 = 0; n0 < N; n0++) {
     if (!BH.p.stdin.write(img)) await new Promise((r) => BH.p.stdin.once("drain", r));
   }
   const cO = drawOverlays(ctx, W, H, n / fps, normal, src, make);
+  const cU = SP ? drawScene(ctx, W, H, n / fps, SP, { ...scEnv, under: true }) : false;   // графика сцены «с видео» — там же, где наложения
   const cT = drawTransitions(ctx, W, H, n / fps, transitions);   // переход закрывает видео и наложения, но не текст
   const cE = drawEffects(ctx, W, H, n / fps, effects, make, true);   // виньетка, зерно, полосы — под текстом
-  const c1 = drawClouds(ctx, W, H, n / fps, clouds), cS = SP ? drawScene(ctx, W, H, n / fps, SP, { ...scEnv, top: false }) : false, c2 = drawSubs(ctx, W, H, n / fps, lines, style);
-  const cP = tops.length ? drawOverlays(ctx, W, H, n / fps, tops, src, make) : false, cS2 = SP ? drawScene(ctx, W, H, n / fps, SP, { ...scEnv, top: true }) : false;
-  const cF = drawEffects(ctx, W, H, n / fps, effects, make, false), any = c0 || cO || cT || cE || c1 || cS || c2 || cP || cS2 || cF;   // вспышка, затемнение — поверх всего
+  const c1 = drawClouds(ctx, W, H, n / fps, clouds), cS = SP ? drawScene(ctx, W, H, n / fps, SP, { ...scEnv, under: false, top: false }) : false, c2 = drawSubs(ctx, W, H, n / fps, lines, style);
+  const cP = tops.length ? drawOverlays(ctx, W, H, n / fps, tops, src, make) : false, cS2 = SP ? drawScene(ctx, W, H, n / fps, SP, { ...scEnv, under: false, top: true }) : false;
+  const cF = drawEffects(ctx, W, H, n / fps, effects, make, false), any = c0 || cO || cU || cT || cE || c1 || cS || c2 || cP || cS2 || cF;   // вспышка, затемнение — поверх всего
   ctx.restore();
   const buf = any ? Buffer.from(ctx.getImageData(0, 0, W, b.h).data.buffer) : blank;
   if (!ff.stdin.write(buf)) await new Promise((r) => ff.stdin.once("drain", r));
