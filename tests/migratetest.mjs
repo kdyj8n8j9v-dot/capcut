@@ -1,10 +1,11 @@
 // Перевод старого в сцену (этап 6): старое рисование = новое попиксельно. node tests/migratetest.mjs
 import { createRequire } from "module";
-import { drawClouds } from "../app/js/subs.mjs";
+import { drawClouds, drawSubs, textLines, FONTS, PRESETS } from "../app/js/subs.mjs";
 import { drawShape as oldShape, drawOverlays } from "../app/js/overlays.mjs";
-import { drawScene, migrateClouds, migrateOverlays, resolveScene, checkScene } from "../app/js/scene.mjs";
+import { drawScene, migrateClouds, migrateOverlays, migrateTexts, resolveScene, checkScene } from "../app/js/scene.mjs";
 import { OV_IN, OV_OUT, OV_LOOP } from "../app/js/overlays.mjs";
-const { createCanvas } = createRequire(import.meta.url)("@napi-rs/canvas");
+const { createCanvas, GlobalFonts } = createRequire(import.meta.url)("@napi-rs/canvas");
+for (const [n, f] of Object.entries(FONTS)) GlobalFonts.registerFromPath(new URL("../app/fonts/" + f, import.meta.url).pathname, n);
 let bad = 0;
 const ok = (c, n) => { console.log((c ? "  ✓ " : "  ✗ ") + n); if (!c) bad++; };
 const W = 360, H = 640;
@@ -95,6 +96,22 @@ for (const o of [{ shape: "arrow" }, { shape: "dash", glow: 1 }, { shape: "curve
     nOk++;
   }
   ok(worst[0] < 0.5, `наложения: ${nOk} вариантов × 12 моментов — старое = новое (худшее ${worst[0].toFixed(3)}/255, наибольшее ${worst[1]}: ${worst[2]})`);
+}
+// титры (6.6t): старый титр = титр сцены (движок субтитров), стили, появление/уход, ключи места и размера
+{ const styles = [{}, { font: "Oswald", size: 0.1, color: "#ffd60a", in: "up", out: "zoom", rot: -8, y: 0.25 }, { in: "type", out: "fade", stroke: 0.01, strokeColor: "#000000", bg: 0.7, bgColor: "#ff3b30" },
+    ...PRESETS.slice(0, 6).map((p) => ({ ...(p[2] || p.style || {}) }))];
+  let worst = [0, 0, ""];
+  for (const [i, st] of styles.entries()) {
+    const x = { id: "t" + i, text: i % 2 ? "ЗАГОЛОВОК\nвторая строка" : "Привет мир", start: 0.5, end: 3.5, layer: 0, style: st, ...(i === 1 ? { keys: [{ t: 0, x: 0.3, size: 0.08 }, { t: 2, x: 0.7, y: 0.6, size: 0.12 }] } : {}) };
+    const P = { clips: [], texts: [JSON.parse(JSON.stringify(x))] }; let k = 0;
+    migrateTexts(P, () => "q" + k++);
+    const env = { res: resolveScene(P), mk: (a, b) => createCanvas(a, b) };
+    for (const t of [0.55, 0.7, 1, 2, 3.2, 3.45]) {
+      const [mean, max] = diff(px((g) => drawSubs(g, W, H, t, textLines([x]), {})), px((g) => drawScene(g, W, H, t, P, env)));
+      if (mean > worst[0]) worst = [mean, max, i + " @" + t];
+    }
+  }
+  ok(worst[0] < 0.3, `титры: ${styles.length} стилей × 6 моментов — старое = новое (худшее ${worst[0].toFixed(3)}/255, наибольшее ${worst[1]}: ${worst[2]})`);
 }
 console.log(bad ? "перевод: ошибок " + bad : "перевод: всё верно");
 process.exit(bad ? 1 : 0);

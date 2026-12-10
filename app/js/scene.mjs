@@ -12,7 +12,7 @@
 // Если опоры больше нет (слово вырезано, клип удалён) — timeOf даёт null: элемент не показывается, check об этом скажет.
 import { clipLen, clipStarts, outAt } from "./speed.mjs";
 import { curveAt, keyEases } from "./keys.mjs";
-import { drawMaskCached } from "./subs.mjs";
+import { drawMaskCached, drawSubs, textLines, TEXT_DEFAULT, normStyle } from "./subs.mjs";
 import { chromaKey } from "./overlays.mjs";
 
 export const SCENE_V = 1;
@@ -156,6 +156,7 @@ export const STYLE_DEFAULT = {
   image: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },
   video: { src: "", from: 0, volume: 0, fadeIn: 0, fadeOut: 0, fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },   // src — ключ медиа, from — секунда исходника в начале
   group: { overflow: "visible", radius: 0 },
+  title: { text: "" },   // титр: стиль — как у субтитров (TEXT_DEFAULT, SUB_DEFAULT), рисует движок субтитров; место — box.x, box.y
 };
 // shadow: { x, y, blur, color } — доли ширины кадра; clip: { l, t, r, b } — срез с каждой стороны, доли своего box
 export function baseProps(el) {
@@ -383,6 +384,12 @@ export function drawScene(ctx, W, H, t, P, env) {
       cx.save(); cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = a; cx.imageSmoothingEnabled = true; cx.drawImage(lc, x0, y0, (lw / k), (lh / k)); cx.restore();
       return;
     }
+    if (el.kind === "title") {   // титр — движком субтитров: его стиль, его появление/уход; место, размер, поворот, прозрачность — от сцены
+      const r = res.els.get(el.id), { x, y, w, h, ax, ay, scale, sx, sy, blur, clip, under, top, ...st } = p;
+      const lines = textLines([{ text: p.text, start: r.from, end: r.to === Infinity ? 1e9 : r.to, style: { ...st, x, y, size: (st.size ?? TEXT_DEFAULT.size) * scale, opacity: a } }]);
+      cx.save(); cx.setTransform(...M); cx.globalAlpha = 1; drawSubs(cx, W, H, t, lines, {}); cx.restore();
+      return;
+    }
     const g = geom(p, W, H, M), da = layer ? alpha : a;   // в своём слое элемент и дети рисуются в полную силу, прозрачность — при наложении слоя
     cx.save();
     cx.setTransform(...g.m);
@@ -493,6 +500,7 @@ export function sceneGeo(P, W, H, t, res) {
   const walk = (el, M, depth) => {
     const p = animate(baseProps(el), res.byTarget.get(el.id), t);
     if (el.kind === "text" && !p.h) { const rows = String(p.text ?? "").split("\n").length; p.h = (p.size * W * p.lh * rows) / H; }
+    if (el.kind === "title") { const st = normStyle({ ...TEXT_DEFAULT, ...el.style }), rows = String(p.text ?? "").split("\n").length; p.w = p.w || st.wrap; p.h = p.h || (st.size * p.scale * W * st.lh * rows) / H; }
     const g = geom(p, W, H, M);
     const quad = [[g.x0, g.y0], [g.x0 + g.w, g.y0], [g.x0 + g.w, g.y0 + g.h], [g.x0, g.y0 + g.h]].map(([x, y]) => apply(g.m, x, y));
     out.set(el.id, { el, p, ...g, quad, parent: el.parent || null, depth });
@@ -707,7 +715,7 @@ export function insertComp(sc, comp, anchor, newId, values = {}) {
 }
 
 // Проверка приёма (своя библиотека, чат «Монтаж»): { ok, warn: [] }. Неизвестное не выбрасывается — только помечается.
-export const SCENE_KINDS = new Set(["group", "text", "shape", "image", "video"]);
+export const SCENE_KINDS = new Set(["group", "text", "shape", "image", "video", "title"]);
 export function checkComp(c) {
   const warn = [];
   if (!c || !Array.isArray(c.elements) || !c.elements.length) return { ok: false, warn: ["нет элементов"] };
@@ -925,4 +933,24 @@ export function migrateOverlays(P, newId, size, R) {
   P.scene.anims = [...rest, ...(P.scene.anims || [])];
   P.overlays = P.overlays.filter((o) => !o._moved);
   return n;
+}
+
+// Титры (P.texts: { text, start, end, layer, style, keys? }) → элементы «title» над текстом (top): тот же движок субтитров;
+// место — box (x, y), ключи места и размера — anim.keys. Встают перед остальной графикой «top» (наложения «поверх текста» были выше титров).
+export function migrateTexts(P, newId) {
+  const list = [...(P.texts || [])].filter((x) => x && x.end > x.start).sort((a, b) => (a.layer | 0) - (b.layer | 0));
+  if (!list.length) return 0;
+  P.scene ||= { v: SCENE_V, elements: [], anims: [] };
+  const els = [], anims = [];
+  for (const x of list) {
+    const st = normStyle({ ...TEXT_DEFAULT, ...(x.style || {}) }), id = newId(), { x: px, y: py, ...rest } = x.style || {};
+    els.push({ id, kind: "title", name: "Текст", top: true, life: { from: { t: x.start }, to: { t: x.end } }, box: { x: st.x, y: st.y }, style: { ...rest, text: x.text } });
+    const ks = x.keys && x.keys.length ? x.keys : null;
+    if (ks) for (const p of ["x", "y", "size"]) if (ks.some((k) => k[p] != null))
+      anims.push({ id: newId(), target: id, prop: p, at: { t: x.start }, keys: ks.map((k) => ({ t: k.t, v: k[p] ?? st[p], curve: k.curve, ...(k.ein ? { ein: k.ein } : {}), ...(k.eout ? { eout: k.eout } : {}) })) });
+  }
+  P.scene.elements = [...els, ...P.scene.elements];
+  P.scene.anims = [...anims, ...(P.scene.anims || [])];
+  P.texts = [];
+  return list.length;
 }
