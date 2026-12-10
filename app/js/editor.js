@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp } from "./scene.mjs";
+import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -881,11 +881,24 @@ export async function openEditor(P, onExit) {
     const r = ovImgs.get(o.image); return r && r.img ? r : null;
   }
   // сцена: время пересчитывается, когда меняется монтаж (клипы, метки, слова) или сама сцена; шрифты — при каждом пересчёте
-  let scKey = "", scRes = null;
+  let scKey = "", scRes = null, scCheck = null, scCheckSaid = false;
+  // замечания проверки сцены по элементу (с детьми): «упрощено» / «не поддержано» — ⚠ на полоске и список в панели
+  function sceneIssues(id) {
+    if (!P.scene?.elements?.length) return [];
+    if (!scCheck) {
+      scCheck = checkScene(P, { fonts: Object.keys(SUB_FONTS) });
+      if (!scCheckSaid && (scCheck.n.simplified || scCheck.n.unsupported)) { scCheckSaid = true; setTimeout(() => toast(`Графика: упрощено — ${scCheck.n.simplified}, не поддержано — ${scCheck.n.unsupported}. Подробнее — у элементов со значком ⚠`), 600); }
+    }
+    if (id == null) return scCheck.items;
+    const ids = new Set([id]);
+    for (let n = 0; n !== ids.size;) { n = ids.size; for (const e of P.scene.elements) if (e.parent && ids.has(e.parent)) ids.add(e.id); }
+    const anims = new Set((P.scene.anims || []).filter((a) => ids.has(a.target)).map((a) => a.id));
+    return scCheck.items.filter((x) => ids.has(x.id) || anims.has(x.id));
+  }
   function sceneEnv() {
     const key = JSON.stringify([P.scene, P.clips.map((c) => [c.id, c.media, c.in, c.out, c.speed, c.curve, c.reverse, c.freeze, c.tr]), P.markers, Object.values(P.words || {}).map((l) => l.length)]);
     if (key !== scKey) {
-      scKey = key; scRes = resolveScene(P);
+      scKey = key; scRes = resolveScene(P); scCheck = null;
       for (const el of P.scene.elements) if (el.kind === "text") { const f = el.style?.font || SCENE_STYLE.text.font; if (!fontReady(f)) loadFont(f); }
     }
     return { res: scRes, img: (k) => (k ? ovImgs.get(k)?.img || (loadMaskImg(k), null) : null), mk: newCv };
@@ -1380,10 +1393,11 @@ export async function openEditor(P, onExit) {
   }
   // ——— дорожка «Графика»: полоска жизни каждого элемента сцены (тянуть, края), под ней — полоски анимаций выбранного
   let scAnim = null;   // выбранная анимация (id)
-  const scLabel = (b) => b.el.name || (b.el.kind === "text" ? String(propOf(b.el, "text") || "").slice(0, 24) : ({ group: "Группа", shape: "Фигура", image: "Картинка", video: "Видео" })[b.el.kind] || "Элемент");
+  const scLabel = (b) => (sceneIssues(b.id).length ? "⚠ " : "") + scLabel0(b);
+  const scLabel0 = (b) => b.el.name || (b.el.kind === "text" ? String(propOf(b.el, "text") || "").slice(0, 24) : ({ group: "Группа", shape: "Фигура", image: "Картинка", video: "Видео" })[b.el.kind] || "Элемент");
   const layoutScRow = spanRow(scRow, () => lifeBars(P, total()), () => scSel, (id) => { clearObjSel("scene"); scSel = id; scAnim = null; objView = "sc-edit"; }, "sc", scLabel, "scene");
   const layoutScaRow = spanRow(scaRow, () => (scSel ? scAnimBars(P, scSel) : []), () => scAnim, (id) => { scAnim = id; objView = "sc-anim"; }, "sca", (b) => PROP_NAMES[b.a.prop] || b.a.prop, "scene");
-  function layoutScene() { layoutScRow(); layoutScaRow(); }
+  function layoutScene() { scCheck = null; layoutScRow(); layoutScaRow(); }
   // ——— облака: отдельные объекты на своей дорожке
   let cloudSel = null;
   const layoutClouds = spanRow(cloudRow, () => P.clouds, () => cloudSel, (id) => { clearObjSel("cloud"); cloudSel = id; objView = "cl-edit"; }, "cl", () => "Облако", "cloud");
@@ -3065,6 +3079,8 @@ export async function openEditor(P, onExit) {
     if (objView === "sc-anim") return sceneAnimPanel(sc, el);
     const anims = (sc.anims || []).filter((a) => a.target === el.id).length;
     const out = [h("div.ov-name", {}, h("span", {}, (el.name || SC_KIND[el.kind] || "Элемент") + (anims ? ` · анимаций: ${anims}` : "")))];
+    const iss = sceneIssues(el.id);
+    if (iss.length) out.push(h("div.sc-issues", {}, iss.map((x) => h("p.hint", {}, (x.level === "unsupported" ? "⛔ " : "⚠ ") + x.msg))));
     out.push(...compFields(sc, el));
     if (el.kind === "text") {
       const ta = h("textarea.sc-text", { rows: 2, "aria-label": "Текст", onfocus: begin, oninput: () => { setProp(sc, el.id, "text", ta.value); draw(); save(); } });

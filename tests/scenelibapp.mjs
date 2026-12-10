@@ -57,6 +57,14 @@ async function run(label, viewport, scale) {
   const req = await ed(async () => { const { cloud, PATHS } = await import("/app/js/cloud.js"); const f = ((await cloud.list(PATHS.toChat)) || [])[0]; return f ? JSON.parse(await cloud.getText(PATHS.toChat, f.name)) : null; });
   ok(req && req.kind === "rebuild" && req.recipe.includes("3D") && req.target.kind === "clip", "«Пересобрать»: заявка чату в MEGA «.studio/to-chat»");
   await page.screenshot({ path: `tests/shots/scene-baked-${label}.png` });
+  // 5.2: проверка сцены в приложении — ⚠ на полоске, замечание в панели
+  await ed(() => { const E = window.__ed; E.P.scene = { v: 1, elements: [{ id: "g", kind: "group", life: { from: { t: 0 }, to: { t: 3 } }, box: { x: 0.5, y: 0.5, w: 0.5, h: 0.2 } }, { id: "z", parent: "g", kind: "sparkle" }, { id: "r", parent: "g", kind: "shape", box: { x: 0.25, y: 0.1, w: 0.5, h: 0.2 } }], anims: [] }; E.layout(); E.seek(1); });
+  await page.waitForTimeout(300);
+  ok((await page.locator(".tl-sc .sc").first().textContent()).includes("⚠"), "⚠ на полоске элемента с неподдержанным");
+  const [gx, gy] = await ed(() => { const r = document.querySelector("canvas.over").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  await page.touchscreen.tap(gx, gy); await page.waitForTimeout(200);
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.waitForTimeout(200);
+  ok((await page.locator(".panel .sc-issues").textContent()).includes("sparkle"), "в «Свойствах» — что именно не поддержано");
   ok(!errors.length, "без ошибок " + errors.join("; "));
   await ctx.close();
 }
