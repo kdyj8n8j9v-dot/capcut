@@ -116,5 +116,11 @@ eq("check: слово вырезано — опоры нет", has("w", "unsuppo
 eq("check: кривая и свойство анимации", has("ok", "simplified", /wiggle/) && has("ok", "simplified", /glow/) ? 1 : 0, 1);
 eq("check: анимация без элемента", has("a3", "unsupported", /nope/) ? 1 : 0, 1);
 eq("check: чистая сцена — без замечаний", checkScene({ clips: [], scene: { v: 1, elements: [{ id: "x", kind: "shape" }], anims: [] } }).items.length, 0);
+// ключи в анимации (6.1) = старые ключи (keys.mjs keyedAt)
+{ const { keyedAt } = await import("../app/js/keys.mjs");
+  const ks = [{ t: 0, x: 0.2 }, { t: 1, x: 0.6, curve: "smooth" }, { t: 2.5, x: 0.4, ein: 0.5 }, { t: 3, x: 0.9, curve: "hold" }];
+  const S2 = { clips: [], scene: { elements: [{ id: "e", kind: "shape" }], anims: [{ id: "k", target: "e", prop: "x", at: { t: 1 }, keys: ks.map((k) => ({ t: k.t, v: k.x, curve: k.curve, ein: k.ein })) }] } };
+  const R2 = resolveScene(S2), err = Math.max(...[0.3, 1.2, 1.9, 2.7, 3.4, 4.5].map((tt) => Math.abs(animate(baseProps(S2.scene.elements[0]), R2.byTarget.get("e"), tt).x - (tt < 1 ? 0.2 : keyedAt(ks, tt - 1, ["x"], { x: 0 }).x))));
+  eq("ключи анимации = старые ключи (наибольшее расхождение)", err < 1e-9 ? 0 : err, 0); }
 console.log(bad ? "сцена: ошибок " + bad : "сцена: всё верно");
 process.exit(bad ? 1 : 0);

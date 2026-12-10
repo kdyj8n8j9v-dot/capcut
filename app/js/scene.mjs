@@ -11,6 +11,7 @@
 // Резка, перестановка, скорость, кривые скорости, наплывы — время пересчитывается само (как у субтитров).
 // Если опоры больше нет (слово вырезано, клип удалён) — timeOf даёт null: элемент не показывается, check об этом скажет.
 import { clipLen, clipStarts, outAt } from "./speed.mjs";
+import { curveAt, keyEases } from "./keys.mjs";
 
 export const SCENE_V = 1;
 export const emptyScene = () => ({ v: SCENE_V, elements: [], anims: [] });
@@ -72,7 +73,7 @@ export function resolveScene(P) {
     const e = els.get(a.target);
     const t0 = a.at ? timeOf(P, a.at) : e ? e.from : null;
     if (t0 == null) { lost.push(a.id); continue; }
-    const n = a.repeat < 0 ? Infinity : (a.repeat | 0) + 1, dur = Math.max(0, a.dur ?? 0.5);
+    const n = a.repeat < 0 ? Infinity : (a.repeat | 0) + 1, dur = a.keys && a.keys.length ? Math.max(0, a.keys[a.keys.length - 1].t) : Math.max(0, a.dur ?? 0.5);
     anims.push({ ...a, t0, t1: t0 + (dur ? dur * n : 0) });
   }
   anims.sort((x, y) => x.t0 - y.t0);
@@ -386,6 +387,14 @@ export function animate(p, list, t) {
   for (const a of list) {
     const first = !seen.has(a.prop);
     seen.add(a.prop);
+    if (a.keys && a.keys.length) {   // ключи: одна плавная кривая через все (как у старых объектов: keys.mjs curveAt); до первого — его значение
+      const ks = a.keys, v0 = ks[0].v;
+      if (t < a.t0) { if (first) setP(out, a.prop, v0); continue; }
+      const tau = Math.min(t - a.t0, ks[ks.length - 1].t), ys = ks.map((k) => k.v);
+      if (ys.every((v) => typeof v === "number")) setP(out, a.prop, curveAt(ks.map((k) => k.t), ys, tau, ks.map((k) => k.curve), keyEases(ks)));
+      else { let i = 0; while (i < ks.length - 1 && tau >= ks[i + 1].t) i++; setP(out, a.prop, ys[i]); }
+      continue;
+    }
     const k = animProgress(a, t);
     if (k == null) { if (first && a.from !== undefined) setP(out, a.prop, a.from); continue; }
     const from = a.from !== undefined ? a.from : getP(out, a.prop);
@@ -524,7 +533,8 @@ export function animBars(P, id) {
     const bar = { id: a.id, a };
     Object.defineProperties(bar, {
       start: { get: t0, set(v) { const el = sc.elements.find((e) => e.id === id); a.at = shiftAt(a.at || (el && el.life && el.life.from) || { t: 0 }, v - t0()); } },
-      end: { get: () => t0() + (a.dur ?? 0.5) * n(), set(v) { a.dur = +Math.max(0.05, (v - t0()) / n()).toFixed(3); } },
+      end: { get: () => (a.keys && a.keys.length ? t0() + a.keys[a.keys.length - 1].t : t0() + (a.dur ?? 0.5) * n()),
+        set(v) { if (a.keys && a.keys.length) { const L = a.keys[a.keys.length - 1].t || 1, k = Math.max(0.05, v - t0()) / L; a.keys = a.keys.map((x) => ({ ...x, t: +(x.t * k).toFixed(3) })); } else a.dur = +Math.max(0.05, (v - t0()) / n()).toFixed(3); } },   // с ключами — растягиваются все ключи
     });
     out.push(bar);
   }
