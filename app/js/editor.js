@@ -895,7 +895,8 @@ export async function openEditor(P, onExit) {
     if (!P.scene?.elements?.length) return [];
     if (!scCheck) {
       scCheck = checkScene(P, { fonts: Object.keys(SUB_FONTS) });
-      if (!scCheckSaid && (scCheck.n.simplified || scCheck.n.unsupported)) { scCheckSaid = true; setTimeout(() => toast(`Графика: упрощено — ${scCheck.n.simplified}, не поддержано — ${scCheck.n.unsupported}. Подробнее — у элементов со значком ⚠`), 600); }
+      const n = scCheck.n;   // числа — сейчас: к моменту сообщения проверка может уже пересчитываться
+      if (!scCheckSaid && (n.simplified || n.unsupported)) { scCheckSaid = true; setTimeout(() => toast(`Графика: упрощено — ${n.simplified}, не поддержано — ${n.unsupported}. Подробнее — у элементов со значком ⚠`), 600); }
     }
     if (id == null) return scCheck.items;
     const ids = new Set([id]);
