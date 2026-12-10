@@ -13,6 +13,7 @@ python3 tests/loudtest.py || r=1   # громкость всего микса �
 python3 tests/ducktest.py || r=1   # приглушение музыки по словам
 python3 tests/dfntest.py || r=1   # шумодав DeepFilterNet (если программа есть)
 python3 tests/voicetest.py || r=1   # голос под каждую запись (замер → обработка)
+NODE_PATH=$(npm root -g) node tests/e2erender.mjs || r=1   # сквозная сборка: приложение → задание → render.py
 node tests/masktest.mjs || r=1   # маски у сборщика: кадр клипа, градиент, картинка
 node tests/scenetest.mjs || r=1   # сцена: время от слов, клипов, меток
 node tests/easetest.mjs || r=1   # кривые сцены = GSAP
