@@ -195,3 +195,59 @@ emColor, in, inDur, inEase, inDist, out, outDur, outEase, loop, wordIn, wordInDu
 - Готовый кусок — клип или видео-наложение, нарисованное чатом тем, чего движок не умеет: `baked: { by: "Монтаж", recipe }`
   (`recipe` — текст или объект: как собрать заново). В программе — значок ⚙, рецепт и «Пересобрать»: заявка
   `10 бит/.studio/to-chat/rebuild-<id проекта>-<id клипа>.json` = `{ v, kind: "rebuild", project, target: { kind, id, media }, recipe, note, at }`.
+
+## Сцена (`scene`) — графика ролика данными (12-09)
+
+Вместо HTML/GSAP чат пишет графику **данными сцены**: тот же код рисует превью на iPad и готовое видео у сборщика,
+а владелец правит всё руками (место, размер, текст, цвет, каждую анимацию). Секунды не пишутся — время привязано
+к словам и клипам, поэтому резка, ускорение и перестановка клипов графику не ломают.
+
+```
+scene: { v: 1, elements: [ … ], anims: [ … ] }
+element: { id, kind: "group"|"text"|"shape"|"image", parent?, name?, top?,
+           life?: { from: at, to?: at },          // когда живёт; нет life — весь ролик; дети живут с группой
+           box?: { x, y, w, h, ax, ay },          // x, w — доли ширины кадра; y, h — доли высоты; ax, ay — точка опоры (0,5 — центр)
+           style?: { … } }                        // ниже; у ребёнка группы box — от левого верхнего угла группы
+anim:    { id, target, prop, from?, to, at?, dur, ease?, repeat?, yoyo? }
+at:      { w: [<файл или ключ медиа>, <сек исходника>] } — слово (edge: "end" — его конец); можно добавить c: <id клипа>
+       | { c: <id клипа>, edge?: "start"|"end" } | { m: <id метки> } | { t: <сек ролика> }  (+ d: сдвиг, с)
+```
+
+- **Свойства** (и для `style`, и для анимаций): `x y w h scale sx sy rot` (градусы) `opacity blur` (доля ширины кадра),
+  `clip.l clip.r clip.t clip.b` (срез с краёв, доли своего box — шторки), `shadow: { x, y, blur, color }`.
+  Текст: `text font size` (доля ширины кадра) `color align` (left|center|right) `valign lh ls` (разрядка, доля размера)
+  `stroke strokeColor italic`. Фигура: `shape` (rect|ellipse|line|path + `points` [[x,y]|null…] в долях box, `closed`;
+  готовые: check|cross|arrow) `fill` (цвет или `{ type: "linear"|"radial", angle, stops: [[0,"#fff"],[1,"#000"]] }`)
+  `stroke strokeColor radius draw` (0…1 — линия «рисуется»). Картинка: `src` (ключ из `images`) `fit` (cover|contain|fill)
+  `radius iscale ix iy` (наезд и сдвиг внутри рамки — Ken Burns). Группа: `overflow: "hidden"` + `radius` — дети только внутри.
+  Цвета — `#rrggbb`, `rgba()`. `top: true` — над титрами (иначе — между облаками и субтитрами).
+- **Анимации** — как tween у GSAP: `from` (нет — «откуда было»), `to`, `dur` (с), `ease` — те же имена и формулы
+  (`power1…4`, `sine`, `expo`, `circ`, `back(1.7)`, `elastic(1, 0.3)`, `bounce`, `steps(5)`, `none`; `.in`/`.out`/`.inOut`;
+  без суффикса — `.out`). Нет `at` — с появления элемента. Анимации одного свойства идут по очереди; у первой с `from`
+  значение `from` держится и до её начала. `repeat` (−1 — до конца), `yoyo`. Нечисловое (`text`, `font`) — скачком.
+- **Приёмы** (`app/js/scenelib.mjs`, своя библиотека — MEGA `10 бит/.studio/lib/*.json`): `{ name, group, schema, elements, anims }`,
+  времена — `{ t: сек от появления }`; `schema` — поля для владельца: `[{ key, label, type: text|color|number|image|select,
+  set: [[id элемента, свойство], …], def }]`. Новый вид графики — новый приём (данные); новый рисунок, которого нет
+  в списке свойств, — только кодом в `scene.mjs` (чату: не изобретать — сделать готовым куском `baked`, см. выше).
+- **Проверка**: `python3 scripts/project.py check <project.json>` — что нарисуется, что упростится, чего нет (то же видит
+  владелец значком ⚠). `put`/`push` печатают её сами.
+
+**Как чату писать сцену**
+1. Сначала смысл: на каком слове появляется и уходит каждый элемент (`life.from/to` — `w` по транскрипту, `d` для подгонки).
+2. Элементы — группами (карточка = группа + подложка + текст), id короткие и понятные (`card1`, `card1-bg`).
+3. Движение — анимациями с `at` от слов; без `at` — от появления. Длинные «живые» движения — `repeat: -1, yoyo`.
+4. Что движок не умеет (3D, частицы, сложные шейдеры) — готовым куском `baked` с рецептом, а не приблизительно.
+5. Перед `put` — `check`; «не поддержано» исправить, «упрощено» — осознанно оставить или исправить.
+
+Пример (карточка выезжает на слове и уходит с концом другого слова):
+```json
+"scene": { "v": 1,
+  "elements": [
+    { "id": "card", "kind": "group", "life": { "from": { "w": ["съёмка.mov", 12.4], "d": -0.1 }, "to": { "w": ["съёмка.mov", 15.0], "edge": "end", "d": 0.3 } },
+      "box": { "x": 0.5, "y": 0.2, "w": 0.84, "h": 0.11 }, "style": { "overflow": "hidden", "radius": 0.03 } },
+    { "id": "card-bg", "parent": "card", "kind": "shape", "box": { "x": 0.42, "y": 0.055, "w": 0.84, "h": 0.11 }, "style": { "fill": "#15151f", "radius": 0.03 } },
+    { "id": "card-tx", "parent": "card", "kind": "text", "box": { "x": 0.42, "y": 0.055, "w": 0.76, "h": 0.09 }, "style": { "text": "Главное", "size": 0.06, "color": "#ffffff" } } ],
+  "anims": [
+    { "id": "in", "target": "card", "prop": "clip.r", "from": 1, "to": 0, "dur": 0.5, "ease": "power3.out" },
+    { "id": "out", "target": "card", "prop": "opacity", "to": 0, "at": { "w": ["съёмка.mov", 15.0], "edge": "end" }, "dur": 0.3, "ease": "power1.in" } ] }
+```
