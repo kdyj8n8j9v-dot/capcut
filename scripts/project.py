@@ -13,6 +13,8 @@
     python3 scripts/project.py get <id|название>    версия владельца из приложения (JSON в stdout); нет её — версия чата
     python3 scripts/project.py put <spec.json>      собрать проект из короткого описания и положить владельцу
     python3 scripts/project.py push <project.json>  положить готовый проект как есть (после get и правки)
+    python3 scripts/project.py check <project.json> проверить графику сцены: что программа нарисует, что упростит, чего не умеет
+                                                    (без MEGA; тот же код, что в приложении; put/push проверяют сами)
 
 Положенный проект появляется у владельца на главном экране («новое из чата „Монтаж“»); открытый — обновляется
 примерно за полминуты (приложение спросит, если владелец в это время правил сам).
@@ -141,7 +143,7 @@ def build(spec):
         if k not in p["media"]:
             p["media"][k] = {"name": name, **media_info(name, c)}
         m = p["media"][k]
-        clip = {"id": uid(i), "media": k, "in": float(c.get("in", 0)), "out": float(c.get("out", m["dur"]))}
+        clip = {"id": c.get("id") or uid(i), "media": k, "in": float(c.get("in", 0)), "out": float(c.get("out", m["dur"]))}
         if not 0 <= clip["in"] < clip["out"] <= m["dur"] + 0.05:
             sys.exit(f"клип {i + 1}: in/out вне файла (длительность {m['dur']} с)")
         for extra in ("frame", "mask"):
@@ -156,8 +158,34 @@ def build(spec):
         p["subs"] = {"on": True, "style": spec["subs"] if isinstance(spec["subs"], dict) else {}}
     for i, c in enumerate(spec.get("clouds") or []):
         p["clouds"].append({"id": f"k{now:x}{i:02d}", **c})
+    for k in ("voice", "sounds", "audios", "images", "markers", "texts", "overlays"):   # остальное — как есть (формат приложения)
+        if spec.get(k):
+            p[k] = spec[k]
+    if spec.get("scene"):   # графика: слово можно указать именем файла — переводится в ключ медиа
+        names = {m["name"]: k for k, m in p["media"].items()}
+        def fix(o):
+            if isinstance(o, dict):
+                if isinstance(o.get("w"), list) and o["w"] and o["w"][0] not in p["media"]:
+                    o["w"][0] = names.get(unicodedata.normalize("NFC", o["w"][0]), o["w"][0])
+                for v in o.values():
+                    fix(v)
+            elif isinstance(o, list):
+                for v in o:
+                    fix(v)
+        p["scene"] = json.loads(json.dumps(spec["scene"]))
+        fix(p["scene"])
     p["duration"] = round(sum(c["out"] - c["in"] for c in p["clips"]), 3)
     return p
+
+
+def check(p):
+    """Графика сцены: что нарисуется, что упростится, чего программа не умеет (node scripts/scenecheck.mjs)."""
+    if not (p.get("scene") or {}).get("elements"):
+        return
+    d = Path(tempfile.mkdtemp()) / "p.json"
+    d.write_text(json.dumps(p, ensure_ascii=False))
+    r = subprocess.run(["node", str(ROOT / "scripts" / "scenecheck.mjs"), str(d)], capture_output=True, text=True)
+    print(r.stdout.strip() if r.returncode == 0 else "проверка сцены не запустилась (нужен node)", file=sys.stderr)
 
 
 def upload(p):
@@ -174,10 +202,13 @@ def upload(p):
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("list", "get", "put", "push"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("list", "get", "put", "push", "check"):
         print(__doc__)
         return 2
     cmd = sys.argv[1]
+    if cmd == "check":
+        check(json.loads(Path(sys.argv[2]).read_text()))
+        return 0
     login()
     if cmd == "list":
         for p in sorted(remote_projects(), key=lambda p: -p.get("updated", 0)):
@@ -191,9 +222,13 @@ def main():
         print(f"# {'версия владельца из приложения' if p.pop('_src') == 'владелец' else 'версия чата (владелец её в приложении не сохранял)'}", file=sys.stderr)
         print(json.dumps(p, ensure_ascii=False, indent=1))
     elif cmd == "put":
-        upload(build(json.loads(Path(sys.argv[2]).read_text())))
+        p = build(json.loads(Path(sys.argv[2]).read_text()))
+        check(p)
+        upload(p)
     else:
-        upload(json.loads(Path(sys.argv[2]).read_text()))
+        p = json.loads(Path(sys.argv[2]).read_text())
+        check(p)
+        upload(p)
     return 0
 
 
