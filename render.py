@@ -1361,15 +1361,15 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
         layer["effects"] = project["effects"]
     if project.get("scene"):   # графика сцены (app/js/scene.mjs) — тот же рисовальщик, что в превью
         sc = dict(project["scene"])
-        vf = {}
+        vfiles = {}
         for v in sc.get("videos") or []:   # видео в графике: исходник и размер кадра — кадры берёт worker/subs.mjs (как у видео-наложений)
-            if v.get("media") in clips and v["media"] not in vf:
+            if v.get("media") in clips and v["media"] not in vfiles:
                 path = clip_path(clips[v["media"]])
                 if path.exists():
                     info = probe(path)
-                    vf[v["media"]] = {"src": str(path), "w": info["w"], "h": info["h"]}
-        if vf:
-            sc["vfiles"] = vf
+                    vfiles[v["media"]] = {"src": str(path), "w": info["w"], "h": info["h"]}
+        if vfiles:
+            sc["vfiles"] = vfiles
         layer["scene"] = sc
     if layer.get("scene") or layer.get("lines") or layer.get("clouds") or layer.get("masks") or layer.get("overlays") or layer.get("transitions") or layer.get("effects"):
         # subtitles: the app's own drawing code renders a transparent strip (worker/subs.mjs); it is laid over the graded
