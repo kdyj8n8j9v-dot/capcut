@@ -75,7 +75,7 @@ overlays: [ { id, kind: "image"|"video", image?|media?, from? (видео: се�
               in, inDur, out, outDur, loop, mask?, keys?, blend? } ]   варианты анимаций — OV_IN / OV_OUT / OV_LOOP в app/js/overlays.mjs;
               blend — режим смешивания (screen, add, lighten, multiply, darken, overlay, difference; BLENDS в app/js/effects.mjs)
 effects:  [ { id, kind, start, end, amount, rate? } ]   rate — «Частота»: ритм ×rate, разовые — повторов   эффекты (flash, strobe, kin, vhs, old, snow… — EFFECTS в app/js/effects.mjs)
-texts:    [ { id, text (\n — новая строка), start, end, layer, style } ]   титры; style — как у субтитров (SUB_DEFAULT, TEXT_DEFAULT)
+texts:    [ { id, text (\n — новая строка), start, end, layer, style } ]   старые титры: при открытии становятся `scene` `kind: "title"` (migrateTexts)
 sounds:   [ { id, audio: <ключ>, from, start, end, layer, volume, fadeIn, fadeOut, duck } ]   музыка и звуки
 audios:   { <ключ>: { name, dur, path } }           path — файл в MEGA, как у картинок
 images:   { <ключ>: { name, w, h, path } }          path — файл в MEGA («Для монтажа ПАК/…» или «10 бит/.studio/media/…»)
@@ -204,7 +204,7 @@ emColor, in, inDur, inEase, inDist, out, outDur, outEase, loop, wordIn, wordInDu
 
 ```
 scene: { v: 1, elements: [ … ], anims: [ … ] }
-element: { id, kind: "group"|"text"|"shape"|"image", parent?, name?, top?,
+element: { id, kind: "group"|"text"|"title"|"shape"|"image"|"video", parent?, name?, top?,
            life?: { from: at, to?: at },          // когда живёт; нет life — весь ролик; дети живут с группой
            box?: { x, y, w, h, ax, ay },          // x, w — доли ширины кадра; y, h — доли высоты; ax, ay — точка опоры (0,5 — центр)
            style?: { … } }                        // ниже; у ребёнка группы box — от левого верхнего угла группы
@@ -221,6 +221,9 @@ at:      { w: [<файл или ключ медиа>, <сек исходника
   `stroke strokeColor radius draw` (0…1 — линия «рисуется»). Картинка: `src` (ключ из `images`) `fit` (cover|contain|fill)
   `radius iscale ix iy` (наезд и сдвиг внутри рамки — Ken Burns). Группа: `overflow: "hidden"` + `radius` — дети только внутри.
   Цвета — `#rrggbb`, `rgba()`. `top: true` — над титрами (иначе — между облаками и субтитрами).
+  **Титр** `kind: "title"` — текст с полным стилем субтитров (рисует движок субтитров): `style` — как `texts[].style`
+  (TEXT_DEFAULT: шрифт, обводка, подложка, подсветка, появление `in`/уход `out`, `rot`…) + `text`; место — `box.x/y`;
+  `scale`, `opacity` и анимации сцены — поверх. Кнопка «Текст» ставит его (`top: true`).
 - **Анимации** — как tween у GSAP: `from` (нет — «откуда было»), `to`, `dur` (с), `ease` — те же имена и формулы
   (`power1…4`, `sine`, `expo`, `circ`, `back(1.7)`, `elastic(1, 0.3)`, `bounce`, `steps(5)`, `none`; `.in`/`.out`/`.inOut`;
   без суффикса — `.out`). Нет `at` — с появления элемента. Анимации одного свойства идут по очереди; у первой с `from`

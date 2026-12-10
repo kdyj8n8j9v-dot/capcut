@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp, migrateOverlays, ovComp } from "./scene.mjs";
+import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp, migrateOverlays, migrateTexts, ovComp, rippleScene } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -202,6 +202,11 @@ export async function openEditor(P, onExit) {
     cloud: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("cl-edit", "cloud", "Облако", () => openObj("cloud")), tool("dup", "copy", "Копия", copyObj)),
     mask: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("mk-edit", "mask", "Маска", () => openObj("mask")), tool("dup", "copy", "Копия", copyObj)),
     scene: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("sc-edit", "magic", "Свойства", () => openObj("scene", "sc-edit")), tool("sc-anim", "speed", "Анимация", () => openObj("scene", "sc-anim")),
+      tool("sc-up", "lup", "Выше", () => sceneOrder(1)), tool("sc-down", "ldown", "Ниже", () => sceneOrder(-1)), tool("dup", "copy", "Копия", copyObj)),
+    // титр (элемент сцены со стилем субтитров): строка как у текста; «Движение» — анимации сцены (ключи, кривые)
+    title: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("t-style", "magic", "Стиль", () => openTitle(0)),
+      tool("t-font", "type", "Шрифт", () => openTitle(2)), tool("t-color", "color", "Цвет", () => openTitle(3)), tool("t-anim", "speed", "Анимация", () => openTitle(4)),
+      tool("sc-anim", "keyplus", "Движение", () => openObj("scene", "sc-anim")),
       tool("sc-up", "lup", "Выше", () => sceneOrder(1)), tool("sc-down", "ldown", "Ниже", () => sceneOrder(-1)), tool("dup", "copy", "Копия", copyObj)),
   };
   const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab", "baked"]);
@@ -910,7 +915,7 @@ export async function openEditor(P, onExit) {
     if (key !== scKey) {
       scKey = key; scRes = resolveScene(P); scCheck = null;
       scVids = sceneVideos(P, scRes, total()); for (const o of scVids) loadOv(o);   // видео в графике: свой <video>, как у видео-наложения
-      for (const el of P.scene.elements) if (el.kind === "text") { const f = el.style?.font || SCENE_STYLE.text.font; if (!fontReady(f)) loadFont(f); }
+      for (const el of P.scene.elements) if (el.kind === "text" || el.kind === "title") { const f = el.style?.font || (el.kind === "title" ? TEXT_DEFAULT.font : SCENE_STYLE.text.font); if (!fontReady(f)) loadFont(f); }
     }
     return { res: scRes, img: (k, el) => { if (el && el.kind === "video") { const r = ovVids.get("sc:" + el.id); return r && r.ok ? r.v : null; } return k ? ovImgs.get(k)?.img || (loadMaskImg(k), null) : null; }, mk: newCv };
   }
@@ -960,7 +965,7 @@ export async function openEditor(P, onExit) {
   const freeLayer = (s, e, skip) => { for (let n = 0; ; n++) if (!P.overlays.some((o) => o !== skip && (o.layer | 0) === n && o.start < e && o.end > s)) return n; };
   // наложения стали графикой сцены: размер картинки/кадра для перевода; R — ширина кадра / высота
   const ovSizeOf = (o) => (o.kind === "video" ? P.media[o.media] : P.images[o.image]) || null;
-  const migrateOvs = () => migrateOverlays(P, uid, ovSizeOf, out().w / out().h);
+  const migrateOvs = () => migrateOverlays(P, uid, ovSizeOf, out().w / out().h) + migrateTexts(P, uid);   // наложения и титры → сцена
   // новое наложение (картинка, видео, линия) — сразу графикой сцены: тот же вид и анимации, что были у наложения
   function ovToScene(o, msg) {
     const sz = o.kind === "shape" ? { w: 1000, h: 1000 } : ovSizeOf(o);
@@ -1135,6 +1140,7 @@ export async function openEditor(P, onExit) {
     }
     for (const m of P.markers || []) if (m.t >= at - 0.001) m.t = Math.max(0, m.t + delta);
     for (const k of P.cam || []) if (k.t >= at - 0.001) k.t = Math.max(0, k.t + delta);
+    rippleScene(P.scene, at, delta);   // графика со временем «от начала ролика» — тоже (от слов и клипов едет сама)
     layoutOvs(); layoutTexts(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); layoutMarkers(); layoutScene();
   }
   // окно «Дорожки» (заголовки дорожек CapCut Pro / Resolve): 👁 скрыть (и в готовом видео), 🔇 без звука, 🔒 закрепить
@@ -1312,13 +1318,9 @@ export async function openEditor(P, onExit) {
   const tlines = () => textLines(!playing && txtSel ? P.texts.map((x) => (x.id === txtSel ? { ...x, style: { ...(x.style || {}), in: "none", out: "none", loop: "none" } } : x)) : P.texts);
   const freeTxtLayer = (s, e) => { for (let n = 0; ; n++) if (!P.texts.some((x) => (x.layer | 0) === n && x.start < e && x.end > s)) return n; };
   function addText() {
-    begin(); pause();
-    const tot = total(), start = Math.max(0, Math.min(t, tot - 0.5)), end = Math.min(tot, start + 3);
-    const x = { id: uid(), text: "Текст", start, end, style: { ...TEXT_DEFAULT } };
-    x.layer = freeTxtLayer(start, end);
-    clearObjSel("text"); openSubsTab(0); objView = null; P.texts.push(x); txtSel = x.id; loadFont(TEXT_DEFAULT.font);
-    if (panel !== "text") { panel = "text"; requestAnimationFrame(fit); }
-    layoutTexts(); draw(); renderPanel(); syncBar(); save();
+    const { x, y, ...st } = TEXT_DEFAULT;
+    sceneInsert({ elements: [{ id: "n", kind: "title", name: "Текст", top: true, box: { x: 0.5, y }, style: { ...st, text: "Текст" }, life: { from: { t: 0 }, to: { t: 3 } } }], anims: [] });
+    objView = null; renderPanel(); loadFont(TEXT_DEFAULT.font);
     requestAnimationFrame(() => { const ta = side.querySelector("textarea.txt"); if (ta) { ta.focus(); ta.select(); } });
   }
   function removeText() { begin(); P.texts = P.texts.filter((x) => x.id !== txtSel); txtSel = null; layoutTexts(); draw(); renderPanel(); syncBar(); save(); }
@@ -1361,18 +1363,35 @@ export async function openEditor(P, onExit) {
   const tdragEnd = (e) => { if (!tdrag || e.pointerId !== tdrag.id) return; snapOff(); const m = tdrag.moved; tdrag = null; if (m) { txtRow.dataset.drag = "1"; setTimeout(() => delete txtRow.dataset.drag, 60); layoutTexts(); draw(); save(); } };
   txtRow.addEventListener("pointerup", tdragEnd); txtRow.addEventListener("pointercancel", tdragEnd);
   // что сейчас настраивается в панели «Текст»: стиль выбранного титра
+  // титр — элемент сцены (kind "title"): место x/y — в box, остальное — стиль субтитров в style
   const POS_T = ["x", "y", "rot"];
+  const titleEl = () => P.scene?.elements.find((e) => e.id === scSel && e.kind === "title");
+  const titleSt = (el) => new Proxy(el.style ||= {}, {
+    get: (o, k) => (k === "x" || k === "y" ? el.box?.[k] : o[k]),
+    set: (o, k, v) => { if (k === "x" || k === "y") (el.box ||= {})[k] = v; else o[k] = v; return true; } });
   const txtApi = {
     kind: "text", P, lines: () => [], begin, seek, all: true, word: null, selLines: () => [], scope: () => "all",
-    cur: () => normStyle({ ...TEXT_DEFAULT, ...(P.texts.find((x) => x.id === txtSel)?.style || {}) }),
-    st: () => (P.texts.find((x) => x.id === txtSel).style ||= {}), gst: () => (P.texts.find((x) => x.id === txtSel).style ||= {}),
-    applyStyle(v) { const x = P.texts.find((y) => y.id === txtSel), keep = {}; for (const k of POS_T) if (x.style && k in x.style) keep[k] = x.style[k]; x.style = { ...v, maxChars: 99, wrap: 0.85, ...keep, y: keep.y ?? (x.style?.y ?? TEXT_DEFAULT.y) }; },
-    playLine() { const x = P.texts.find((y) => y.id === txtSel); if (!x) return; pause(); seek(Math.max(0, x.start - 0.05)); stopAt = Math.min(x.end, x.start + 2.5); play(); },
-    change: (fn) => { begin(); fn(); layoutTexts(); draw(); renderPanel(); save(); },
+    cur: () => { const el = titleEl(); return normStyle({ ...TEXT_DEFAULT, ...(el?.style || {}), ...(el?.box?.x != null ? { x: el.box.x } : {}), ...(el?.box?.y != null ? { y: el.box.y } : {}) }); },
+    st: () => titleSt(titleEl()), gst: () => titleSt(titleEl()),
+    applyStyle(v) { const el = titleEl(), { x, y, rot, ...rest } = v; el.style = { ...rest, maxChars: 99, wrap: 0.85, text: el.style?.text ?? "", ...(el.style?.rot != null ? { rot: el.style.rot } : {}) }; },
+    playLine() { const el = titleEl(), r = el && resolveScene(P).els.get(el.id); if (!r || r.from == null) return; pause(); seek(Math.max(0, r.from - 0.05)); stopAt = Math.min(r.to, r.from + 2.5); play(); },
+    change: (fn) => { begin(); fn(); layoutScene(); draw(); renderPanel(); save(); },
     live: () => { draw(); save(); },
-    rerender: () => { if (panel === "text") renderPanel(); },
+    rerender: () => { if (panel === "scene") renderPanel(); },
     busy: () => {}, making: false, makeSubs: () => {},
   };
+  function titlePanel(el, head) {
+    const fitTa = () => { ta.style.height = "auto"; ta.style.height = Math.min(120, ta.scrollHeight) + "px"; };   // поле по тексту: одна строка — одна строка
+    const ta = h("textarea.field.area.txt.compact", { value: el.style?.text ?? "", rows: 1, "aria-label": "Текст", autocapitalize: "sentences",
+      onfocus: () => { begin(); }, oninput: () => { (el.style ||= {}).text = ta.value; fitTa(); draw(); layoutScene(); save(); } });
+    requestAnimationFrame(fitTa);
+    loadFont(txtApi.cur().font);
+    txtApi.slider = slider; txtApi.head = head;
+    const keyed = (P.scene.anims || []).some((a) => a.target === el.id && a.keys);
+    txtApi.top = [ta, keyed ? h("p.hint", {}, "У текста есть ключи ◆: место и размер меняйте пальцем на видео — правка встанет ключом в этом месте.") : null];
+    txtApi.bottom = [];
+    return subsPanel(txtApi).flat(9).filter(Boolean);
+  }
 
   // ——— облака: отдельные объекты на своей дорожке
   // дорожки «отрезков» (облака, эффекты): тянуть, растягивать за края, нажать — выбрать
@@ -1626,7 +1645,7 @@ export async function openEditor(P, onExit) {
       длина: r2(total()), кадр: o.w + "×" + o.h, линия: r2(t),
       клипы: P.clips.map((c, i) => ({ n: i + 1, начало: r2(startOf(i)), длина: r2(len(c)), ...(c.speed ? { скорость: c.speed } : {}), ...(c.tr ? { переход: c.tr.kind } : {}), ...(c.volume != null ? { громкость: c.volume } : {}) })),
       субтитры: P.subs?.on ? ls.map((l) => [r2(l.start), r2(l.end), l.words.map((w) => w.text).join(" ")]) : "нет",
-      титры: P.texts.map((x) => [r2(x.start), r2(x.end), x.text]), эффекты: P.effects.map((f) => [r2(f.start), r2(f.end), f.v || f.kind]),
+      титры: (() => { const R = resolveScene(P); return (P.scene?.elements || []).filter((e) => e.kind === "title").map((e) => { const r = R.els.get(e.id) || {}; return [r2(r.from || 0), r2(Math.min(r.to ?? 0, total())), e.style?.text || ""]; }); })(), эффекты: P.effects.map((f) => [r2(f.start), r2(f.end), f.v || f.kind]),
       маски: P.masks.map((m) => [r2(m.start), r2(m.end), m.shape]), цвет: P.look?.id || "нет", наезд: (P.cam || []).length ? "есть" : "нет",
     });
   }
@@ -1643,7 +1662,7 @@ export async function openEditor(P, onExit) {
           case "seek": seek(s0); break;
           case "effect": { const [kind, pr] = fxSplit(a.name || ""); if (!EFFECTS.some((x) => x[0] === kind)) { bad.push(a.name); break; }
             P.effects.push({ id: uid(), kind, start: s0, end: a.end != null ? e0 : Math.min(tot(), s0 + (FX_LEN[kind] || 3)), amount: 1, ...pr, ...(a.name !== kind ? { v: a.name } : {}) }); done.push(fxName(kind, a.name)); break; }
-          case "text": { const x = { id: uid(), text: a.text || "Текст", start: s0, end: e0, style: { ...TEXT_DEFAULT } }; x.layer = freeTxtLayer(x.start, x.end); P.texts.push(x); loadFont(TEXT_DEFAULT.font); done.push("титр"); break; }
+          case "text": { const { x, y, ...st } = TEXT_DEFAULT; P.scene ||= { v: 1, elements: [], anims: [] }; P.scene.elements.push({ id: uid(), kind: "title", name: "Текст", top: true, box: { x: 0.5, y }, style: { ...st, text: a.text || "Текст" }, life: { from: { t: r2(s0) }, to: { t: r2(e0) } } }); loadFont(TEXT_DEFAULT.font); done.push("титр"); break; }
           case "look": { const L = LOOKS.find((x) => x[0] === a.name); if (!L) { bad.push(a.name); break; } const k = clamp(a.value ?? 1, 0, 1.5); P.look = { id: L[0], k }; P.grade = scaleLook(L[2], k); done.push("цвет «" + L[1] + "»"); break; }
           case "subs_style": { const pr = PRESETS.find((x) => x[0] === a.name); if (!pr || !P.subs) { bad.push(a.name || "субтитры"); break; } P.subs.style = { ...(P.subs.style || {}), ...pr[1] }; done.push("стиль «" + pr[0] + "»"); break; }
           case "cut_pauses": case "subtitles": {   // как «Быстро»: распознавание речи может занять время
@@ -1915,9 +1934,9 @@ export async function openEditor(P, onExit) {
   // какой объект выбран (его строка внизу): текст, наложение, звук, эффект, облако — пока открыта его панель или никакая
   function objKind() {
     const m = { text: txtSel, overlay: ovSel, sound: sndSel, fx: fxSel, cloud: cloudSel, mask: maskSel, scene: scSel };
-    if (panel && m[panel]) return panel;
-    if (!panel) for (const k of ["text", "overlay", "sound", "fx", "cloud", "mask", "scene"]) if (m[k]) return k;
-    return null;
+    let k = panel && m[panel] ? panel : null;
+    if (!panel) for (const q of ["text", "overlay", "sound", "fx", "cloud", "mask", "scene"]) if (m[q]) { k = q; break; }
+    return k === "scene" && titleEl() ? "title" : k;
   }
   let objView = null;   // какая кнопка строки объекта сейчас открыта
   function clearObjSel(keep) {
@@ -1926,6 +1945,7 @@ export async function openEditor(P, onExit) {
   }
   function unselectObj() { clearObjSel(null); panel = null; objView = null; layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); layoutScene(); renderPanel(); syncBar(); requestAnimationFrame(fit); }
   function openObj(p, view) { objView = view || ({ sound: "s-vol", fx: "f-edit", cloud: "cl-edit" })[p]; if (panel !== p) { panel = p; requestAnimationFrame(fit); } renderPanel(); syncBar(); }
+  function openTitle(i) { openSubsTab(i); openObj("scene", ["t-style", , "t-font", "t-color", "t-anim"][i]); }
   function openText(i) { openSubsTab(i); openObj("text", ["t-style", , "t-font", "t-color", "t-anim"][i]); }
   function openOv(i) { ovTab = i; openObj("overlay", ["o-view", "o-anim", "o-mask"][i]); }
   function toggleDuck() { const x = P.sounds.find((y) => y.id === sndSel); if (!x) return; begin(); x.duck = !x.duck; layoutSnds(); syncSnd(); renderPanel(); save(); toast(x.duck ? "Приглушается, когда говорят" : "Не приглушается"); }
@@ -2066,7 +2086,13 @@ export async function openEditor(P, onExit) {
   function pickOverlay() { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES }); }
   // «Копия» выбранного текста, наложения, звука, облака, эффекта: встаёт сразу после него (или на свободный ряд)
   function copyObj() {
-    if (objKind() === "scene" && scSel) { begin(); scSel = copyEl(P.scene, scSel, uid); layoutScene(); draw(); syncBar(); renderPanel(); save(); toast("Копия"); return; }
+    if (/^(scene|title)$/.test(objKind()) && scSel) {
+      begin(); const src = scSel, el0 = titleEl(); scSel = copyEl(P.scene, scSel, uid);
+      if (el0) {   // титр, как в CapCut: копия — следом по времени, на том же месте
+        const el = P.scene.elements.find((e) => e.id === scSel), B = lifeBars(P, 1e9), b0 = B.find((b) => b.id === src), b1 = B.find((b) => b.id === scSel);
+        el.box = { ...el0.box }; if (b0 && b1) { const ln = b0.end - b0.start, st = Math.max(0, Math.min(b0.end, total() - ln)); b1.start = st; b1.end = st + ln; }
+      }
+      layoutScene(); draw(); syncBar(); renderPanel(); save(); toast("Копия"); return; }
     const kinds = { text: [P.texts, txtSel], overlay: [P.overlays, ovSel], sound: [P.sounds, sndSel], cloud: [P.clouds, cloudSel], fx: [P.effects, fxSel], mask: [P.masks, maskSel] };
     const kind = objKind() || panel, [list, id] = kinds[kind] || [];
     const o = list && list.find((x) => x.id === id); if (!o) return;
@@ -2127,7 +2153,7 @@ export async function openEditor(P, onExit) {
     add.disabled = !k || !!k.miss; del.disabled = !here;
   }
   function keyHere(on) {
-    if (objKind() === "scene") { openObj("scene", "sc-anim"); return toast("У графики движение — это анимации: добавьте готовую или поправьте свою"); }
+    if (/^(scene|title)$/.test(objKind())) { openObj("scene", "sc-anim"); return toast("У графики движение — это анимации: добавьте готовую или поправьте свою"); }
     const k = keySpot(); if (!k) return toast("Поставьте линию на клип или выберите объект на дорожке");
     if (k.miss) return toast("Поставьте линию на выбранн" + (k.miss === "mk" ? "ую" : "ый") + " " + KEY_NAME[k.miss]);
     if (k.obj) {   // наложение или текст
@@ -2200,7 +2226,7 @@ export async function openEditor(P, onExit) {
     if (ok === "cloud") return removeCloud();
     if (ok === "fx") return removeFx();
     if (ok === "mask") return removeMask();
-    if (ok === "scene") return removeSceneEl();
+    if (ok === "scene" || ok === "title") return removeSceneEl();
     const i = P.clips.findIndex((c) => c.id === sel);
     if (i < 0) return;
     begin(); pause();
@@ -2721,20 +2747,12 @@ export async function openEditor(P, onExit) {
           h("button.btn.sm", { disabled: !here, onclick: () => { begin(); mk.keys = mk.keys.filter((k) => k !== here); if (!mk.keys.length) delete mk.keys; layoutMasks(); renderPanel(); draw(); save(); } }, "Убрать ключ")),
         h("p.hint", {}, mk.keys?.length ? "Маска движется по ключам ◆: переставьте линию и подвиньте маску пальцем или ползунками — там появится ключ." : "Чтобы маска двигалась, росла или крутилась: «◆ Ключ», переставьте линию и поменяйте её — между ключами плавно."),
         curveRow(here, mk.keys));
-    } else if (panel === "text") {
-      const x = P.texts.find((y) => y.id === txtSel);
+    } else if (panel === "text") {   // титры — элементы сцены: здесь только «добавить»
       const add = h("button.btn.primary.wide", { onclick: addText }, icon("plus", 18), "Добавить текст здесь");
-      if (!x) return side.replaceChildren(head("Текст"),
-        h("p.hint", {}, "Свой текст поверх видео: заголовок, подпись, призыв. Не зависит от речи. Стили, шрифты, цвета и анимации — те же, что у субтитров. Живёт на своей дорожке."),
-        add, P.texts.length ? h("p.hint", {}, "Чтобы изменить текст, нажмите на него на дорожке внизу или прямо на видео.") : null);
-      const fitTa = () => { ta.style.height = "auto"; ta.style.height = Math.min(120, ta.scrollHeight) + "px"; };   // поле по тексту: одна строка — одна строка
-      const ta = h("textarea.field.area.txt.compact", { value: x.text, rows: 1, "aria-label": "Текст", autocapitalize: "sentences",
-        onfocus: () => { begin(); }, oninput: () => { x.text = ta.value; fitTa(); draw(); layoutTexts(); save(); } });
-      requestAnimationFrame(fitTa);
-      txtApi.slider = slider; txtApi.head = head;
-      txtApi.top = [ta, x.keys?.length ? h("p.hint", {}, "У текста есть ключи ◆: место и размер меняйте пальцем на видео — правка встанет ключом в этом месте.") : null];
-      txtApi.bottom = [];
-      side.replaceChildren(...subsPanel(txtApi).flat(9).filter(Boolean));
+      const n = (P.scene?.elements || []).filter((e) => e.kind === "title").length;
+      side.replaceChildren(head("Текст"),
+        h("p.hint", {}, "Свой текст поверх видео: заголовок, подпись, призыв. Не зависит от речи. Стили, шрифты, цвета и анимации — те же, что у субтитров. Живёт на дорожке «Графика»."),
+        add, n ? h("p.hint", {}, "Чтобы изменить текст, нажмите на него на дорожке «Графика» или прямо на видео.") : null);
     } else if (panel === "baked" || (panel === "overlay" && objView === "baked")) {
       side.replaceChildren(head("Готовый кусок"), ...bakedPanel());
     } else if (panel === "overlay") {
@@ -2826,7 +2844,8 @@ export async function openEditor(P, onExit) {
         h("div.ov-name", {}, icon(o.kind === "video" ? "film" : o.kind === "shape" ? "arrow" : "photo", 16), h("span", {}, ovName(o))),
         h("div.sliders", {}, body.filter(Boolean)));
     } else if (panel === "scene") {
-      side.replaceChildren(head("Графика"), ...scenePanel());
+      const tel = objView !== "sc-anim" && titleEl();
+      side.replaceChildren(...(tel ? titlePanel(tel, head) : [head("Графика"), ...scenePanel()]));
     } else if (panel === "cloud") {
       const c = P.clouds.find((x) => x.id === cloudSel);
       const csl = (label, key, min, max, show) => CLOUD_KEYS.includes(key)
@@ -3520,10 +3539,10 @@ export async function openEditor(P, onExit) {
   // чего коснулась рамка: клипы, наложения, титры, звуки, эффекты, облака, субтитры. Shift/⌘ + щелчок — добавить или убрать
   // объект. Выделенные титры, наложения, звуки, эффекты и облака тянутся вместе (клипы и субтитры привязаны к видео и речи —
   // их не двигаем); Delete или корзина — удалить всё выделенное; Esc или щелчок по пустому месту — снять.
-  const KINDS = { ov: () => P.overlays, tx: () => P.texts, sn: () => P.sounds, fx: () => P.effects, cl: () => P.clouds, mk: () => P.masks };
-  const ITEMS = ".clip, .ov, .tx, .sn, .fx, .cl, .mk, .sub, .sc, .sca";   // .sc, .sca — графика: свои полоски, в общее выделение пока не входят
+  const KINDS = { ov: () => P.overlays, tx: () => P.texts, sn: () => P.sounds, fx: () => P.effects, cl: () => P.clouds, mk: () => P.masks, sc: () => lifeBars(P, total()) };
+  const ITEMS = ".clip, .ov, .tx, .sn, .fx, .cl, .mk, .sub, .sc, .sca";   // .sca — анимации графики: в общее выделение не входят
   const itemKey = (el) => {
-    for (const k of ["clip", "ov", "tx", "sn", "fx", "cl", "mk"]) if (el.classList.contains(k)) return k + ":" + el.dataset.id;
+    for (const k of ["clip", "ov", "tx", "sn", "fx", "cl", "mk", "sc"]) if (el.classList.contains(k)) return k + ":" + el.dataset.id;
     if (el.classList.contains("sub") && lines[+el.dataset.i]) return "sub:" + lineId(lines[+el.dataset.i]);
     return null;
   };
@@ -3548,20 +3567,24 @@ export async function openEditor(P, onExit) {
     const subs = [...msel].filter((k) => k.startsWith("sub:")).map((k) => k.slice(4));
     subSel = subs; subWord = null; subRowSel = null; if (subs.length) subAll = false;
     if (subs.length && subs.length === msel.size) { panel = "subs"; requestAnimationFrame(fit); } else if (panel && panel !== "subs") panel = null;
-    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); renderPanel(); syncBar(); markSel();
+    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); layoutScene(); renderPanel(); syncBar(); markSel();
   }
   function removeMany() {
     if (msel.size < 1) return;
     begin(); pause();
     const ids = (kind) => new Set([...msel].filter((k) => k.startsWith(kind + ":")).map((k) => k.slice(kind.length + 1)));
-    for (const [kind, list] of Object.entries(KINDS)) { const del = ids(kind); if (!del.size) continue; const arr = list(); for (let i = arr.length - 1; i >= 0; i--) if (del.has(arr[i].id)) arr.splice(i, 1); }
+    for (const [kind, list] of Object.entries(KINDS)) { const del = ids(kind); if (!del.size || kind === "sc") continue; const arr = list(); for (let i = arr.length - 1; i >= 0; i--) if (del.has(arr[i].id)) arr.splice(i, 1); }
     for (const id of ids("ov")) { const r = ovVids.get(id); if (r && r.v) { r.v.src = ""; r.v.remove(); } ovVids.delete(id); }
     for (const id of ids("sn")) { const r = sndEls.get(id); if (r && r.el) { r.el.pause(); r.el.src = ""; } sndEls.delete(id); }
     const subDel = ids("sub"), gone = lines.filter((l) => subDel.has(lineId(l))).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : b.i0 - a.i0));
     for (const l of gone) P.words[l.key].splice(l.i0, l.i1 - l.i0 + 1);   // с конца — номера слов выше не сдвигаются
     const clipDel = ids("clip"); if (clipDel.size) P.clips = P.clips.filter((c) => !clipDel.has(c.id));
+    const scDel = ids("sc"); if (scDel.size && P.scene) {   // графика — с детьми и их анимациями
+      for (let n = 0; n !== scDel.size;) { n = scDel.size; for (const e of P.scene.elements) if (e.parent && scDel.has(e.parent)) scDel.add(e.id); }
+      P.scene.elements = P.scene.elements.filter((e) => !scDel.has(e.id)); P.scene.anims = (P.scene.anims || []).filter((a) => !scDel.has(a.target));
+    }
     const n = msel.size; msel.clear(); sel = null; clearObjSel(null); subSel = []; subWord = null; subRowSel = null;
-    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); seek(Math.min(t, total())); draw(); renderPanel(); syncBar(); markSel(); save();
+    relines(); layout(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); layoutScene(); seek(Math.min(t, total())); draw(); renderPanel(); syncBar(); markSel(); save();
     toast(`Удалено: ${n}. Вернуть — стрелка «Отменить» вверху`);
   }
   inner.addEventListener("contextmenu", (e) => { if (e.target.closest(ITEMS)) e.preventDefault(); });   // Ctrl+щелчок на iPad — не меню
@@ -3572,7 +3595,7 @@ export async function openEditor(P, onExit) {
     if (it) {
       const k = itemKey(it); if (!k) return;
       if (e.shiftKey || e.metaKey || e.ctrlKey) {   // добавить или убрать один объект (Ctrl, ⌘ или Shift + щелчок)
-        if (!msel.size) { const cur = sel ? "clip:" + sel : txtSel ? "tx:" + txtSel : ovSel ? "ov:" + ovSel : sndSel ? "sn:" + sndSel : fxSel ? "fx:" + fxSel : cloudSel ? "cl:" + cloudSel : null; if (cur) msel.add(cur); }
+        if (!msel.size) { const cur = sel ? "clip:" + sel : txtSel ? "tx:" + txtSel : ovSel ? "ov:" + ovSel : sndSel ? "sn:" + sndSel : fxSel ? "fx:" + fxSel : cloudSel ? "cl:" + cloudSel : scSel && !P.scene?.elements.find((x) => x.id === scSel)?.parent ? "sc:" + scSel : null; if (cur) msel.add(cur); }
         msel.has(k) ? msel.delete(k) : msel.add(k);
         if (msel.size < 2) { const one = [...msel][0]; msel.clear(); markSel(); if (ctrlRight && one) { e.preventDefault(); const el2 = [...inner.querySelectorAll(ITEMS)].find((x) => itemKey(x) === one); if (el2) el2.click(); } return; }   // один — обычный выбор
         e.preventDefault(); e.stopPropagation(); quiet();
@@ -3613,7 +3636,7 @@ export async function openEditor(P, onExit) {
   const mEnd = (e) => {
     if (gd && e.pointerId === gd.id) {
       const g = gd; gd = null;
-      if (g.moved) { quiet(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); syncOv(); syncSnd(); draw(); renderPanel(); save(); }
+      if (g.moved) { quiet(); layoutTexts(); layoutOvs(); layoutSnds(); layoutFx(); layoutClouds(); layoutMasks(); layoutScene(); syncOv(); syncSnd(); draw(); renderPanel(); save(); }
       else { msel.clear(); markSel(); syncBar(); }   // просто щелчок по выделенному — выбрать только его (обычный щелчок дальше)
       return;
     }
@@ -3726,5 +3749,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { get pps() { return pps; }, get scSel() { return scSel; }, P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }

@@ -12,7 +12,7 @@
 // Если опоры больше нет (слово вырезано, клип удалён) — timeOf даёт null: элемент не показывается, check об этом скажет.
 import { clipLen, clipStarts, outAt } from "./speed.mjs";
 import { curveAt, keyEases } from "./keys.mjs";
-import { drawMaskCached, drawSubs, textLines, TEXT_DEFAULT, normStyle } from "./subs.mjs";
+import { drawMaskCached, drawSubs, textLines, TEXT_DEFAULT, SUB_DEFAULT, normStyle } from "./subs.mjs";
 import { chromaKey } from "./overlays.mjs";
 
 export const SCENE_V = 1;
@@ -736,6 +736,7 @@ export function checkComp(c) {
 // opt.fonts — список известных шрифтов (иначе шрифты не проверяются). Итог: { items: [{ id, level, msg }], n: { simplified, unsupported } }
 const SHAPES_OK = new Set(["rect", "ellipse", "line", "path", ...Object.keys(PATHS)]);
 const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under", "blend", "mask", "chroma", "behind"]);
+const TITLE_KNOWN = new Set([...Object.keys(SUB_DEFAULT), ...Object.keys(TEXT_DEFAULT), "keys", "glow", "glowColor", "bgColor", "bg", "hlColor", "hlBg", "rot"]);   // титр: стиль субтитров целиком
 const PROP_KNOWN = (p) => STYLE_KNOWN.has(p) || /^(clip\.[lrtb]|shadow\.(x|y|blur|color)|fill\.(a|soft|color))$/.test(p);
 const FAMS = new Set(["none", "linear", "power0", "power1", "power2", "power3", "power4", "power5", "power6", "quad", "cubic", "quart", "quint", "strong", "sine", "expo", "circ", "back", "elastic", "bounce", "steps"]);
 export function easeKnown(name) {
@@ -755,7 +756,7 @@ export function checkScene(P, opt = {}) {
     if (!SCENE_KINDS.has(e.kind)) add(e.id, "unsupported", `вид «${e.kind}» не рисуется`);
     else if (e.kind === "video" && !(e.style && e.style.src)) add(e.id, "unsupported", "у видео нет src (ключа медиа)");
     if (e.parent && !ids.has(e.parent)) add(e.id, "simplified", `родитель «${e.parent}» не найден — элемент стоит сам по себе`);
-    for (const k of Object.keys(e.style || {})) if (!STYLE_KNOWN.has(k)) add(e.id, "simplified", `свойство «${k}» не используется`);
+    for (const k of Object.keys(e.style || {})) if (!STYLE_KNOWN.has(k) && !(e.kind === "title" && TITLE_KNOWN.has(k))) add(e.id, "simplified", `свойство «${k}» не используется`);
     const p = baseProps(e);
     if (e.kind === "shape" && !SHAPES_OK.has(p.shape)) add(e.id, "simplified", `фигура «${p.shape}» неизвестна — рисуется прямоугольником`);
     if (e.kind === "shape" && p.shape === "path" && !Array.isArray(p.points)) add(e.id, "unsupported", "у фигуры path нет points");
@@ -937,6 +938,13 @@ export function migrateOverlays(P, newId, size, R) {
 
 // Титры (P.texts: { text, start, end, layer, style, keys? }) → элементы «title» над текстом (top): тот же движок субтитров;
 // место — box (x, y), ключи места и размера — anim.keys. Встают перед остальной графикой «top» (наложения «поверх текста» были выше титров).
+// ripple: опоры «от начала ролика» {t} после места at сдвигаются на delta (опоры от слов, клипов, меток едут сами)
+export function rippleScene(sc, at, delta) {
+  if (!sc || !delta) return;
+  const mv = (a) => { if (!a || a.w || a.c != null || a.m != null || a.t == null) return a; const t0 = a.t + (a.d || 0); return t0 >= at - 0.001 ? { ...a, t: Math.max(0, +(a.t + delta).toFixed(4)) } : a; };
+  for (const el of sc.elements || []) if (el.life) el.life = { ...el.life, from: mv(el.life.from), to: mv(el.life.to) };
+  for (const a of sc.anims || []) if (a.at) a.at = mv(a.at);
+}
 export function migrateTexts(P, newId) {
   const list = [...(P.texts || [])].filter((x) => x && x.end > x.start).sort((a, b) => (a.layer | 0) - (b.layer | 0));
   if (!list.length) return 0;

@@ -35,20 +35,21 @@ async function pull(sel, side, dx) {   // взяться мышью за кра�
 await ed(() => { window.__ed.seek(1); window.__ed.addText(); });
 await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click();
 await page.waitForTimeout(200);
-ok(!(await page.locator(".tx.sel").count()), "титр не выбран");
-const pxs = await ed(() => { const el = document.querySelector(".tx"); const x = window.__ed.P.texts[0]; return el.getBoundingClientRect().width / (x.end - x.start); });
-let e0 = await ed(() => window.__ed.P.texts[0].end);
-await pull(".tx", "r", 80);
-let e1 = await ed(() => window.__ed.P.texts[0].end);
-ok(Math.abs(e1 - e0 - 80 / pxs) < 0.15 && !(await page.locator(".tx.sel").count()), `титр: правый край мышью без выбора (+${(e1 - e0).toFixed(2)} с)`);
-const s0 = await ed(() => window.__ed.P.texts[0].start);
-await pull(".tx", "l", 40);
-ok(Math.abs(await ed(() => window.__ed.P.texts[0].start) - s0 - 40 / pxs) < 0.15, "титр: левый край мышью");
-const m0 = await ed(() => window.__ed.P.texts[0].start), len0 = await ed(() => window.__ed.P.texts[0].end - window.__ed.P.texts[0].start);
-{ const b = await pps(".tx"); await page.mouse.move(b.x + b.width / 2, b.y + 10); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2 - 50, b.y + 10, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(150); }
-ok(await ed(() => window.__ed.P.texts[0].start) < m0 - 0.2 && Math.abs(await ed(() => window.__ed.P.texts[0].end - window.__ed.P.texts[0].start) - len0) < 0.01, "титр: переносится мышью целиком, длина та же");
-await page.locator(".tx").first().click(); await page.waitForTimeout(200);
-ok(await page.locator(".tx.sel").count() === 1, "щелчок мышью по титру по-прежнему выбирает его");
+const T0 = async () => (await ed(() => window.__ed.titles()))[0], TX = async () => `.sc[data-id="${(await T0()).id}"]`;
+ok(!(await page.locator(".sc.sel").count()), "титр не выбран");
+const pxs = await ed(() => { const x = window.__ed.titles()[0], el = document.querySelector(`.sc[data-id="${x.id}"]`); return el.getBoundingClientRect().width / (x.end - x.start); });
+let e0 = (await T0()).end;
+await pull(await TX(), "r", 80);
+let e1 = (await T0()).end;
+ok(Math.abs(e1 - e0 - 80 / pxs) < 0.15 && !(await page.locator(".sc.sel").count()), `титр: правый край мышью без выбора (+${(e1 - e0).toFixed(2)} с)`);
+const s0 = (await T0()).start;
+await pull(await TX(), "l", 40);
+ok(Math.abs((await T0()).start - s0 - 40 / pxs) < 0.15, "титр: левый край мышью");
+const m0 = (await T0()).start, len0 = (await T0()).end - m0;
+{ const b = await pps(await TX()); await page.mouse.move(b.x + b.width / 2, b.y + 10); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2 - 50, b.y + 10, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(150); }
+{ const x = await T0(); ok(x.start < m0 - 0.2 && Math.abs(x.end - x.start - len0) < 0.01, "титр: переносится мышью целиком, длина та же"); }
+await page.locator(await TX()).click(); await page.waitForTimeout(200);
+ok(await page.locator(".sc.sel").count() === 1 && await ed(() => window.__ed.scSel === window.__ed.titles()[0].id), "щелчок мышью по титру по-прежнему выбирает его");
 await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click(); await page.waitForTimeout(200);
 // клип: край без выбора
 const c0 = await ed(() => window.__ed.P.clips[0].out);
@@ -122,40 +123,42 @@ await page.click(".panel-head >> text=Готово").catch(() => {});
 // шаг назад / вперёд у ▶
 ok(await page.locator('.acts [data-tool=undo]').isVisible() && await page.locator('.acts [data-tool=redo]').isVisible(), "у ▶ есть «Шаг назад» и «Шаг вперёд»");
 // выделение рамкой: два титра и строка субтитров
-await ed(() => { window.__ed.seek(4.2); window.__ed.addText(); const [a, b] = window.__ed.P.texts; a.start = 0.6; a.end = 2; b.start = 3; b.end = 4.5; a.layer = b.layer = 0; window.__ed.layoutTexts(); });
+await ed(() => { const E = window.__ed; E.seek(4.2); E.addText(); const B = E.titles(); B[0].start = 0.6; B[0].end = 2; B[1].start = 3; B[1].end = 4.5;
+  const L = (id, s, e) => { const el = E.P.scene.elements.find((x) => x.id === id); el.life = { from: { t: s }, to: { t: e } }; }; L(B[0].id, 0.6, 2); L(B[1].id, 3, 4.5); E.layout(); });
 await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click(); await page.waitForTimeout(250);
-await page.locator(".tl-txts").scrollIntoViewIfNeeded();
+const TID = await ed(() => window.__ed.titles().map((x) => x.id)), tq = (i) => `.sc[data-id="${TID[i]}"]`, tAll = TID.map((_, i) => tq(i)).join(", "), tSel = TID.map((_, i) => tq(i) + ".msel").join(", ");
+await page.locator(".tl-sc").scrollIntoViewIfNeeded();
 await ed(() => { document.querySelector(".tl-scroll").scrollLeft = 0; });
 await page.waitForTimeout(150);
 {
-  const row = await page.locator(".tl-txts").boundingBox(), subs = await page.locator(".tl-subs").boundingBox(), last = await page.locator(".tx").last().boundingBox();
+  const row = await page.locator(".tl-sc").boundingBox(), subs = await page.locator(".tl-subs").boundingBox(), last = await page.locator(tq(1)).boundingBox();
   const x0 = row.x + 2, y0 = row.y + 2, x1 = Math.min(last.x + last.width - 4, 1170), y1 = subs.y + subs.height / 2;
   await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, { steps: 5 }); await page.mouse.move(x1, y1, { steps: 5 }); await page.mouse.up();
   await page.waitForTimeout(250);
 }
-const nSel = await page.locator(".msel").count(), nTx = await page.locator(".tx.msel").count(), nSub = await page.locator(".sub.msel").count();
+const nSel = await page.locator(".msel").count(), nTx = await page.locator(tSel).count(), nSub = await page.locator(".sub.msel").count();
 ok(nTx === 2 && nSub >= 1 && await page.locator(".mbar:not([hidden])").count() === 1, `рамка мышью выделила: титров ${nTx}, субтитров ${nSub}, всего ${nSel}; видна плашка «Выделено»`);
 await page.screenshot({ path: "tests/shots/mouse-marquee.png" });
-const st0 = await ed(() => window.__ed.P.texts.map((x) => x.start));
-{ const b = await page.locator(".tx.msel").first().boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + 8); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2 + 30, b.y + 8, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200); }
-const st1 = await ed(() => window.__ed.P.texts.map((x) => x.start));
+const st0 = await ed(() => window.__ed.titles().map((x) => x.start));
+{ const b = await page.locator(tSel).first().boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + 8); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2 + 30, b.y + 8, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200); }
+const st1 = await ed(() => window.__ed.titles().map((x) => x.start));
 const dd = st1.map((v, i) => v - st0[i]);
-ok(dd.every((d) => Math.abs(d - dd[0]) < 1e-6 && d > 0.1) && await page.locator(".msel").count() === nSel, `выделенное тянется вместе (+${dd[0].toFixed(2)} с у обоих), выделение остаётся`);
+ok(dd.every((d) => Math.abs(d - dd[0]) < 1e-3 && d > 0.1) && await page.locator(".msel").count() === nSel, `выделенное тянется вместе (+${dd[0].toFixed(2)} с у обоих), выделение остаётся`);
 const nLines = await ed(() => window.__ed.lines.length);
 await page.keyboard.press("Delete"); await page.waitForTimeout(300);
-ok(await ed(() => window.__ed.P.texts.length) === 0 && await ed(() => window.__ed.lines.length) === nLines - nSub && !(await page.locator(".msel").count()), "Delete удаляет всё выделенное");
+ok(await ed(() => window.__ed.titles().length) === 0 && await ed(() => window.__ed.lines.length) === nLines - nSub && !(await page.locator(".msel").count()), "Delete удаляет всё выделенное");
 await page.click('[aria-label="Отменить"]').catch(() => {}); await page.waitForTimeout(300);
-ok(await ed(() => window.__ed.P.texts.length) === 2, "«Отменить» возвращает всё разом");
+ok(await ed(() => window.__ed.titles().length) === 2, "«Отменить» возвращает всё разом");
 // Shift + щелчок — добавить к выделению
-await page.locator(".tx").first().click({ modifiers: ["Shift"] }); await page.locator(".tx").last().click({ modifiers: ["Shift"] }); await page.waitForTimeout(200);
-ok(await page.locator(".tx.msel").count() === 2, "Shift + щелчок выделяет несколько");
+await page.locator(tq(0)).click({ modifiers: ["Shift"] }); await page.locator(tq(1)).click({ modifiers: ["Shift"] }); await page.waitForTimeout(200);
+ok(await page.locator(tSel).count() === 2, "Shift + щелчок выделяет несколько");
 await page.keyboard.press("Escape"); await page.waitForTimeout(150);
 ok(!(await page.locator(".msel").count()), "Esc снимает выделение");
 // Ctrl + щелчок (на iPad приходит правой кнопкой) — выбрать; ещё раз — снять
-await page.locator(".tx").first().click({ modifiers: ["Control"] }); await page.locator(".tx").last().click({ modifiers: ["Control"], button: "right" }); await page.waitForTimeout(200);
-const c2 = await page.locator(".tx.msel").count();
-await page.locator(".tx").last().click({ modifiers: ["Control"] }); await page.waitForTimeout(200);
-ok(c2 === 2 && await page.locator(".tx.msel").count() === 0, "Ctrl + щелчок выбирает (и правой кнопкой, как на iPad), повторный Ctrl + щелчок снимает");
+await page.locator(tq(0)).click({ modifiers: ["Control"] }); await page.locator(tq(1)).click({ modifiers: ["Control"], button: "right" }); await page.waitForTimeout(200);
+const c2 = await page.locator(tSel).count();
+await page.locator(tq(1)).click({ modifiers: ["Control"] }); await page.waitForTimeout(200);
+ok(c2 === 2 && await page.locator(tSel).count() === 0, "Ctrl + щелчок выбирает (и правой кнопкой, как на iPad), повторный Ctrl + щелчок снимает");
 await page.keyboard.press("Escape"); await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click().catch(() => {}); await page.waitForTimeout(200);
 // проект из чата с ненайденным шрифтом и картинкой: при открытии — список, а не молча запасной
 await ed(() => { const P = window.__ed.P; P.subs.style.font = "Нет Такого Шрифта"; P.images = { ...(P.images || {}), zz: { name: "нет-картинки.png", w: 10, h: 10, path: "Для монтажа ПАК/нет-картинки.png" } }; P.overlays.push({ id: "ovz", kind: "image", image: "zz", start: 0, end: 1, x: 0.5, y: 0.5, scale: 0.3 }); P.updated = Date.now(); });
@@ -304,12 +307,12 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
 // объекты едут за клипами: удалили первый клип — титр после него сдвинулся на его длину
 {
   if (await ed(() => window.__ed.P.clips.length) < 2) { await page.keyboard.press("Escape").catch(() => {}); await ed(() => { window.__ed.pause(); window.__ed.seek(2); }); await page.locator(".clip").first().click(); await page.keyboard.press("Control+b"); await page.waitForTimeout(200); }
-  const r0 = await ed(() => { const E = window.__ed, P = E.P; if (P.clips.length < 2) return null; const l0 = E.startOf(1); P.texts.push({ id: "rp1", text: "R", start: l0 + 0.2, end: l0 + 0.8, style: {} }); E.layout(); return { l0 }; });
+  const r0 = await ed(() => { const E = window.__ed, P = E.P; if (P.clips.length < 2) return null; const l0 = E.startOf(1); P.scene.elements.push({ id: "rp1", kind: "title", top: true, box: { x: 0.5, y: 0.3 }, style: { text: "R" }, life: { from: { t: l0 + 0.2 }, to: { t: l0 + 0.8 } } }); E.layout(); return { l0 }; });
   if (r0) {
     await page.keyboard.press("Escape").catch(() => {});
     await page.locator(".clip").first().click(); await page.waitForTimeout(150);
     await page.click('[data-tool="delete"]'); await page.waitForTimeout(250);
-    const st = await ed(() => window.__ed.P.texts.find((x) => x.id === "rp1")?.start);
+    const st = await ed(() => window.__ed.titles().find((x) => x.id === "rp1")?.start);
     ok(Math.abs(st - 0.2) < 0.02, "удалили клип — титр после него сдвинулся следом " + JSON.stringify({ st, l0: r0.l0 }));
     await page.click('[aria-label="Отменить"]'); await page.waitForTimeout(200);
   } else console.log("   (один клип — проверка сдвига пропущена)");
@@ -364,6 +367,7 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
     c.frame = { scale: 0.5, x: 0.2, y: 0, rot: 0 }; E.layout();
     const j = (E.job().subs?.masks || []).find((x) => x.shape === m.shape && (x.xf || x.xfk)); const k = j && (j.xf ? [0, j.xf.x, j.xf.y, j.xf.s] : j.xfk[0]); return { clip: true, xf: k && { x: k[1], s: k[3] } }; });
   await page.waitForTimeout(200);
+  await ed(() => window.__ed.seek(window.__ed.t));   // кадр перерисован — рамка встала
   const gz = await page.evaluate(() => { const b = document.querySelector(".mgz").getBoundingClientRect(), c = document.querySelector(".view canvas").getBoundingClientRect(); return { w: b.width / c.width, cx: (b.left + b.width / 2 - c.left) / c.width }; });
   ok(mc.clip && mc.xf && Math.abs(mc.xf.s - 0.5) < 0.05 && Math.abs(mc.xf.x - 0.2) < 0.05 && Math.abs(gz.w - 0.5) < 0.02 && Math.abs(gz.cx - 0.7) < 0.03, "маска клипа: привязана к клипу, следует за его кадром (рамка и сборщик) " + JSON.stringify({ mc, gz }));
   await page.screenshot({ path: "tests/shots/mouse-maskclip.png" });
@@ -396,16 +400,16 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   await page.click("nav.tools:not([hidden]) [data-tool=pilot]");
   await page.click("[data-ai=claude]"); await page.waitForTimeout(100);
   await page.fill(".pilot-key", "sk-ant-test-key"); await page.click("[data-pilot-key=save]");
-  const n0 = await ed(() => ({ fx: window.__ed.P.effects.length, tx: window.__ed.P.texts.length, look: window.__ed.P.look?.id || null }));
+  const n0 = await ed(() => ({ fx: window.__ed.P.effects.length, tx: window.__ed.titles().length, look: window.__ed.P.look?.id || null }));
   await page.fill(".pilot-in", "Добавь сильную тряску на первой секунде, сделай тёплым и напиши Привет");
   await page.click("[data-pilot-send]");
   await page.waitForSelector(".pmsg.assistant", { timeout: 20000 }).catch(() => {});
-  const r = await ed(() => { const P = window.__ed.P, f = P.effects.at(-1); return { fx: P.effects.length, tx: P.texts.length, v: f?.v, a: f?.amount, look: P.look?.id, inProj: JSON.stringify(P).includes("sk-ant"), open: !!document.querySelector(".pmsg.assistant .chip"), txt: document.querySelector(".pmsg.assistant")?.innerText || "" }; });
+  const r = await ed(() => { const P = window.__ed.P, f = P.effects.at(-1); return { fx: P.effects.length, tx: window.__ed.titles().length, v: f?.v, a: f?.amount, look: P.look?.id, inProj: JSON.stringify(P).includes("sk-ant"), open: !!document.querySelector(".pmsg.assistant .chip"), txt: document.querySelector(".pmsg.assistant")?.innerText || "" }; });
   ok(sent && sent.key === "Bearer sk-ant-test-key" && sent.body.model === "claude-opus-5-5" && sent.body.output_config?.format?.type === "json_schema" && /Проект сейчас/.test(JSON.stringify(sent.body.messages)) && r.fx === n0.fx + 1 && r.v === "shake.hi" && r.a === 1.4 && r.look === "warm" && r.tx === n0.tx + 1 && !r.inProj && r.open && /◆/.test(r.txt),
     "помощник: просьба → эффект, цвет, титр в проекте; подсказка и «Открыть»; ключ не в проекте " + JSON.stringify({ ...r, n0, txt: r.txt.slice(0, 80), key: sent?.key, hs: sent?.hs, model: sent?.body?.model, oc: sent?.body?.output_config?.format?.type, pr: /Проект сейчас/.test(JSON.stringify(sent?.body?.messages)) }));
   await page.screenshot({ path: "tests/shots/mouse-pilot.png" });
   await page.click("[data-pilot-undo]"); await page.waitForTimeout(300);
-  const u = await ed(() => ({ fx: window.__ed.P.effects.length, tx: window.__ed.P.texts.length, look: window.__ed.P.look?.id || null }));
+  const u = await ed(() => ({ fx: window.__ed.P.effects.length, tx: window.__ed.titles().length, look: window.__ed.P.look?.id || null }));
   ok(u.fx === n0.fx && u.tx === n0.tx && u.look === n0.look, "помощник: «Отменить» убирает всё сделанное одним шагом " + JSON.stringify({ u, n0 }));
   await page.unroute("https://api.anthropic.com/**");
   // бесплатный Groq: тот же ответ в формате OpenAI, ключ свой

@@ -106,6 +106,7 @@ for (const o of [{ shape: "arrow" }, { shape: "dash", glow: 1 }, { shape: "curve
     const P = { clips: [], texts: [JSON.parse(JSON.stringify(x))] }; let k = 0;
     migrateTexts(P, () => "q" + k++);
     const env = { res: resolveScene(P), mk: (a, b) => createCanvas(a, b) };
+    const iss = checkScene(P, {}); if (iss.length) ok(false, "титр без замечаний проверки: " + iss.map((x) => x.msg).join("; "));
     for (const t of [0.55, 0.7, 1, 2, 3.2, 3.45]) {
       const [mean, max] = diff(px((g) => drawSubs(g, W, H, t, textLines([x]), {})), px((g) => drawScene(g, W, H, t, P, env)));
       if (mean > worst[0]) worst = [mean, max, i + " @" + t];

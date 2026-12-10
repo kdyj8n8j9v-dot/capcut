@@ -607,36 +607,36 @@ async function run(label, viewport, scale) {
   // титры: свой текст поверх видео
   await page.click('.panel-head >> text=Готово', { timeout: 2000 }).catch(() => {});   // после удаления панель уже закрыта
   await ed(() => window.__ed.seek(0.5));   // титр — в начале, чтобы его копии было куда встать
-  await tool("text");   // одно касание — текст уже стоит здесь
-  await page.waitForFunction(() => window.__ed.P.texts.length === 1 && document.querySelector(".tx.sel"));
-  ok(await page.locator("nav.ctxbar:not([hidden]) [data-tool=t-font]").count() === 1 && await page.locator("nav.tools:not(.ctxbar):not([hidden]) [data-tool=media]").count() === 0, "выбран текст: внизу его строка (Стиль, Шрифт, Цвет, Анимация, Копия)");
+  await tool("text");   // одно касание — текст уже стоит здесь (титр — элемент сцены со стилем субтитров)
+  const TT = () => ed(() => { const E = window.__ed, els = E.P.scene.elements.filter((e) => e.kind === "title"), j = E.job().scene?.elements.filter((e) => e.kind === "title") || [];
+    return { n: els.length, el: els[0], sel: E.scSel, ids: els.map((e) => e.id), t0: j[0]?.life?.from?.t, t1: j.at(-1)?.life?.from?.t }; });
+  await page.waitForFunction(() => window.__ed.P.scene.elements.some((e) => e.kind === "title" && e.id === window.__ed.scSel) && document.querySelector(".sc.sel"));
+  ok(await page.locator("nav.ctxbar:not([hidden]) [data-tool=t-font]").count() === 1 && await page.locator("nav.tools:not(.ctxbar):not([hidden]) [data-tool=media]").count() === 0, "выбран текст: внизу его строка (Стиль, Шрифт, Цвет, Анимация, Движение, Копия)");
   await page.fill("textarea.txt", "ЗАГОЛОВОК\nвторая строка");
-  const tx0 = await ed(() => window.__ed.P.texts[0]);
-  await ed(() => window.__ed.seek(window.__ed.P.texts[0].start + 1)); await page.waitForTimeout(300);
-  ok(tx0.text === "ЗАГОЛОВОК\nвторая строка" && await alphaAt(0.5, 0.3) >= 0, "титр добавлен, текст правится, Enter — новая строка");
+  const tx0 = await TT();
+  await ed((t) => window.__ed.seek(t + 1), tx0.t0); await page.waitForTimeout(300);
+  ok(tx0.el.style.text === "ЗАГОЛОВОК\nвторая строка" && tx0.el.top && await alphaAt(0.5, 0.3) >= 0, "титр добавлен в графику, текст правится, Enter — новая строка");
   const subs0 = await ed(() => JSON.stringify(window.__ed.P.subs.style));
   await page.click("nav.ctxbar:not([hidden]) [data-tool=t-style]"); await page.click('.presets [aria-label="Неон"]'); await page.waitForTimeout(200);
-  ok(await ed(() => window.__ed.P.texts[0].style.glow) > 0 && await ed(() => JSON.stringify(window.__ed.P.subs.style)) === subs0, "стиль титра меняется, субтитры не задеты");
+  ok((await TT()).el.style.glow > 0 && await ed(() => JSON.stringify(window.__ed.P.subs.style)) === subs0, "стиль титра меняется, субтитры не задеты");
   await page.waitForFunction(() => !window.__ed.playing, null, { timeout: 8000 });
-  await ed(() => window.__ed.seek(window.__ed.P.texts[0].start + 1)); await page.waitForTimeout(400);   // показ стиля мог доиграть до конца титра
-  const vb3 = await page.locator(".view canvas").first().boundingBox();
-  await page.mouse.move(vb3.x + vb3.width * 0.5, vb3.y + vb3.height * 0.3); await page.mouse.down(); await page.mouse.move(vb3.x + vb3.width * 0.5 + 1, vb3.y + vb3.height * 0.15, { steps: 4 }); await page.mouse.up();
-  ok(await ed(() => window.__ed.P.texts[0].style.y) < 0.2, "титр двигается пальцем по видео " + JSON.stringify(await ed(() => ({ y: window.__ed.P.texts[0].style.y, panel: window.__ed.panel, txt: window.__ed.txtSel, ov: window.__ed.ovSel }))));
-  // ключи у текста: ◆+ здесь, дальше подвинуть пальцем — второй ключ
-  await page.click('[data-tool="key-add"]');
-  await ed(() => window.__ed.seek(window.__ed.P.texts[0].start + 1.2)); await page.waitForTimeout(200);
-  await page.mouse.move(vb3.x + vb3.width * 0.5, vb3.y + vb3.height * 0.15); await page.mouse.down(); await page.mouse.move(vb3.x + vb3.width * 0.5 + 1, vb3.y + vb3.height * 0.55, { steps: 4 }); await page.mouse.up();
-  const tk = await ed(() => { const x = window.__ed.P.texts[0], K = x.keys || [], here = K.find((k) => Math.abs(k.t - 1.2) < 0.05), other = K.find((k) => k !== here); return { n: K.length, y0: other?.y, y1: here?.y, kf: document.querySelectorAll(".tx .kf").length }; });
-  ok(tk.n === 2 && tk.y1 > tk.y0 + 0.2 && tk.kf === 2, `ключи у текста: место ${tk.y0?.toFixed(2)} → ${tk.y1?.toFixed(2)}, ◆ на плашке` + (tk.n === 2 ? "" : " " + JSON.stringify(await ed(() => ({ keys: window.__ed.P.texts[0].keys, t: window.__ed.t, st: window.__ed.P.texts[0].start, sc: window.__ed.scSel, txt: window.__ed.txtSel, panel: window.__ed.panel, scn: window.__ed.P.scene?.elements?.length })))));
-  ok(await ed(() => window.__ed.job().subs.lines.some((l) => l.keys?.length === 2)), "ключи текста уходят сборщику");
-  await ed(() => { delete window.__ed.P.texts[0].keys; });
+  await ed((t) => window.__ed.seek(t + 1), tx0.t0); await page.waitForTimeout(400);   // показ стиля мог доиграть до конца титра
+  const vb3 = await page.locator(".view canvas").first().boundingBox(), ty0 = (await TT()).el.box.y;
+  await page.mouse.move(vb3.x + vb3.width * 0.5, vb3.y + vb3.height * ty0); await page.mouse.down(); await page.mouse.move(vb3.x + vb3.width * 0.5 + 1, vb3.y + vb3.height * (ty0 - 0.15), { steps: 4 }); await page.mouse.up();
+  const ty1 = (await TT()).el.box.y;
+  ok(ty1 < ty0 - 0.1, `титр двигается пальцем по видео (${ty0.toFixed(2)} → ${ty1.toFixed(2)})`);
+  ok(await ed(() => { const j = window.__ed.job(); return j.scene?.elements.some((e) => e.kind === "title" && e.style.text.startsWith("ЗАГОЛОВОК")) && !(j.subs?.lines || []).some((l) => l.words?.some((w) => w.text === "ЗАГОЛОВОК")); }), "титр уходит сборщику графикой сцены (не строкой субтитров)");
+  // ◆+ у титра — его «Движение» (анимации сцены с ключами)
+  await page.click('[data-tool="key-add"]'); await page.waitForTimeout(200);
+  ok(await ed(() => window.__ed.objView) === "sc-anim", "◆+ у текста открывает «Движение»");
   await page.click("nav.ctxbar:not([hidden]) [data-tool=t-anim]"); await page.click(".panel .seg >> text=Появление"); await page.click(".panel .tiles.anim button[aria-label='Печать']");
-  ok(await ed(() => window.__ed.P.texts[0].style.in) === "type", "у титра своя анимация");
-  await ed(() => window.__ed.seek(window.__ed.P.texts[0].start + 1.5)); await page.waitForTimeout(300);
+  ok((await TT()).el.style.in === "type", "у титра своя анимация");
+  await ed((t) => window.__ed.seek(t + 1.5), tx0.t0); await page.waitForTimeout(300);
   await shot("7l-text");
   // «Копия» текста — одной кнопкой
   await page.click("nav.ctxbar:not([hidden]) [data-tool=dup]");
-  ok(await ed(() => window.__ed.P.texts.length === 2 && window.__ed.P.texts[1].start > window.__ed.P.texts[0].start && window.__ed.txtSel === window.__ed.P.texts[1].id), "«Копия» текста встаёт после него и выбрана " + JSON.stringify(await ed(() => ({ n: window.__ed.P.texts.length, st: window.__ed.P.texts.map((x) => x.start), sel: window.__ed.txtSel, sc: window.__ed.scSel, scn: window.__ed.P.scene?.elements?.length, bar: [...document.querySelectorAll("nav.ctxbar:not([hidden])")].map((b) => b.className).join() }))));
+  const tc = await TT();
+  ok(tc.n === 2 && tc.t1 > tc.t0 && tc.sel === tc.ids[1], "«Копия» текста встаёт после него и выбрана " + JSON.stringify(tc));
   await page.click('[aria-label="Отменить"]');
   // эффекты: касание — эффект здесь; вспышка белит кадр, тряска двигает кадр, всё уходит сборщику
   await page.click('.panel-head >> text=Готово');
@@ -803,7 +803,7 @@ async function run(label, viewport, scale) {
   ok(job.subs.lines.some((l) => l.style?.font === "Oswald") && job.subs.lines.some((l) => l.words.some((w) => w.style?.color === "#ff00aa")) && !job.subs.clouds?.length && job.scene?.elements?.some((e) => e.name === "Облако" && e.style.fill.type === "soft" && Math.abs(e.style.fill.a - 0.8) < 0.01), "свои настройки строк и слов и облако (графикой сцены) ушли сборщику");
   ok(job.subs.lines.some((l) => l.style?.layer === 1), "слой субтитра ушёл сборщику");
   ok(!job.overlays?.length && Object.values(job.scene?.paths || {}).includes("Для монтажа ПАК/Стикеры/Звезда.png") && job.scene.elements.some((e) => e.kind === "image" && e.under), "картинка ушла сборщику графикой (путь к картинке в MEGA)");
-  ok(job.subs.lines.some((l) => l.layer >= 100 && l.style.in === "type" && l.words.some((w) => w.br)), "титр ушёл сборщику вместе со своим стилем");
+  ok(job.scene?.elements?.some((e) => e.kind === "title" && e.style.in === "type" && e.style.text.includes("\n")), "титр ушёл сборщику вместе со своим стилем (графикой сцены)");
   ok(job.audio.denoise === 0.7 && job.audio.comp > 0, "обработка голоса ушла сборщику");
   ok(job.sounds?.length === 1 && job.sounds[0].path === "Для монтажа ПАК/Музыка/Спокойная.webm" && job.sounds[0].volume === 0.4 && job.sounds[0].duck, "музыка ушла сборщику (путь в MEGA, громкость, приглушение)");
   ok(job.subs.masks?.length === 1 && job.subs.masks[0].shape === "ellipse" && job.subs.masks[0].start === 0, "маска клипа ушла сборщику");
