@@ -48,5 +48,14 @@ for (const o of [{ shape: "arrow" }, { shape: "dash", glow: 1 }, { shape: "curve
     const [mean, max] = diff(px((x) => drawOverlays(x, W, H, 1, [o], () => ({ img: im, w: 300, h: 200 }), mk)), px((x) => drawScene(x, W, H, 1, Q, { mk, img: () => im })));
     ok(mean < 0.3, `картинка: ${name} — старое = новое (${mean.toFixed(3)}/255, наибольшее ${max})`);
   } }
+// смешивание (6.5b): у сборщика элемент со style.blend уходит в слой своего режима, в обычном слое его нет
+{ const { execFileSync } = await import("child_process"), fs = await import("fs"), os = await import("os"), path = await import("path");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "bl-")), pj = path.join(d, "p.json"), mov = path.join(d, "o.mov");
+  fs.writeFileSync(pj, JSON.stringify({ subs: { style: {}, lines: [], scene: { v: 1, elements: [{ id: "b", kind: "shape", life: { from: { t: 0 }, to: { t: 1 } }, box: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }, style: { fill: "#ff0000", blend: "screen" } }], anims: [] } } }));
+  const out = JSON.parse(execFileSync("node", ["worker/subs.mjs", pj, mov, "10/1", "64", "64", "2"]).toString().trim().split("\n").pop());
+  const raw = (f) => [...execFileSync("ffmpeg", ["-v", "error", "-i", f, "-frames:v", "1", "-vf", "crop=1:1:32:32,format=rgba", "-f", "rawvideo", "-"])];
+  const inBlend = out.blend?.[0] && raw(out.blend[0].file), inMain = raw(mov);
+  ok(out.blend?.length === 1 && inBlend[0] > 200 && inBlend[1] < 60 && inMain[3] === 0, `сборщик: графика со смешиванием — в слое «${out.blend?.[0]?.mode}», не в обычном (${inBlend} / ${inMain})`);
+  fs.rmSync(d, { recursive: true }); }
 console.log(bad ? "перевод: ошибок " + bad : "перевод: всё верно");
 process.exit(bad ? 1 : 0);

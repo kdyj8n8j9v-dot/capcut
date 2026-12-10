@@ -8,7 +8,7 @@ import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
 import { drawSubs, drawClouds, drawMaskCached, drawTransitions, band, FONTS, maskAt, masksAt } from "../app/js/subs.mjs";
 import { drawOverlays } from "../app/js/overlays.mjs";
 import { drawEffects, blendModes, blendGroups, drawBlend, blendOf } from "../app/js/effects.mjs";
-import { drawScene } from "../app/js/scene.mjs";
+import { drawScene, sceneBlends } from "../app/js/scene.mjs";
 
 const [, , proj, out, fpsS, Ws, Hs, Ns, Ss] = process.argv;   // Ss — с какого кадра ролика (часть при параллельной сборке)
 const S0 = +(Ss || 0), W = +Ws, H = +Hs, N = +Ns, [fn, fd] = fpsS.split("/").map(Number), fps = fn / (fd || 1);
@@ -33,7 +33,8 @@ const BH = behindList.length ? (() => {
   return { c, x, f, p, done: new Promise((res, rej) => p.on("close", (k) => k ? rej(new Error("ffmpeg " + k)) : res())), empty: Buffer.alloc(W * H * 4) };
 })() : null;
 // смешивание: по слою на режим, весь кадр, без прозрачности (залит нейтральным цветом режима) — render.py смешивает его с видео (ffmpeg blend)
-const modes = blendModes(overlays, effects), bl = modes.map((m) => {
+const scBlends = scene ? sceneBlends({ clips: [], scene }) : [];   // графика со смешиванием — в тех же слоях режимов
+const modes = blendModes([...overlays, ...scBlends], effects), bl = modes.map((m) => {
   const c = createCanvas(W, H), x = c.getContext("2d"), f = out.replace(/\.mov$/, "") + ".blend-" + m + ".mov";
   const p = spawn("ffmpeg", ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", fpsS, "-i", "-", "-c:v", "qtrle", "-pix_fmt", "rgb24", f], { stdio: ["pipe", "inherit", "inherit"] });
   drawBlend(x, W, H, 0, m, null);
@@ -88,9 +89,9 @@ for (let n0 = 0; n0 < N; n0++) {
     if (!on && f && n / fps >= o.end) { f.close(); srcs.set(o, null); }
   }
   const src = (o) => { const s = ovSrc(o); return s && s.src ? s.src : s; };
-  const groups = blendGroups(n / fps, overlays, effects);
+  const groups = blendGroups(n / fps, [...overlays, ...scBlends], effects);
   for (const L of bl) {
-    const g = groups.get(L.m), img = g ? (drawBlend(L.x, W, H, n / fps, L.m, g, (list) => drawOverlays(L.x, W, H, n / fps, list, src, make)), Buffer.from(L.x.getImageData(0, 0, W, H).data.buffer)) : L.empty;
+    const g = groups.get(L.m), img = g ? (drawBlend(L.x, W, H, n / fps, L.m, g, (list) => { drawOverlays(L.x, W, H, n / fps, list.filter((o) => !o.scene), src, make); const only = new Set(list.filter((o) => o.scene).map((o) => o.scene)); if (only.size) drawScene(L.x, W, H, n / fps, SP, { ...scEnv, only }); }), Buffer.from(L.x.getImageData(0, 0, W, H).data.buffer)) : L.empty;
     if (!L.p.stdin.write(img)) await new Promise((r) => L.p.stdin.once("drain", r));
   }
   if (BH) {

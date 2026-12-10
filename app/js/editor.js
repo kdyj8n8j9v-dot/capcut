@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp } from "./scene.mjs";
+import { sceneBlends, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -545,11 +545,13 @@ export async function openEditor(P, onExit) {
       if (ms.length) for (const m of ms) drawMaskCached(c2, over.width, over.height, m, newCv, io); else drawMaskCached(c2, over.width, over.height, loc && loc.clip.mask, newCv); }   // все маски в этот миг: видно только там, где видно в каждой   // маска ролика: своя дорожка, ключи
     poolN = 0;
     // смешивание: свой холст на режим (залит нейтральным цветом), CSS mix-blend-mode — как ffmpeg blend у сборщика
-    const groups = blendGroups(t, P.overlays, P.effects);
+    const scB = P.scene?.elements?.length && !hiddenT("sc") ? sceneBlends(P, sceneEnv().res, total()) : [];   // графика со смешиванием — в тех же слоях
+    const groups = blendGroups(t, [...P.overlays, ...scB], P.effects);
     for (const [m, b] of blendCvs) if (!groups.has(m)) b.hidden = true;
     for (const [m, g] of groups) {
       const b = blendCv(m), bx = b.getContext("2d"); b.hidden = false;
-      drawBlend(bx, b.width, b.height, t, m, g, (list) => drawOverlays(bx, b.width, b.height, t, list, ovSource, makeCv, newCv));
+      drawBlend(bx, b.width, b.height, t, m, g, (list) => { drawOverlays(bx, b.width, b.height, t, list.filter((o) => !o.scene), ovSource, makeCv, newCv);
+        const only = new Set(list.filter((o) => o.scene).map((o) => o.scene)); if (only.size) drawScene(bx, b.width, b.height, t, P, { ...sceneEnv(), only }); });
     }
     const plain = (hiddenT("ov") ? [] : P.overlays).filter((o) => !blendOf(o.blend)).map((o) => (!playing && o.id === ovSel ? { ...o, in: "none", out: "none" } : o)), behind = plain.filter((o) => o.behind && t >= o.start && t < o.end);
     if (behind.length) { drawOverlays(c2, over.width, over.height, t, behind, ovSource, makeCv, newCv); personCut(c2, loc, rec, fr); }   // «за человеком»
@@ -3104,6 +3106,7 @@ export async function openEditor(P, onExit) {
       out.push(h("button.check" + (get("overflow") === "hidden" ? ".on" : ""), { onclick: () => { begin(); setProp(sc, el.id, "overflow", get("overflow") === "hidden" ? "visible" : "hidden"); draw(); renderPanel(); save(); } },
         h("i", {}, get("overflow") === "hidden" ? icon("check", 14) : null), "Обрезать по рамке"), sl("Скругление", "radius", 0, 0.2));
     }
+    if (!el.parent) out.push(h("div.sl-top", {}, "Смешивание с видео"), h("div.seg.sc-presets", {}, BLENDS.map(([k, n]) => h("button" + ((get("blend") || "normal") === k ? ".on" : ""), { "data-blend": k, onclick: () => { begin(); setProp(sc, el.id, "blend", k === "normal" ? null : k); draw(); renderPanel(); save(); } }, n))));
     out.push(h("div.sl-top.strong", {}, "Вид"),
       sl("Прозрачность", "opacity", 0, 1, { def: 1, show: pct }), sl("Размер", "scale", 0.05, 5, { def: 1, step: 0.01, show: (v) => "×" + v.toFixed(2).replace(".", ",") }),
       sl("Поворот", "rot", -180, 180, { step: 0.5, show: (v) => Math.round(v) + "°" }), sl("Размытие", "blur", 0, 0.05));

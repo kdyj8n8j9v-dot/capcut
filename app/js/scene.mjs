@@ -406,7 +406,9 @@ export function drawScene(ctx, W, H, t, P, env) {
   let any = false;
   const T = ctx.getTransform ? ctx.getTransform() : null, base = T ? [T.a, T.b, T.c, T.d, T.e, T.f] : ID;   // внешний сдвиг холста (полоса кадра) сохраняется
   // проходы: under — слой «с видео» (там, где наложения: под переходами и эффектами «под текст»); иначе — текстовый слой (top — над титрами)
-  const pass = (el) => (env.under === true ? !!el.under : (env.under === false ? !el.under : true) && (env.top == null || !!el.top === env.top));
+  // only — только эти корни (слой смешивания); иначе элементы со смешиванием (style.blend) пропускаются: их рисует слой режима
+  const isBlend = (el) => !!(el.style && el.style.blend && el.style.blend !== "normal");
+  const pass = (el) => (env.only ? env.only.has(el.id) : !isBlend(el) && (env.under === true ? !!el.under : (env.under === false ? !el.under : true) && (env.top == null || !!el.top === env.top)));
   for (const el of tree.roots) if (live(el) && pass(el)) { drawEl(ctx, el, base, 1, false); any = true; }
   ctx.restore();
   return any;
@@ -725,7 +727,7 @@ export function checkComp(c) {
 // Ничего не выбрасывается: неизвестное остаётся в данных, но не рисуется или рисуется проще — и об этом сказано.
 // opt.fonts — список известных шрифтов (иначе шрифты не проверяются). Итог: { items: [{ id, level, msg }], n: { simplified, unsupported } }
 const SHAPES_OK = new Set(["rect", "ellipse", "line", "path", ...Object.keys(PATHS)]);
-const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under"]);
+const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under", "blend", "mask", "chroma"]);
 const PROP_KNOWN = (p) => STYLE_KNOWN.has(p) || /^(clip\.[lrtb]|shadow\.(x|y|blur|color)|fill\.(a|soft|color))$/.test(p);
 const FAMS = new Set(["none", "linear", "power0", "power1", "power2", "power3", "power4", "power5", "power6", "quad", "cubic", "quart", "quint", "strong", "sine", "expo", "circ", "back", "elastic", "bounce", "steps"]);
 export function easeKnown(name) {
@@ -796,4 +798,15 @@ export function migrateClouds(P, newId) {
   }
   P.clouds = [];
   return list.length;
+}
+
+// корни со смешиванием как «наложения» для слоёв режимов (effects.mjs blendGroups/blendModes): { blend, start, end, scene: id }
+export function sceneBlends(P, res, total = Infinity) {
+  const sc = P.scene;
+  if (!sc || !sc.elements) return [];
+  res = res || resolveScene(P);
+  return sc.elements.filter((e) => !e.parent && e.style && e.style.blend && e.style.blend !== "normal").map((e) => {
+    const r = res.els.get(e.id);
+    return r && r.from != null && r.to != null ? { id: "sc:" + e.id, scene: e.id, blend: e.style.blend, start: r.from, end: Math.min(total, r.to) } : null;
+  }).filter(Boolean);
 }
