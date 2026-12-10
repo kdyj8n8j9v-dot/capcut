@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene } from "./scene.mjs";
+import { drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -41,7 +41,7 @@ const GROUPS = [
 const BAND_COLORS = ["#ff453a", "#ff9f0a", "#ffd60a", "#30d158", "#40c8e0", "#0a84ff", "#bf5af2", "#ff375f"];
 
 export async function openEditor(P, onExit) {
-  P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.format ||= "9:16"; P.volume ??= 1; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= []; P.masks ||= [];
+  P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.format ||= "9:16"; P.volume ??= 1; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= []; P.masks ||= []; migrateClouds(P, uid);   // старые облака → графика сцены (рисуется так же)
   const root = document.getElementById("app");
   let t = 0, sel = null, pps = 40, playing = false, pi = 0, panel = null, alive = true, lastTick = 0;
   let fxReplace = false;   // в окне эффекта открыт список «Заменить на»
@@ -102,7 +102,7 @@ export async function openEditor(P, onExit) {
       if (!r || !alive) return;
       if (dirty && !(await ask("В облаке новая версия проекта", (r.by === "claude" ? "Её прислал чат «Монтаж»." : "Она сохранена с другого вашего устройства.") + " Загрузить её? Ваши последние правки на этом устройстве заменятся.", "Загрузить", false))) return;
       for (const k of Object.keys(P)) delete P[k];
-      Object.assign(P, r); P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= []; P.masks ||= [];
+      Object.assign(P, r); P.clips ||= []; P.media ||= {}; P.grade ||= {}; P.words ||= {}; P.clouds ||= []; P.overlays ||= []; P.images ||= {}; P.sounds ||= []; P.audios ||= {}; P.texts ||= []; P.voice ||= {}; P.effects ||= []; P.masks ||= []; migrateClouds(P, uid);   // старые облака → графика сцены (рисуется так же)
       dirty = false; undo.length = redo.length = 0; sel = null; cloudSel = null; subSel = []; subAll = true; subWord = null; subRowSel = null;
       await db.put("projects", P); titleBtn.textContent = P.name;
       pause(); await loadAll(); fit(); renderPanel(); syncBar(); seek(Math.min(t, total()));
@@ -1401,12 +1401,11 @@ export async function openEditor(P, onExit) {
   // ——— облака: отдельные объекты на своей дорожке
   let cloudSel = null;
   const layoutClouds = spanRow(cloudRow, () => P.clouds, () => cloudSel, (id) => { clearObjSel("cloud"); cloudSel = id; objView = "cl-edit"; }, "cl", () => "Облако", "cloud");
+  // «Облако» — элемент графики сцены (мягкое пятно под текстом): в месте линии, у слова; правится как любая графика
   function addCloud() {
-    begin(); pause();
-    const start = Math.min(t, Math.max(0, total() - 0.5)), c = { id: uid(), start, end: Math.min(total(), start + 3), ...CLOUD_DEFAULT, y: subStyle().y };
-    clearObjSel("cloud"); P.clouds.push(c); cloudSel = c.id; objView = "cl-edit";
-    if (panel !== "cloud") { panel = "cloud"; requestAnimationFrame(fit); }
-    layoutClouds(); draw(); renderPanel(); syncBar(); save();
+    const comp = cloudComp({ ...CLOUD_DEFAULT, start: 0, end: 3, y: subStyle().y });
+    sceneInsert(comp, "Облако — тяните пальцем, плотность и мягкость — в «Свойствах»", true);
+    const el = P.scene.elements.find((e) => e.id === scSel); if (el?.comp) el.comp.values = comp.values;
   }
   // ——— маски: отдельные объекты на своей дорожке (как в CapCut/Resolve — анимируются ключами, не «впечатаны» в клип)
   let maskSel = null;

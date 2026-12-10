@@ -220,6 +220,23 @@ function paint(ctx, f, g) {
   for (const [o, c] of f.stops || []) gr.addColorStop(Math.min(1, Math.max(0, o)), c);
   return gr;
 }
+// радиальная заливка и «мягкое пятно» — по форме box (эллипс): градиент в круге радиуса 1, растянутом на box.
+// soft: { type: "soft", color, soft (0…1 — мягкость края) } — та же формула, что у облака (subs.mjs drawClouds)
+function softStops(f) {
+  const c = parseColor(f.color || "#000000") || [0, 0, 0, 1], core = Math.min(0.95, Math.max(0, 1 - (f.soft ?? 0.6))) * 0.9, st = [];
+  const A = f.a ?? 1, rgba = (al) => `rgba(${c[0]},${c[1]},${c[2]},${al * c[3] * A})`;   // a — плотность пятна
+  if (core > 0) st.push([0, rgba(1)]);
+  for (let n = 0; n <= 8; n++) { const u = n / 8; st.push([core + (1 - core) * u, rgba(Math.pow(Math.cos(u * Math.PI / 2), 2))]); }
+  return st;
+}
+function fillBox(ctx, f, g) {
+  if (f && typeof f === "object" && (f.type === "radial" || f.type === "soft")) {
+    ctx.save(); ctx.translate(g.x0 + g.w / 2, g.y0 + g.h / 2); ctx.scale(Math.max(1e-6, Math.abs(g.w) / 2), Math.max(1e-6, Math.abs(g.h) / 2));
+    const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    for (const [o, c] of f.type === "soft" ? softStops(f) : f.stops || []) gr.addColorStop(Math.min(1, Math.max(0, o)), c);
+    ctx.fillStyle = gr; ctx.fill(); ctx.restore();
+  } else { ctx.fillStyle = paint(ctx, f, g); ctx.fill(); }
+}
 function roundRect(ctx, x, y, w, h, r) {
   r = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
@@ -243,7 +260,7 @@ function drawShape(ctx, p, g, W) {
   else if (pts) { let mv = true; for (const q of pts) { if (!q) { mv = true; continue; } const x = g.x0 + q[0] * g.w, y = g.y0 + q[1] * g.h; if (mv) ctx.moveTo(x, y); else ctx.lineTo(x, y); mv = false; } if (p.closed) ctx.closePath(); }
   else roundRect(ctx, g.x0, g.y0, g.w, g.h, p.radius * W);
   const open = p.shape === "line" || (pts && !p.closed);
-  if (!open && p.fill) { ctx.fillStyle = paint(ctx, p.fill, g); ctx.fill(); ctx.shadowColor = "transparent"; }
+  if (!open && p.fill) { fillBox(ctx, p.fill, g); ctx.shadowColor = "transparent"; }
   if (p.stroke > 0 && p.draw > 0) {
     ctx.lineWidth = p.stroke * W; ctx.strokeStyle = paint(ctx, p.strokeColor, g); ctx.lineCap = "round"; ctx.lineJoin = "round";
     if (p.draw < 1) { const L = shapeLen(p, g); ctx.setLineDash([L * p.draw, L + 1]); }   // линия «рисуется»: видна доля draw контура
@@ -542,7 +559,7 @@ export function animBars(P, id) {
 }
 export const PROP_NAMES = { x: "Сдвиг ↔", y: "Сдвиг ↕", scale: "Размер", sx: "Ширина", sy: "Высота", rot: "Поворот", opacity: "Прозрачность", blur: "Размытие",
   "clip.l": "Шторка слева", "clip.r": "Шторка справа", "clip.t": "Шторка сверху", "clip.b": "Шторка снизу", color: "Цвет", fill: "Заливка", draw: "Прорисовка",
-  iscale: "Наезд внутри", ix: "Сдвиг внутри ↔", iy: "Сдвиг внутри ↕", size: "Размер шрифта", text: "Текст" };
+  "fill.a": "Плотность", "fill.soft": "Мягкость края", "fill.color": "Цвет пятна", iscale: "Наезд внутри", ix: "Сдвиг внутри ↔", iy: "Сдвиг внутри ↕", size: "Размер шрифта", text: "Текст" };
 // пределы значений свойств для ползунков «от/до»
 export const PROP_RANGE = { x: [-0.5, 1.5], y: [-0.5, 1.5], w: [0, 1.5], h: [0, 1.5], scale: [0, 5], sx: [0, 3], sy: [0, 3], rot: [-360, 360], opacity: [0, 1], blur: [0, 0.05],
   "clip.l": [0, 1], "clip.r": [0, 1], "clip.t": [0, 1], "clip.b": [0, 1], draw: [0, 1], iscale: [1, 3], ix: [-0.5, 0.5], iy: [-0.5, 0.5], size: [0.01, 0.3], radius: [0, 0.2], ls: [-0.1, 0.5] };
@@ -650,7 +667,7 @@ export function checkComp(c) {
 // opt.fonts — список известных шрифтов (иначе шрифты не проверяются). Итог: { items: [{ id, level, msg }], n: { simplified, unsupported } }
 const SHAPES_OK = new Set(["rect", "ellipse", "line", "path", ...Object.keys(PATHS)]);
 const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top"]);
-const PROP_KNOWN = (p) => STYLE_KNOWN.has(p) || /^(clip\.[lrtb]|shadow\.(x|y|blur|color))$/.test(p);
+const PROP_KNOWN = (p) => STYLE_KNOWN.has(p) || /^(clip\.[lrtb]|shadow\.(x|y|blur|color)|fill\.(a|soft|color))$/.test(p);
 const FAMS = new Set(["none", "linear", "power0", "power1", "power2", "power3", "power4", "quad", "cubic", "quart", "quint", "strong", "sine", "expo", "circ", "back", "elastic", "bounce", "steps"]);
 export function easeKnown(name) {
   if (name == null) return true;
@@ -688,4 +705,36 @@ export function checkScene(P, opt = {}) {
   for (const k of Object.keys(sc)) if (!["v", "elements", "anims", "lib"].includes(k)) add("scene", "simplified", `поле сцены «${k}» не используется`);
   const n = { simplified: items.filter((x) => x.level === "simplified").length, unsupported: items.filter((x) => x.level === "unsupported").length };
   return { items, n };
+}
+
+// ── Перевод старого (этап 6) ──
+// Облако (P.clouds: { start, end, x, y, w, h, a, soft, color, fade, keys? }) → один элемент: мягкое пятно
+// (fill soft: цвет, мягкость, плотность a), проявление/затухание fade — прозрачностью, ключи — anim.keys. Сверка — tests/migratetest.mjs.
+export const CLOUD_BASE = { x: 0.5, y: 0.72, w: 0.8, h: 0.16, a: 0.6, soft: 0.6, color: "#000000", fade: 0.25 };
+export const CLOUD_SCHEMA = [{ key: "color", label: "Цвет", type: "color", set: [["c", "fill.color"]], def: "#000000" },
+  { key: "a", label: "Плотность", type: "number", set: [["c", "fill.a"]], def: 0.6, min: 0.05, max: 1 },
+  { key: "soft", label: "Мягкость края", type: "number", set: [["c", "fill.soft"]], def: 0.6, min: 0.05, max: 1 }];
+export function cloudComp(c0) {
+  const c = { ...CLOUD_BASE, ...c0 }, len = Math.max(0.01, c.end - c.start), f = c.fade;
+  // проявление и затухание — как у старого: меньшее из (t − начало, конец − t) / fade; короткое облако — ломаной через середину
+  const anims = !(f > 0) ? [] : len >= 2 * f ? [{ id: "fi", target: "c", prop: "opacity", from: 0, to: 1, at: { t: 0 }, dur: f, ease: "none" }, { id: "fo", target: "c", prop: "opacity", to: 0, at: { t: len - f }, dur: f, ease: "none" }]
+    : [{ id: "fk", target: "c", prop: "opacity", at: { t: 0 }, keys: [{ t: 0, v: 0, curve: "linear" }, { t: len / 2, v: len / 2 / f, curve: "linear" }, { t: len, v: 0, curve: "linear" }] }];
+  const keys = c0.keys && c0.keys.length ? c0.keys : null;
+  if (keys) for (const [p, q] of [["x", "x"], ["y", "y"], ["w", "w"], ["h", "h"], ["a", "fill.a"]])
+    if (keys.some((k) => k[p] != null)) anims.push({ id: "k" + p, target: "c", prop: q, at: { t: 0 }, keys: keys.map((k) => ({ t: k.t, v: k[p] ?? c[p], curve: k.curve, ...(k.ein ? { ein: k.ein } : {}), ...(k.eout ? { eout: k.eout } : {}) })) });
+  return { id: "cloud", name: "Облако", group: "Текст", schema: CLOUD_SCHEMA,
+    elements: [{ id: "c", kind: "shape", name: "Облако", life: { from: { t: 0 }, to: { t: len } }, box: { x: c.x, y: c.y, w: c.w, h: c.h }, style: { shape: "ellipse", fill: { type: "soft", color: c.color, soft: c.soft, a: c.a } } }],
+    anims, values: { color: c.color, a: c.a, soft: c.soft } };
+}
+// все облака проекта → сцена (время — секунды ролика, как было); P.clouds пустеет. Возвращает, сколько перевели.
+export function migrateClouds(P, newId) {
+  const list = (P.clouds || []).filter((c) => c && c.end > c.start);
+  if (!list.length) return 0;
+  P.scene ||= { v: SCENE_V, elements: [], anims: [] };
+  for (const c of list) {
+    const comp = cloudComp(c), id = insertComp(P.scene, comp, (s) => ({ t: +(c.start + s).toFixed(3) }), newId);
+    P.scene.elements.find((e) => e.id === id).comp.values = comp.values;
+  }
+  P.clouds = [];
+  return list.length;
 }

@@ -542,26 +542,21 @@ async function run(label, viewport, scale) {
   await page.click('.scope [data-scope="all"]');
   ok(await ed(() => window.__ed.subApi.scope()) === "all", "галочка возвращает режим «все субтитры»");
   ok(await page.locator(".sub i.ain").count() > 0, "на плашках субтитров видна длительность анимации");
-  // облако — отдельный объект на своей дорожке
+  // облако — элемент графики сцены (мягкое пятно): «Облако» в эффектах ставит его в месте линии
   await tool("fx"); await page.click(".fx-tiles >> text=Облако");
-  ok(await ed(() => window.__ed.P.clouds.length) === 1 && await page.locator(".cl.sel").count() === 1, "облако добавляется и появляется на своей дорожке");
-  await page.locator('input[aria-label="Плотность"]').fill("0.8"); await page.locator('input[aria-label="Ширина"]').fill("1.1");
-  const c0 = await ed(() => ({ ...window.__ed.P.clouds[0] }));
-  const gr = await page.locator(".cl.sel .g.r").boundingBox();
+  const cl = () => ed(() => { const E = window.__ed, el = E.P.scene.elements.find((e) => e.name === "Облако"); return el && JSON.parse(JSON.stringify({ el, sel: E.scSel === el.id, bar: window.__ed.job().scene?.elements?.find((e) => e.name === "Облако")?.life })); });
+  let c0 = await cl();
+  ok(c0 && c0.sel && c0.el.style.fill.type === "soft" && await page.locator(".sc.sel").count() === 1, "облако — графика сцены: добавляется, выбрано, на дорожке «Графика»");
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.waitForTimeout(150);
+  await page.locator('.panel input[aria-label="Плотность"]').fill("0.8"); await page.waitForTimeout(100);
+  const gr = await page.locator(".sc.sel .g.r").boundingBox();
   await page.mouse.move(gr.x + 5, gr.y + 10); await page.mouse.down(); await page.mouse.move(gr.x - 25, gr.y + 10, { steps: 4 }); await page.mouse.up();
-  const c1 = await ed(() => ({ ...window.__ed.P.clouds[0] }));
-  ok(c1.end < c0.end - 0.1 && c1.start === c0.start && c1.a === 0.8, `облако укорачивается за край (${(c0.end - c0.start).toFixed(1)} → ${(c1.end - c1.start).toFixed(1)} с)`);
-  const vb = await page.locator(".view canvas").first().boundingBox();
-  await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height * 0.7); await page.mouse.down(); await page.mouse.move(vb.x + vb.width / 2 + 1, vb.y + vb.height * 0.3, { steps: 4 }); await page.mouse.up();
-  ok(await ed(() => window.__ed.P.clouds[0].y) < c1.y - 0.2, "облако двигается пальцем по видео");
-  // ключи облака: ◆ здесь, линия дальше, облако в другое место — между ними плавно переезжает
-  const cA = await ed(() => window.__ed.P.clouds[0]); await ed(() => window.__ed.seek(window.__ed.P.clouds[0].start + 0.1));
-  await page.click('[data-tool="key-add"]');
-  await ed(() => window.__ed.seek(Math.min(window.__ed.P.clouds[0].end - 0.05, window.__ed.P.clouds[0].start + 1.2)));
-  await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height * 0.3); await page.mouse.down(); await page.mouse.move(vb.x + vb.width * 0.8, vb.y + vb.height * 0.6, { steps: 4 }); await page.mouse.up();
-  const ck = await ed(() => window.__ed.P.clouds[0].keys);
-  ok(ck?.length === 2 && ck[1].x > ck[0].x + 0.1 && await page.locator(".cl .kf").count() === 2 && await ed(() => window.__ed.job().subs?.clouds?.[0]?.keys?.length === 2), "облако с ключами: два ◆, переезжает, ключи уходят сборщику");
-  await ed(() => window.__ed.seek(window.__ed.P.clouds[0].start + 0.5)); await page.waitForTimeout(300);
+  const c1 = await cl(), L = (c) => c.bar.to.t - c.bar.from.t;
+  ok(L(c1) < L(c0) - 0.1 && Math.abs(c1.el.style.fill.a - 0.8) < 0.01, `облако: плотность 80 %, укорачивается за край (${L(c0).toFixed(1)} → ${L(c1).toFixed(1)} с)`);
+  const vb = await page.locator(".view canvas").first().boundingBox(), cy = vb.y + vb.height * c1.el.box.y;
+  await ed(() => window.__ed.seek(window.__ed.job().scene.elements.find((e) => e.name === "Облако").life.from.t + 0.5)); await page.waitForTimeout(200);
+  await page.mouse.move(vb.x + vb.width / 2, cy); await page.mouse.down(); await page.mouse.move(vb.x + vb.width / 2 + 1, cy - vb.height * 0.4, { steps: 4 }); await page.mouse.up();
+  ok((await cl()).el.box.y < c1.el.box.y - 0.2, "облако двигается пальцем по видео");
   await shot("7h-cloud");
   await page.click(".guide-btn"); await page.waitForTimeout(200);
   ok(await page.locator(".guides").isVisible(), "рамка Instagram включается одной кнопкой");
@@ -806,7 +801,7 @@ async function run(label, viewport, scale) {
   ok(job.output.w === 2160 && job.output.h === 3840 && job.timeline.length === 2 && job.grade.exposure === 0.8 && Object.values(job.clips)[0].file.startsWith("#"), "проект для сборщика лёг в MEGA: 4K, клипы, цвет, имена хешем");
   ok(job.subs && job.subs.lines.length >= 2 && job.subs.lines[0].words[0].text && job.subs.style.font, "субтитры ушли сборщику вместе с проектом");
   ok(job.subs.fonts?.[0]?.path === "Для монтажа ПАК/Шрифты/Мой шрифт.ttf", "сборщику передан путь к своему шрифту в MEGA");
-  ok(job.subs.lines.some((l) => l.style?.font === "Oswald") && job.subs.lines.some((l) => l.words.some((w) => w.style?.color === "#ff00aa")) && job.subs.clouds?.length === 1 && job.subs.clouds[0].a === 0.8, "свои настройки строк и слов и облако ушли сборщику");
+  ok(job.subs.lines.some((l) => l.style?.font === "Oswald") && job.subs.lines.some((l) => l.words.some((w) => w.style?.color === "#ff00aa")) && !job.subs.clouds?.length && job.scene?.elements?.some((e) => e.name === "Облако" && e.style.fill.type === "soft" && Math.abs(e.style.fill.a - 0.8) < 0.01), "свои настройки строк и слов и облако (графикой сцены) ушли сборщику");
   ok(job.subs.lines.some((l) => l.style?.layer === 1), "слой субтитра ушёл сборщику");
   ok(job.overlays?.length === 1 && job.overlays[0].path === "Для монтажа ПАК/Стикеры/Звезда.png" && job.overlays[0].in === "pop" && !job.overlays[0].image, "наложение ушло сборщику (путь к картинке в MEGA)");
   ok(job.subs.lines.some((l) => l.layer >= 100 && l.style.in === "type" && l.words.some((w) => w.br)), "титр ушёл сборщику вместе со своим стилем");

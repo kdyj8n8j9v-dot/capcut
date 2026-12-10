@@ -21,5 +21,6 @@ node tests/scenedraw.mjs || r=1   # рисование сцены в node
 NODE_PATH=$(npm root -g) node tests/scenepreview.mjs || r=1   # сцена в превью приложения
 NODE_PATH=$(npm root -g) node tests/sceneedit.mjs || r=1   # ручная правка графики сцены
 node tests/scenelibtest.mjs || r=1   # встроенные приёмы графики
+node tests/migratetest.mjs || r=1   # перевод старого в сцену: старое = новое
 NODE_PATH=$(npm root -g) node tests/scenelibapp.mjs || r=1   # приёмы в приложении
 exit $r
