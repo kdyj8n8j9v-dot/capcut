@@ -185,12 +185,14 @@ async function run(label, viewport, scale) {
   await page.locator('input[aria-label="Растушёвка края"]').fill("0.2");
   const corner = () => page.evaluate(() => { const c = document.querySelector("canvas.over"); return [...c.getContext("2d").getImageData(3, 3, 1, 1).data, ...c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data]; });
   const mk = await corner();
-  ok(mk[3] > 240 && mk[7] < 20 && await ed(() => window.__ed.P.masks?.[0]?.shape) === "ellipse" && await page.locator(".tl-masks .mk").count() === 1, "маска «Круг» — своя дорожка: угол кадра закрыт, центр виден");
-  // маска анимируется ключами: ◆ здесь, линия дальше, размер больше
-  await ed(() => window.__ed.seek(window.__ed.P.masks[0].start + 0.2)); await page.click("[data-maskkey=add]");
-  await ed(() => window.__ed.seek(window.__ed.P.masks[0].start + 1.5)); await page.waitForTimeout(150);
+  ok(mk[3] > 240 && mk[7] < 20 && await ed(() => window.__ed.vmasks()[0]?.shape) === "ellipse" && await page.locator(".tl-sc .sc.sel").count() === 1, "маска «Круг» — на дорожке «Графика»: угол кадра закрыт, центр виден");
+  // маска анимируется ключами: ◆ здесь, линия дальше, размер больше — встаёт второй ключ
+  const vmT = await ed(() => window.__ed.titles && (() => { const E = window.__ed, id = E.vmasks()[0].id; return E.job().scene.elements.find((e) => e.id === id).life.from.t; })());
+  await ed((s) => window.__ed.seek(s + 0.2), vmT); await page.click('[data-tool="key-add"]'); await page.waitForTimeout(100);
+  await ed((s) => window.__ed.seek(s + 1.5), vmT); await page.waitForTimeout(150);
   await page.locator('input[aria-label="Ширина"]').fill("1.3");
-  ok(await ed(() => { const m = window.__ed.P.masks[0], j = window.__ed.job().subs?.masks?.[0]; return m.keys?.length === 2 && m.keys[1].w === 1.3 && j?.keys?.length === 2; }) && await page.locator(".tl-masks .kf").count() === 2, "маска с ключами: два ◆ на её дорожке, растёт, уходит сборщику");
+  { const v = await ed(() => window.__ed.vmasks()[0]), j = await ed(() => { const E = window.__ed, id = E.vmasks()[0].id, sc = E.job().scene; return sc.anims.filter((a) => a.target === id && a.keys).length; });
+    ok(v.keys.some(([p, n]) => p === "w" && n === 2) && Math.abs(v.w - 1.3) < 1e-6 && j >= 1 && await page.locator('[data-tool="key-del"]').isEnabled() && await page.locator(".tl-sc .sc.sel .kf").count() === 2 && !(await page.locator(".tl-sca .sca").count()), "маска с ключами: ◆ здесь и правка дальше — второй ключ (два ◆ на её полоске), растёт, уходит сборщику " + JSON.stringify(v.keys)); }
   await shot("9a-mask");
   await page.click(".panel-head >> text=Готово");
   // скорость клипа
@@ -628,7 +630,9 @@ async function run(label, viewport, scale) {
   ok(await ed(() => { const j = window.__ed.job(); return j.scene?.elements.some((e) => e.kind === "title" && e.style.text.startsWith("ЗАГОЛОВОК")) && !(j.subs?.lines || []).some((l) => l.words?.some((w) => w.text === "ЗАГОЛОВОК")); }), "титр уходит сборщику графикой сцены (не строкой субтитров)");
   // ◆+ у титра — его «Движение» (анимации сцены с ключами)
   await page.click('[data-tool="key-add"]'); await page.waitForTimeout(200);
-  ok(await ed(() => window.__ed.objView) === "sc-anim", "◆+ у текста открывает «Движение»");
+  ok(await ed(() => { const E = window.__ed, id = E.scSel; return ["x", "y", "size"].every((p) => E.P.scene.anims.some((a) => a.target === id && a.prop === p && a.keys?.length === 1)); }) && await page.locator('[data-tool="key-del"]').isEnabled(), "◆+ у текста — ключи места и размера здесь, ◆− доступна");
+  await page.click('[data-tool="key-del"]'); await page.waitForTimeout(150);
+  ok(await ed(() => !window.__ed.P.scene.anims.some((a) => a.target === window.__ed.scSel && a.keys)), "◆− убирает ключи текста");
   await page.click("nav.ctxbar:not([hidden]) [data-tool=t-anim]"); await page.click(".panel .seg >> text=Появление"); await page.click(".panel .tiles.anim button[aria-label='Печать']");
   ok((await TT()).el.style.in === "type", "у титра своя анимация");
   await ed((t) => window.__ed.seek(t + 1.5), tx0.t0); await page.waitForTimeout(300);
@@ -806,7 +810,7 @@ async function run(label, viewport, scale) {
   ok(job.scene?.elements?.some((e) => e.kind === "title" && e.style.in === "type" && e.style.text.includes("\n")), "титр ушёл сборщику вместе со своим стилем (графикой сцены)");
   ok(job.audio.denoise === 0.7 && job.audio.comp > 0, "обработка голоса ушла сборщику");
   ok(job.sounds?.length === 1 && job.sounds[0].path === "Для монтажа ПАК/Музыка/Спокойная.webm" && job.sounds[0].volume === 0.4 && job.sounds[0].duck, "музыка ушла сборщику (путь в MEGA, громкость, приглушение)");
-  ok(job.subs.masks?.length === 1 && job.subs.masks[0].shape === "ellipse" && job.subs.masks[0].start === 0, "маска клипа ушла сборщику");
+  ok(!job.subs.masks?.length && job.scene?.elements?.some((e) => e.kind === "vmask" && e.style.shape === "ellipse" && e.life.from.t === 0), "маска ушла сборщику графикой (маска видео)");
   ok(!d2.includes(job.name) && !d2.includes("clips"), "в GitHub ушёл только номер задания");
   await page.click('.sheet [aria-label="Закрыть"]');
 

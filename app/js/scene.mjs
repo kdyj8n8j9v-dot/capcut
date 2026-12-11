@@ -544,7 +544,7 @@ export function sceneGeo(P, W, H, t, res) {
     const cm = mul(g.m, [1, 0, 0, 1, g.x0, g.y0]);
     for (const k of tree.kids.get(el.id) || []) if (live(k)) walk(k, cm, depth + 1);
   };
-  for (const el of tree.roots) if (live(el)) walk(el, followM(P, el, t, W, H, ID), 0);
+  for (const el of tree.roots) if (live(el)) { const M = followM(P, el, t, W, H, ID); walk(el, M, 0); if (M !== ID) out.get(el.id).rm = M; }
   return out;
 }
 // точка внутри элемента (по его повёрнутой рамке, с запасом pad пикселей — палец толще курсора)
@@ -585,6 +585,63 @@ export function shiftProp(sc, id, prop, f) {
     if (typeof a.to === "number") a.to = f(a.to);
   }
 }
+// ── Ключи ◆ у любого элемента (как в CapCut): анимация свойства с keys (t — от начала элемента). Есть ключи у свойства —
+// правка в месте линии меняет ключ здесь (нет ключа — ставит новый); нет — правится основа (вместе с готовыми анимациями).
+export const KEY_PROPS = { vmask: MASKT_KEYS, title: ["x", "y", "size", "rot", "opacity"], text: ["x", "y", "scale", "rot", "opacity"], default: ["x", "y", "scale", "rot", "opacity"] };
+const KEY_EPS = 1 / 50;
+export const keyAnim = (sc, id, prop) => (sc.anims || []).find((a) => a.target === id && a.prop === prop && a.keys && a.keys.length);
+function keyT(P, a, t) { const r = resolveScene(P), x = r.anims.find((q) => q.id === a.id); return x ? +(t - x.t0).toFixed(3) : null; }
+export function valueAt(P, id, prop, t) {
+  const sc = P.scene, el = sc.elements.find((e) => e.id === id); if (!el) return undefined;
+  const r = resolveScene(P);
+  return getP(animate(baseProps(el), r.byTarget.get(id), t), prop);
+}
+function putKey(a, kt, v) {
+  const i = a.keys.findIndex((k) => Math.abs(k.t - kt) < KEY_EPS);
+  if (i >= 0) a.keys[i] = { ...a.keys[i], v };
+  else { a.keys.push({ t: Math.max(0, kt), v }); a.keys.sort((x, y) => x.t - y.t); }
+}
+// ◆+ : ключи всех главных свойств элемента в момент t с текущими значениями (вид не меняется)
+export function addKeys(P, id, t, newId) {
+  const sc = P.scene, el = sc.elements.find((e) => e.id === id); if (!el) return 0;
+  const r = resolveScene(P).els.get(id); if (!r || r.from == null || t < r.from || t >= r.to) return 0;
+  let n = 0;
+  for (const prop of KEY_PROPS[el.kind] || KEY_PROPS.default) {
+    const v = valueAt(P, id, prop, t); if (typeof v !== "number") continue;
+    let a = keyAnim(sc, id, prop);
+    if (!a) { a = { id: newId(), target: id, prop, keys: [] }; (sc.anims ||= []).push(a); }   // без at — от начала элемента: едет вместе с ним
+    const kt = keyT(P, a, t); if (kt == null) continue;
+    putKey(a, kt, +v.toFixed(5)); n++;
+  }
+  return n;
+}
+// ◆− : убрать ключи элемента в момент t; анимация без ключей уходит
+export function delKeys(P, id, t) {
+  const sc = P.scene; let n = 0;
+  for (const a of (sc.anims || []).filter((x) => x.target === id && x.keys)) {
+    const kt = keyT(P, a, t); if (kt == null) continue;
+    const k0 = a.keys.length; a.keys = a.keys.filter((k) => Math.abs(k.t - kt) >= KEY_EPS); n += k0 - a.keys.length;
+  }
+  sc.anims = (sc.anims || []).filter((a) => !(a.target === id && a.keys && !a.keys.length));
+  return n;
+}
+// моменты ключей ◆ элемента (секунды ролика) — для меток на его полоске
+export function keyTimes(P, id) {
+  const r = resolveScene(P), out = new Set();
+  for (const a of r.anims) if (a.target === id && a.keys) for (const k of a.keys) out.add(+(a.t0 + k.t).toFixed(3));
+  return [...out].sort((x, y) => x - y);
+}
+export function keysAt(P, id, t) {
+  return (P.scene.anims || []).filter((a) => a.target === id && a.keys).some((a) => { const kt = keyT(P, a, t); return kt != null && a.keys.some((k) => Math.abs(k.t - kt) < KEY_EPS); });
+}
+// правка свойства в момент t: с ключами — ключ здесь; без — основа (f — от текущего значения)
+export function editProp(P, id, prop, f, t) {
+  const sc = P.scene, a = keyAnim(sc, id, prop);
+  if (!a) { const el = sc.elements.find((e) => e.id === id), cur = el && getP(baseProps(el), prop), v = f(cur);   // готовые анимации свойства едут на ту же разницу
+    return typeof v === "number" && typeof cur === "number" ? shiftProp(sc, id, prop, (x) => x + (v - cur)) : el && setBase(el, prop, v); }
+  const kt = keyT(P, a, t); if (kt == null) return;
+  putKey(a, kt, f(valueAt(P, id, prop, t)));
+}
 // снимок элемента и его анимаций (на время жеста: каждое движение пальца считается от начала жеста)
 export function snapEl(sc, id) { return JSON.parse(JSON.stringify({ id, el: sc.elements.find((e) => e.id === id), anims: (sc.anims || []).filter((a) => a.target === id) })); }
 export function restoreEl(sc, s) {
@@ -596,8 +653,9 @@ export function restoreEl(sc, s) {
 // сдвиг пальца (пиксели кадра) → сдвиг x, y элемента в системе его родителя (доли кадра)
 export function parentDelta(geo, id, dx, dy, W, H) {
   const g = geo.get(id), pg = g && g.parent ? geo.get(g.parent) : null;
-  if (!pg) return [dx / W, dy / H];
-  const [a, b, c, d] = pg.m, det = a * d - b * c || 1;
+  const m = pg ? pg.m : g && g.rm;   // корень «вместе с клипом» — в кадре клипа (повёрнут, уменьшен)
+  if (!m) return [dx / W, dy / H];
+  const [a, b, c, d] = m, det = a * d - b * c || 1;
   return [(d * dx - c * dy) / det / W, (-b * dx + a * dy) / det / H];
 }
 // значение свойства из панели: число — сдвиг базы и анимаций на ту же разницу; не число (цвет, текст, шрифт) — только база
@@ -651,7 +709,7 @@ export function lifeBars(P, total) {
 }
 export function animBars(P, id) {
   const sc = P.scene, out = [];
-  for (const a of ((sc && sc.anims) || []).filter((x) => x.target === id)) {
+  for (const a of ((sc && sc.anims) || []).filter((x) => x.target === id && !(x.keys && x.keys.length))) {   // ключи — ◆ на полоске элемента, не полоски
     const n = () => (a.repeat < 0 ? 1 : (a.repeat | 0) + 1), t0 = () => resolveScene(P).anims.find((x) => x.id === a.id)?.t0 ?? 0;
     const bar = { id: a.id, a };
     Object.defineProperties(bar, {
@@ -993,10 +1051,13 @@ export function migrateMasks(P, newId) {
     const style = { shape: m.shape, rot: m.rot, feather: m.feather, round: m.round, invert: !!m.invert, under: true,
       ...(m.fill ? { fill: m.fill } : {}), ...(m.fill2 ? { fill2: m.fill2 } : {}), ...(m.fillImg ? { src: m.fillImg } : {}),
       ...(m.clip && (P.clips || []).some((c) => c.id === m.clip) ? { follow: m.clip } : {}) };
-    els.push({ id, kind: "vmask", name: "Маска", life: { from: { t: m.start }, to: { t: m.end } }, box: { x: m.x, y: m.y, w: m.w, h: m.h }, style });
+    // привязанная к клипу живёт от клипа: клип переехал — маска с ним (вместо прежнего syncMaskClips)
+    const ci = style.follow ? P.clips.findIndex((c) => c.id === style.follow) : -1, cs = ci >= 0 ? clipStarts(P.clips).starts[ci] : 0;
+    const at = (tt) => (ci >= 0 ? { c: style.follow, d: +(tt - cs).toFixed(4) } : { t: tt });
+    els.push({ id, kind: "vmask", name: "Маска", life: { from: at(m.start), to: at(m.end) }, box: { x: m.x, y: m.y, w: m.w, h: m.h }, style });
     const ks = m.keys && m.keys.length ? m.keys : null;
     if (ks) for (const p of MASKT_KEYS) if (ks.some((k) => k[p] != null))
-      anims.push({ id: newId(), target: id, prop: p, at: { t: m.start }, keys: ks.map((k) => ({ t: k.t, v: k[p] ?? m[p], curve: k.curve, ...(k.ein ? { ein: k.ein } : {}), ...(k.eout ? { eout: k.eout } : {}) })) });
+      anims.push({ id: newId(), target: id, prop: p, at: at(m.start), keys: ks.map((k) => ({ t: k.t, v: k[p] ?? m[p], curve: k.curve, ...(k.ein ? { ein: k.ein } : {}), ...(k.eout ? { eout: k.eout } : {}) })) });
   }
   P.scene.elements = [...els, ...P.scene.elements];   // маски — в самом низу, сразу над видео
   P.scene.anims = [...anims, ...(P.scene.anims || [])];

@@ -181,7 +181,7 @@ export function openExport(P, out) {
 function sceneJob(P, hidden) {
   const sc = hidden ? null : bakeScene(P);
   if (!sc || !sc.elements.length) return {};
-  const keys = new Set(sc.elements.filter((e) => (e.kind === "image") && e.style?.src).map((e) => e.style.src));
+  const keys = new Set(sc.elements.filter((e) => (e.kind === "image" || e.kind === "vmask") && e.style?.src).map((e) => e.style.src));
   const paths = Object.fromEntries([...keys].filter((k) => P.images?.[k]?.path).map((k) => [k, P.images[k].path]));
   const videos = sceneVideos(P).map(({ id, kind, ...v }) => ({ ...v, start: +v.start.toFixed(3), end: +Math.min(v.end, 1e6).toFixed(3) }));
   return { scene: { ...sc, ...(Object.keys(paths).length ? { paths } : {}), ...(videos.length ? { videos } : {}) } };

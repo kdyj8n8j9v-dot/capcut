@@ -146,7 +146,7 @@ emColor, in, inDur, inEase, inDist, out, outDur, outEase, loop, wordIn, wordInDu
 
 ## Новое (12-08, вечер): маски на дорожке, разгон и торможение, ключи субтитров, варианты эффектов
 
-- `masks`: [{ id, start, end, shape, x, y, w, h, rot?, feather?, round?, invert?, keys? }] — **маска своей дорожкой** (секунды
+- `masks` (старое: при открытии становятся `scene` `kind: "vmask"`, migrateMasks): [{ id, start, end, shape, x, y, w, h, rot?, feather?, round?, invert?, keys? }] — **маска своей дорожкой** (секунды
   ролика; закрывает видео под собой). `keys`: [{ t — от начала маски, x, y, w, h, rot, feather, curve?, ein?, eout? }].
   Старая маска клипа `clip.mask` при открытии проекта переезжает сюда сама (то же место и время).
 - У любого ключа (`clip.keys`, `obj.keys`, `cam`, маски, облака, звука) — **`ein`** (торможение к ключу) и **`eout`** (разгон от
@@ -204,7 +204,7 @@ emColor, in, inDur, inEase, inDist, out, outDur, outEase, loop, wordIn, wordInDu
 
 ```
 scene: { v: 1, elements: [ … ], anims: [ … ] }
-element: { id, kind: "group"|"text"|"title"|"shape"|"image"|"video", parent?, name?, top?,
+element: { id, kind: "group"|"text"|"title"|"shape"|"image"|"video"|"vmask", parent?, name?, top?,
            life?: { from: at, to?: at },          // когда живёт; нет life — весь ролик; дети живут с группой
            box?: { x, y, w, h, ax, ay },          // x, w — доли ширины кадра; y, h — доли высоты; ax, ay — точка опоры (0,5 — центр)
            style?: { … } }                        // ниже; у ребёнка группы box — от левого верхнего угла группы
@@ -224,6 +224,15 @@ at:      { w: [<файл или ключ медиа>, <сек исходника
   **Титр** `kind: "title"` — текст с полным стилем субтитров (рисует движок субтитров): `style` — как `texts[].style`
   (TEXT_DEFAULT: шрифт, обводка, подложка, подсветка, появление `in`/уход `out`, `rot`…) + `text`; место — `box.x/y`;
   `scale`, `opacity` и анимации сцены — поверх. Кнопка «Текст» ставит его (`top: true`).
+  **Маска видео** `kind: "vmask"` (как в CapCut Pro): видно только то, что внутри фигуры; `box` x y w h — фигура,
+  `style`: `shape` (rect|ellipse|line|band|heart|star) `rot feather round invert`, вокруг — `fill` (+ `fill2` — градиент вниз)
+  или картинка `src` (ключ `images`); `under: true`, в начале `elements` (сразу над видео).
+- **Вместе с клипом** `style.follow: <id клипа>` — у любого корневого элемента: стоит в кадре клипа (едет, растёт, поворачивается
+  с ним, с ключами кадра и движением ролика `cam`); время такого элемента обычно тоже от клипа: `life: { from: { c }, to: { c, edge: "end" } }`.
+  Сборщику приложение кладёт готовый кадр: `xf {x,y,s,rot}` или `xfk [[t,x,y,s,rot]…]` (по 1/15 с).
+- **Ключи ◆** — анимация с `keys: [{ t (от `at`, нет `at` — от появления), v, curve?, ein?, eout? }]` вместо `from/to/dur`;
+  одна кривая через все ключи (как `clip.keys`). ◆+ в приложении ставит ключи места, размера, поворота, прозрачности
+  (маске — x y w h rot feather, титру — x y size rot opacity); правка в месте ключа меняет его.
 - **Анимации** — как tween у GSAP: `from` (нет — «откуда было»), `to`, `dur` (с), `ease` — те же имена и формулы
   (`power1…4`, `sine`, `expo`, `circ`, `back(1.7)`, `elastic(1, 0.3)`, `bounce`, `steps(5)`, `none`; `.in`/`.out`/`.inOut`;
   без суффикса — `.out`). Нет `at` — с появления элемента. Анимации одного свойства идут по очереди; у первой с `from`

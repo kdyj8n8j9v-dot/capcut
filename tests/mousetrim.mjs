@@ -227,11 +227,11 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
 {
   await page.keyboard.press("Escape").catch(() => {});
   await ed(() => { const E = window.__ed, P = E.P, id = () => Math.random().toString(36).slice(2);
-    P.masks.push({ id: "km" + id(), start: 0.5, end: 4, shape: "ellipse", x: 0.5, y: 0.5, w: 0.5, h: 0.4 });
+    P.scene ||= { v: 1, elements: [], anims: [] }; P.scene.elements.unshift({ id: "km1", kind: "vmask", life: { from: { t: 0.5 }, to: { t: 4 } }, box: { x: 0.5, y: 0.5, w: 0.5, h: 0.4 }, style: { shape: "ellipse", under: true } });
     P.effects.push({ id: "kf" + id(), kind: "shake", start: 0.5, end: 4, amount: 1 });
     P.clouds.push({ id: "kc" + id(), start: 0.5, end: 4, x: 0.5, y: 0.7, w: 0.8, h: 0.2, a: 0.6 });
     E.layout(); });
-  const kinds = [["mk", "masks"], ["fx", "effects"], ["cl", "clouds"], ["ov", "overlays"], ["tx", "texts"], ["sn", "sounds"]];
+  const kinds = [["fx", "effects"], ["cl", "clouds"], ["ov", "overlays"], ["tx", "texts"], ["sn", "sounds"]];
   const res = {};
   for (const [cls, list] of kinds) {
     const o = await ed((list) => { const x = window.__ed.P[list].find((y) => y.end - y.start > 0.6 && !(y.keys || []).length); return x && { id: x.id, s: x.start, e: x.end }; }, list);
@@ -244,7 +244,16 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
     const r = await ed(([list, id]) => ({ n: (window.__ed.P[list].find((y) => y.id === id)?.keys || []).length, clip: window.__ed.P.clips.map((c) => (c.keys || []).length).join(",") }), [list, o.id]);
     res[cls] = r.n === 1 && r.clip === clip0 ? "ok" : JSON.stringify({ ...r, clip0 });
   }
-  ok(Object.values(res).every((v) => v === "ok" || v === "нет") && res.mk === "ok" && res.fx === "ok" && res.ov === "ok", "◆+ ставит ключ на выбранный объект дорожки, клип не трогает " + JSON.stringify(res));
+  {   // маска видео (графика): ◆+ — ключи её свойств, клип не тронут
+    await page.keyboard.press("Escape").catch(() => {});
+    await ed(() => window.__ed.seek(2)); await page.waitForTimeout(150);
+    const clip0 = await ed(() => window.__ed.P.clips.map((c) => (c.keys || []).length).join(","));
+    await page.locator('.sc[data-id="km1"]').first().dispatchEvent("click"); await page.waitForTimeout(250);
+    await page.locator('[data-tool="key-add"]').first().click({ force: true }); await page.waitForTimeout(250);
+    const r = await ed(() => ({ n: window.__ed.vmasks().find((m) => m.id === "km1")?.keys.length, clip: window.__ed.P.clips.map((c) => (c.keys || []).length).join(",") }));
+    res.mk = r.n >= 4 && r.clip === clip0 ? "ok" : JSON.stringify({ ...r, clip0 });
+  }
+  ok(Object.values(res).every((v) => v === "ok" || v === "нет") && res.mk === "ok" && res.fx === "ok", "◆+ ставит ключ на выбранный объект дорожки, клип не трогает " + JSON.stringify(res));
   // эффект по ключам: сила меняется во времени и уходит сборщику
   const fe = await ed(() => { const f = window.__ed.P.effects.find((x) => x.keys?.length); return f && { id: f.id, s: f.start, e: f.end }; });
   if (fe) {
@@ -348,30 +357,31 @@ await page.locator("nav.ctxbar:not([hidden]) [data-tool=back], nav.clipbar:not([
   await page.click("nav.tools:not([hidden]) [data-tool=mask]");
   await page.click('[data-mask-add="heart"]'); await page.waitForTimeout(300);
   const vis = await page.locator(".mgz:not([hidden])").count();
-  const m0 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, rot: m.rot || 0, f: m.feather, shape: m.shape }; });
+  const VM = () => ed(() => window.__ed.vmasks().at(0)), JM = () => ed(() => { const E = window.__ed, id = E.vmasks()[0].id; return E.job().scene.elements.find((e) => e.id === id); });
+  const m0 = await VM();
   const drag = async (sel, dx, dy) => { const b = await page.locator(sel).boundingBox(); const x = b.x + b.width / 2, y = b.y + b.height / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 3 }); await page.mouse.move(x + dx, y + dy, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(150); };
   await drag(".mh-w", 40, 0); await drag(".mh-fea", 0, 30); await drag(".mh-rot", 60, 40);
-  const m1 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, rot: m.rot || 0, f: m.feather, shape: m.shape, job: (window.__ed.job().subs?.masks || []).some((x) => x.shape === "heart") }; });
-  ok(vis === 1 && m0.shape === "heart" && m1.w > m0.w + 0.05 && m1.f > m0.f + 0.02 && Math.abs(m1.rot) > 10 && m1.job, "маска как в CapCut: сердце, рамка на видео, ручки ширины/поворота/растушёвки, уходит сборщику " + JSON.stringify({ vis, m0, m1 }));
-  const z0 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, h: m.h }; });
+  const m1 = { ...(await VM()), job: (await JM())?.style.shape === "heart" };
+  ok(vis === 1 && m0.shape === "heart" && m1.w > m0.w + 0.05 && m1.feather > m0.feather + 0.02 && Math.abs(m1.rot) > 10 && m1.job, "маска как в CapCut: сердце, рамка на видео, ручки ширины/поворота/растушёвки, уходит сборщику " + JSON.stringify({ vis, w: [m0.w, m1.w], f: [m0.feather, m1.feather], rot: m1.rot }));
+  const z0 = await VM();
   await drag(".mh-sz", 40, 40);
-  const z1 = await ed(() => { const m = window.__ed.P.masks.at(-1); return { w: m.w, h: m.h }; });
+  const z1 = await VM();
   const sl = await page.locator('.panel input[aria-label="Размер (целиком)"]').count();
   ok(z1.w > z0.w * 1.05 && Math.abs(z1.h / z1.w - z0.h / z0.w) < 0.01 && sl === 1, "маска: размер целиком — угловая ручка (пропорции те же) и ползунок «Размер» " + JSON.stringify({ z0, z1, sl }));
   await page.screenshot({ path: "tests/shots/mouse-maskgizmo.png" });
   await page.click("[data-mask-grad]"); await page.waitForTimeout(150);
-  const fl = await ed(() => { const m = window.__ed.P.masks.at(-1), j = (window.__ed.job().subs?.masks || []).at(-1); return { f: m.fill, f2: m.fill2, j: j && j.fill2 }; });
+  const fl = await (async () => { const m = await VM(), j = await JM(); return { f: m.fill, f2: m.fill2, j: j && j.style.fill2 }; })();
   ok(fl.f === "#c47868" && fl.f2 === "#28161c" && fl.j === "#28161c", "цвет за маской: градиент сверху вниз, уходит сборщику " + JSON.stringify(fl));
   // маска клипа (CapCut Pro): привязана к клипу под линией; клип меньше и сдвинут — маска в его кадре; уходит сборщику кадром клипа
-  const mc = await ed(() => { const E = window.__ed, P = E.P, m = P.masks.at(-1), c = P.clips.find((x) => x.id === m.clip); if (!c) return { clip: false };
+  const mc = await ed(() => { const E = window.__ed, P = E.P, m = E.vmasks()[0], c = P.clips.find((x) => x.id === m.style.follow); if (!c) return { clip: false };
     c.frame = { scale: 0.5, x: 0.2, y: 0, rot: 0 }; E.layout();
-    const j = (E.job().subs?.masks || []).find((x) => x.shape === m.shape && (x.xf || x.xfk)); const k = j && (j.xf ? [0, j.xf.x, j.xf.y, j.xf.s] : j.xfk[0]); return { clip: true, xf: k && { x: k[1], s: k[3] } }; });
+    const j = E.job().scene.elements.find((x) => x.id === m.id); const k = j && (j.xf ? [0, j.xf.x, j.xf.y, j.xf.s] : j.xfk && j.xfk[0]); return { clip: true, xf: k && { x: k[1], s: k[3] } }; });
   await page.waitForTimeout(200);
   await ed(() => window.__ed.seek(window.__ed.t));   // кадр перерисован — рамка встала
   const gz = await page.evaluate(() => { const b = document.querySelector(".mgz").getBoundingClientRect(), c = document.querySelector(".view canvas").getBoundingClientRect(); return { w: b.width / c.width, cx: (b.left + b.width / 2 - c.left) / c.width }; });
   ok(mc.clip && mc.xf && Math.abs(mc.xf.s - 0.5) < 0.05 && Math.abs(mc.xf.x - 0.2) < 0.05 && Math.abs(gz.w - 0.5) < 0.02 && Math.abs(gz.cx - 0.7) < 0.03, "маска клипа: привязана к клипу, следует за его кадром (рамка и сборщик) " + JSON.stringify({ mc, gz }));
   await page.screenshot({ path: "tests/shots/mouse-maskclip.png" });
-  await ed(() => { const c = window.__ed.P.clips.find((x) => x.id === window.__ed.P.masks.at(-1).clip); if (c) delete c.frame; window.__ed.layout(); });
+  await ed(() => { const c = window.__ed.P.clips.find((x) => x.id === window.__ed.vmasks()[0].style.follow); if (c) delete c.frame; window.__ed.layout(); });
 }
 // «Дорожки»: скрыть наложения и выключить звуки — нет и в задании сборщику; вернуть обратно
 {
