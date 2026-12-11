@@ -1,8 +1,8 @@
 // Перевод старого в сцену (этап 6): старое рисование = новое попиксельно. node tests/migratetest.mjs
 import { createRequire } from "module";
-import { drawClouds, drawSubs, textLines, FONTS, PRESETS } from "../app/js/subs.mjs";
+import { drawClouds, drawSubs, textLines, FONTS, PRESETS, masksAt, drawMaskCached } from "../app/js/subs.mjs";
 import { drawShape as oldShape, drawOverlays } from "../app/js/overlays.mjs";
-import { drawScene, migrateClouds, migrateOverlays, migrateTexts, resolveScene, checkScene } from "../app/js/scene.mjs";
+import { sceneGeo, drawScene, migrateClouds, migrateOverlays, migrateTexts, migrateMasks, bakeScene, clipXf, resolveScene, checkScene } from "../app/js/scene.mjs";
 import { OV_IN, OV_OUT, OV_LOOP } from "../app/js/overlays.mjs";
 const { createCanvas, GlobalFonts } = createRequire(import.meta.url)("@napi-rs/canvas");
 for (const [n, f] of Object.entries(FONTS)) GlobalFonts.registerFromPath(new URL("../app/fonts/" + f, import.meta.url).pathname, n);
@@ -113,6 +113,34 @@ for (const o of [{ shape: "arrow" }, { shape: "dash", glow: 1 }, { shape: "curve
     }
   }
   ok(worst[0] < 0.3, `титры: ${styles.length} стилей × 6 моментов — старое = новое (худшее ${worst[0].toFixed(3)}/255, наибольшее ${worst[1]}: ${worst[2]})`);
+}
+// маски дорожки (6.6m): старая маска = маска видео сцены; фигуры, растушёвка, «наоборот», фон, ключи, привязка к клипу (превью и сборщик)
+{ const clips = [{ id: "c1", media: "a", in: 0, out: 2, frame: { scale: 0.6, x: 0.15, y: -0.1, rot: 10 } }, { id: "c2", media: "a", in: 0, out: 3, keys: [{ src: 0, scale: 1 }, { src: 2.5, scale: 1.5, x: 0.2, rot: 20 }] }];
+  const masks = [{ shape: "ellipse", x: 0.5, y: 0.45, w: 0.6, h: 0.3, feather: 0.1 }, { shape: "rect", round: 0.5, invert: true, fill: "#ff0000", x: 0.4, y: 0.6, w: 0.5, h: 0.4, rot: 25 },
+    { shape: "heart", fill: "#c47868", fill2: "#28161c", feather: 0 }, { shape: "star", clip: "c1" }, { shape: "band", h: 0.2, rot: -30, clip: "c2" }, { shape: "line", y: 0.4, rot: 15 },
+    { shape: "rect", keys: [{ t: 0, x: 0.3, w: 0.3 }, { t: 1.5, x: 0.7, w: 0.6, rot: 40 }] }, { shape: "ellipse", clip: "c2", keys: [{ t: 0, y: 0.3 }, { t: 2, y: 0.7, feather: 0.3 }] }];
+  let worst = [0, 0, ""];
+  for (const [i, m0] of masks.entries()) {
+    const st = m0.clip === "c2" ? 2 : 0, x = { id: "m" + i, start: st, end: st + 2.5, ...m0 };
+    const P = { clips: JSON.parse(JSON.stringify(clips)), masks: [JSON.parse(JSON.stringify(x))] }; let k = 0;
+    migrateMasks(P, () => "q" + k++);
+    const B = { clips: [], scene: bakeScene(P) }, envP = { res: resolveScene(P), mk: (a, b) => createCanvas(a, b) }, envB = { res: resolveScene(B), mk: (a, b) => createCanvas(a, b) };
+    for (const t of [st + 0.05, st + 0.7, st + 1.2, st + 2.2]) {
+      const old = px((g) => { for (const m of masksAt([x], t, x.clip ? (mm, tt) => clipXf(P, mm.clip, tt) : null)) drawMaskCached(g, W, H, m, (a, b) => createCanvas(a, b)); });
+      for (const [nm, Q, env] of [["превью", P, envP], ["сборщик", B, envB]]) {
+        const [mean, max] = diff(old, px((g) => drawScene(g, W, H, t, Q, env)));
+        if (mean > worst[0]) worst = [mean, max, i + " " + nm + " @" + t];
+      }
+    }
+    const iss = checkScene(P, {}); if (iss.length) ok(false, "маска без замечаний проверки: " + iss.map((q) => q.msg).join("; "));
+  }
+  ok(worst[0] < 0.6, `маски: ${masks.length} видов × 4 момента — старое = новое в превью и у сборщика (худшее ${worst[0].toFixed(3)}/255, наибольшее ${worst[1]}: ${worst[2]})`);
+}
+// follow: любой элемент графики едет в кадре клипа (здесь — фигура в центре клипа, клип уменьшен и сдвинут)
+{ const P = { clips: [{ id: "c1", media: "a", in: 0, out: 2, frame: { scale: 0.6, x: 0.15, y: -0.1, rot: 0 } }], scene: { v: 1, elements: [{ id: "s", kind: "shape", box: { x: 0.5, y: 0.5, w: 0.2, h: 0.1 }, style: { follow: "c1" } }], anims: [] } };
+  const g = sceneGeo(P, W, H, 1).get("s"), cx = (g.quad[0][0] + g.quad[2][0]) / 2 / W, cy = (g.quad[0][1] + g.quad[2][1]) / 2 / H, w = (g.quad[1][0] - g.quad[0][0]) / W;
+  const B = bakeScene(P).elements[0];
+  ok(Math.abs(cx - 0.65) < 1e-3 && Math.abs(cy - 0.4) < 1e-3 && Math.abs(w - 0.12) < 1e-3 && B.xf && Math.abs(B.xf.s - 0.6) < 1e-6, `графика «вместе с клипом»: центр ${cx.toFixed(3)}, ${cy.toFixed(3)}, ширина ${w.toFixed(3)}; сборщику — кадр клипа`);
 }
 console.log(bad ? "перевод: ошибок " + bad : "перевод: всё верно");
 process.exit(bad ? 1 : 0);

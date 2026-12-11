@@ -11,8 +11,8 @@
 // Резка, перестановка, скорость, кривые скорости, наплывы — время пересчитывается само (как у субтитров).
 // Если опоры больше нет (слово вырезано, клип удалён) — timeOf даёт null: элемент не показывается, check об этом скажет.
 import { clipLen, clipStarts, outAt } from "./speed.mjs";
-import { curveAt, keyEases } from "./keys.mjs";
-import { drawMaskCached, drawSubs, textLines, TEXT_DEFAULT, SUB_DEFAULT, normStyle } from "./subs.mjs";
+import { curveAt, keyEases, frameAt, withCam, MASKT_KEYS } from "./keys.mjs";
+import { drawMaskCached, drawSubs, textLines, TEXT_DEFAULT, SUB_DEFAULT, normStyle, xfAt, MASK_DEFAULT } from "./subs.mjs";
 import { chromaKey } from "./overlays.mjs";
 
 export const SCENE_V = 1;
@@ -86,6 +86,24 @@ export function resolveScene(P) {
 
 // Сцена для сборщика: все опоры уже посчитаны в секунды ролика ({ t }), потерянные элементы и анимации убраны.
 // Сборщик рисует её тем же drawScene — времена совпадают с превью без клипов и слов.
+// кадр клипа в момент t ролика: { x, y, s, rot } (как у маски клипа; с движением всего ролика P.cam)
+export function clipXf(P, id, t) {
+  const { starts } = clipStarts(P.clips || []), i = (P.clips || []).findIndex((c) => c.id === id);
+  if (i < 0) return null;
+  const c = P.clips[i], fr = withCam(frameAt(c, Math.max(0, Math.min(clipLen(c), t - starts[i]))), P.cam, t);
+  return { x: fr.x || 0, y: fr.y || 0, s: fr.scale ?? 1, rot: fr.rot || 0 };
+}
+// follow: корень стоит в кадре клипа (едет, растёт и поворачивается с ним) — превью считает по P.clips, сборщик берёт готовое xf/xfk
+function followXf(P, el, t) {
+  const f = el.style && el.style.follow; if (!f) return null;
+  if (el.xf || el.xfk) return xfAt(el, t);
+  return clipXf(P, f, t);
+}
+function followM(P, el, t, W, H, base) {
+  const xf = followXf(P, el, t); if (!xf) return base;
+  const k = xf.s || 1, r = (xf.rot || 0) * Math.PI / 180, c = Math.cos(r) * k, s2 = Math.sin(r) * k;
+  return mul(base, mul([1, 0, 0, 1, W / 2 + xf.x * W, H / 2 + xf.y * H], mul([c, s2, -s2, c, 0, 0], [1, 0, 0, 1, -W / 2, -H / 2])));
+}
 export function bakeScene(P) {
   const sc = P.scene;
   if (!sc || !sc.elements || !sc.elements.length) return null;
@@ -93,7 +111,15 @@ export function bakeScene(P) {
   const elements = sc.elements.filter((e) => { const x = r.els.get(e.id); return x.from != null && x.to != null; }).map((e) => {
     const x = r.els.get(e.id), life = { from: { t: r3(x.from) } };
     if (x.to !== Infinity) life.to = { t: r3(x.to) };
-    return { ...e, life };
+    const out = { ...e, life };
+    const f = e.style && e.style.follow;   // привязка к кадру клипа: сборщику — готовый кадр (xf) или по 1/15 с (xfk)
+    if (f && (P.clips || []).some((c) => c.id === f)) {
+      const t0 = x.from, t1 = Math.min(x.to, clipStarts(P.clips).total), C = P.clips.find((c) => c.id === f), moving = (C.keys || []).length || (P.cam || []).length;
+      const q = (tt) => { const v = clipXf(P, f, tt); return [r3(tt), +v.x.toFixed(5), +v.y.toFixed(5), +v.s.toFixed(5), +v.rot.toFixed(3)]; };
+      if (!moving) { const v = q(t0); out.xf = { x: v[1], y: v[2], s: v[3], rot: v[4] }; }
+      else { out.xfk = []; for (let tt = t0; tt < t1 + 1 / 15; tt += 1 / 15) out.xfk.push(q(Math.min(tt, t1))); }
+    }
+    return out;
   });
   const ids = new Set(elements.map((e) => e.id));
   const anims = r.anims.filter((a) => ids.has(a.target)).map(({ t0, t1, ...a }) => ({ ...a, at: { t: r3(t0) } }));
@@ -154,6 +180,8 @@ export const STYLE_DEFAULT = {
   text: { text: "", font: "Montserrat", size: 0.06, color: "#ffffff", align: "center", valign: "middle", lh: 1.15, ls: 0, stroke: 0, strokeColor: "#000000", italic: false },
   shape: { shape: "rect", fill: "#ffffff", stroke: 0, strokeColor: "#000000", radius: 0, draw: 1, bend: 0, head: false, dash: false, glow: 0, glowColor: "#ffd60a" },
   image: { src: "", fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },
+  // маска видео (как в CapCut Pro): видно только то, что внутри фигуры; вокруг — fill (fill2 — градиент вниз) или картинка src
+  vmask: { shape: "rect", rot: 0, feather: 0.06, round: 0.12, invert: false, fill: null, fill2: null, src: "" },
   video: { src: "", from: 0, volume: 0, fadeIn: 0, fadeOut: 0, fit: "cover", radius: 0, iscale: 1, ix: 0, iy: 0, mask: null, chroma: null },   // src — ключ медиа, from — секунда исходника в начале
   group: { overflow: "visible", radius: 0 },
   title: { text: "" },   // титр: стиль — как у субтитров (TEXT_DEFAULT, SUB_DEFAULT), рисует движок субтитров; место — box.x, box.y
@@ -384,6 +412,14 @@ export function drawScene(ctx, W, H, t, P, env) {
       cx.save(); cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = a; cx.imageSmoothingEnabled = true; cx.drawImage(lc, x0, y0, (lw / k), (lh / k)); cx.restore();
       return;
     }
+    if (el.kind === "vmask") {   // маска видео — тем же кодом, что маски дорожки (растушёвка, фон, «наоборот»), в кадре клипа
+      const xf = xfOf(el), m = { shape: p.shape, x: p.x, y: p.y, w: p.w || MASK_DEFAULT.w, h: p.h || MASK_DEFAULT.h, rot: p.rot, feather: p.feather, round: p.round, invert: !!p.invert,
+        ...(p.fill ? { fill: p.fill } : {}), ...(p.fill2 ? { fill2: p.fill2 } : {}), ...(xf ? { xf: { x: +xf.x.toFixed(5), y: +xf.y.toFixed(5), s: +xf.s.toFixed(5), rot: +xf.rot.toFixed(3) } } : {}) };
+      const img = p.src && env.img ? env.img(p.src, el) : null;
+      cx.save(); cx.setTransform(...base); cx.globalAlpha = a;
+      drawMaskCached(cx, W, H, m, env.mk, () => img); cx.restore();
+      return;
+    }
     if (el.kind === "title") {   // титр — движком субтитров: его стиль, его появление/уход; место, размер, поворот, прозрачность — от сцены
       const r = res.els.get(el.id), { x, y, w, h, ax, ay, scale, sx, sy, blur, clip, under, top, ...st } = p;
       const lines = textLines([{ text: p.text, start: r.from, end: r.to === Infinity ? 1e9 : r.to, style: { ...st, x, y, size: (st.size ?? TEXT_DEFAULT.size) * scale, opacity: a } }]);
@@ -411,12 +447,13 @@ export function drawScene(ctx, W, H, t, P, env) {
   };
   ctx.save();
   let any = false;
-  const T = ctx.getTransform ? ctx.getTransform() : null, base = T ? [T.a, T.b, T.c, T.d, T.e, T.f] : ID;   // внешний сдвиг холста (полоса кадра) сохраняется
+  const T = ctx.getTransform ? ctx.getTransform() : null, base = T ? [T.a, T.b, T.c, T.d, T.e, T.f] : ID;
+  const xfOf = (el) => followXf(P, el, t), rootM = (el) => (el.kind === "vmask" ? base : followM(P, el, t, W, H, base));   // внешний сдвиг холста (полоса кадра) сохраняется
   // проходы: under — слой «с видео» (там, где наложения: под переходами и эффектами «под текст»); иначе — текстовый слой (top — над титрами)
   // only — только эти корни (слой смешивания); иначе элементы со смешиванием (style.blend) пропускаются: их рисует слой режима
   const isBlend = (el) => !!(el.style && ((el.style.blend && el.style.blend !== "normal") || el.style.behind));   // смешивание и «за человеком» — свои слои
   const pass = (el) => (env.only ? env.only.has(el.id) : !isBlend(el) && (env.under === true ? !!el.under : (env.under === false ? !el.under : true) && (env.top == null || !!el.top === env.top)));
-  for (const el of tree.roots) if (live(el) && pass(el)) { drawEl(ctx, el, base, 1, false); any = true; }
+  for (const el of tree.roots) if (live(el) && pass(el)) { drawEl(ctx, el, rootM(el), 1, false); any = true; }
   ctx.restore();
   return any;
 }
@@ -507,7 +544,7 @@ export function sceneGeo(P, W, H, t, res) {
     const cm = mul(g.m, [1, 0, 0, 1, g.x0, g.y0]);
     for (const k of tree.kids.get(el.id) || []) if (live(k)) walk(k, cm, depth + 1);
   };
-  for (const el of tree.roots) if (live(el)) walk(el, ID, 0);
+  for (const el of tree.roots) if (live(el)) walk(el, followM(P, el, t, W, H, ID), 0);
   return out;
 }
 // точка внутри элемента (по его повёрнутой рамке, с запасом pad пикселей — палец толще курсора)
@@ -715,7 +752,7 @@ export function insertComp(sc, comp, anchor, newId, values = {}) {
 }
 
 // Проверка приёма (своя библиотека, чат «Монтаж»): { ok, warn: [] }. Неизвестное не выбрасывается — только помечается.
-export const SCENE_KINDS = new Set(["group", "text", "shape", "image", "video", "title"]);
+export const SCENE_KINDS = new Set(["group", "text", "shape", "image", "video", "title", "vmask"]);
 export function checkComp(c) {
   const warn = [];
   if (!c || !Array.isArray(c.elements) || !c.elements.length) return { ok: false, warn: ["нет элементов"] };
@@ -735,7 +772,7 @@ export function checkComp(c) {
 // Ничего не выбрасывается: неизвестное остаётся в данных, но не рисуется или рисуется проще — и об этом сказано.
 // opt.fonts — список известных шрифтов (иначе шрифты не проверяются). Итог: { items: [{ id, level, msg }], n: { simplified, unsupported } }
 const SHAPES_OK = new Set(["rect", "ellipse", "line", "path", ...Object.keys(PATHS)]);
-const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under", "blend", "mask", "chroma", "behind"]);
+const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under", "blend", "mask", "chroma", "behind", "follow"]);
 const TITLE_KNOWN = new Set([...Object.keys(SUB_DEFAULT), ...Object.keys(TEXT_DEFAULT), "keys", "glow", "glowColor", "bgColor", "bg", "hlColor", "hlBg", "rot"]);   // титр: стиль субтитров целиком
 const PROP_KNOWN = (p) => STYLE_KNOWN.has(p) || /^(clip\.[lrtb]|shadow\.(x|y|blur|color)|fill\.(a|soft|color))$/.test(p);
 const FAMS = new Set(["none", "linear", "power0", "power1", "power2", "power3", "power4", "power5", "power6", "quad", "cubic", "quart", "quint", "strong", "sine", "expo", "circ", "back", "elastic", "bounce", "steps"]);
@@ -944,6 +981,27 @@ export function rippleScene(sc, at, delta) {
   const mv = (a) => { if (!a || a.w || a.c != null || a.m != null || a.t == null) return a; const t0 = a.t + (a.d || 0); return t0 >= at - 0.001 ? { ...a, t: Math.max(0, +(a.t + delta).toFixed(4)) } : a; };
   for (const el of sc.elements || []) if (el.life) el.life = { ...el.life, from: mv(el.life.from), to: mv(el.life.to) };
   for (const a of sc.anims || []) if (a.at) a.at = mv(a.at);
+}
+// маски дорожки (P.masks) → маски видео сцены: место и размер — box, привязка к клипу — follow, ключи — анимации с ключами
+export function migrateMasks(P, newId) {
+  const list = (P.masks || []).filter((m) => m && m.end > m.start && m.shape && m.shape !== "none");
+  if (!list.length) { if (P.masks && P.masks.length) P.masks = []; return 0; }
+  P.scene ||= { v: SCENE_V, elements: [], anims: [] };
+  const els = [], anims = [];
+  for (const m0 of list) {
+    const m = { ...MASK_DEFAULT, ...m0 }, id = newId();
+    const style = { shape: m.shape, rot: m.rot, feather: m.feather, round: m.round, invert: !!m.invert, under: true,
+      ...(m.fill ? { fill: m.fill } : {}), ...(m.fill2 ? { fill2: m.fill2 } : {}), ...(m.fillImg ? { src: m.fillImg } : {}),
+      ...(m.clip && (P.clips || []).some((c) => c.id === m.clip) ? { follow: m.clip } : {}) };
+    els.push({ id, kind: "vmask", name: "Маска", life: { from: { t: m.start }, to: { t: m.end } }, box: { x: m.x, y: m.y, w: m.w, h: m.h }, style });
+    const ks = m.keys && m.keys.length ? m.keys : null;
+    if (ks) for (const p of MASKT_KEYS) if (ks.some((k) => k[p] != null))
+      anims.push({ id: newId(), target: id, prop: p, at: { t: m.start }, keys: ks.map((k) => ({ t: k.t, v: k[p] ?? m[p], curve: k.curve, ...(k.ein ? { ein: k.ein } : {}), ...(k.eout ? { eout: k.eout } : {}) })) });
+  }
+  P.scene.elements = [...els, ...P.scene.elements];   // маски — в самом низу, сразу над видео
+  P.scene.anims = [...anims, ...(P.scene.anims || [])];
+  P.masks = [];
+  return list.length;
 }
 export function migrateTexts(P, newId) {
   const list = [...(P.texts || [])].filter((x) => x && x.end > x.start).sort((a, b) => (a.layer | 0) - (b.layer | 0));
