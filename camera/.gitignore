@@ -1,0 +1,7 @@
+build/
+simbuild/
+out/
+screens/
+*.xcodeproj/
+Info.plist
+build.log

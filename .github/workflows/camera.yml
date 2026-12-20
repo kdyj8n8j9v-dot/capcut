@@ -1,0 +1,72 @@
+# SUM Камера (папка camera/): сборка iOS-приложения без подписи → релиз «camera» (SUMCamera.ipa + source.json для SideStore).
+# Скриншоты интерфейса из симулятора — артефакт screens (там демо-картинка, камеры нет).
+name: camera
+on:
+  push: { branches: [main], paths: ["camera/**", ".github/workflows/camera.yml"] }
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: camera, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+          brew install xcodegen >/dev/null
+      - name: project
+        working-directory: camera
+        run: xcodegen generate
+      - name: ipa
+        working-directory: camera
+        run: |
+          set -o pipefail
+          V=1.0.${{ github.run_number }}
+          xcodebuild -project SUMCamera.xcodeproj -scheme SUMCamera -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=$V CURRENT_PROJECT_VERSION=${{ github.run_number }} build 2>&1 | tee build.log | grep -E "error:|warning: .*(deprecated|will never)|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/SUMCamera.app out/Payload/
+          (cd out && zip -qry SUMCamera.ipa Payload)
+          ls -la out/SUMCamera.ipa
+          python3 ci/source.py out/SUMCamera.ipa $V ${{ github.run_number }} ${{ github.repository }}
+          mv source.json out/
+      - name: screens
+        working-directory: camera
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          c=[x for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name'] and 'Pro' in x['name'] and 'Max' not in x['name']]
+          print(sorted(c,key=lambda x:x['name'])[-1]['udid'])")
+          xcodebuild -project SUMCamera.xcodeproj -scheme SUMCamera -configuration Debug \
+            -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath simbuild \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -3
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 || true
+          APP=simbuild/Build/Products/Debug-iphonesimulator/SUMCamera.app
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p screens
+          for P in none shutter wb focus; do
+            xcrun simctl terminate "$UDID" com.sum.camera || true
+            xcrun simctl launch "$UDID" com.sum.camera -demoPanel $P
+            sleep 6
+            xcrun simctl io "$UDID" screenshot screens/$P.png
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: screens, path: camera/screens, if-no-files-found: ignore, retention-days: 14 }
+      - name: release
+        working-directory: camera
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view camera >/dev/null 2>&1 || gh release create camera --title "SUM Камера" \
+            --notes "Сборка для SideStore. Источник: https://github.com/${{ github.repository }}/releases/download/camera/source.json" --latest=false
+          gh release upload camera out/SUMCamera.ipa out/source.json --clobber
