@@ -6,13 +6,14 @@ struct WheelView: View {
     let count: Int
     let index: Int
     let majorEvery: Int
+    var labelEvery: Int = 0
     let label: (Int) -> String
     let onChange: (Int) -> Void
     var onDrag: (Bool) -> Void = { _ in }
 
     @State private var start: Int?
     @State private var residual: CGFloat = 0
-    private let spacing: CGFloat = 11
+    private let spacing: CGFloat = 13
     private let haptic = UISelectionFeedbackGenerator()
 
     var body: some View {
@@ -31,7 +32,8 @@ struct WheelView: View {
                             p.move(to: CGPoint(x: x, y: 4))
                             p.addLine(to: CGPoint(x: x, y: major ? 22 : 14))
                             ctx.stroke(p, with: .color(.white.opacity(Double(fade) * (major ? 0.95 : 0.55))), lineWidth: major ? 1.6 : 1)
-                            if major && abs(k - index) >= max(2, majorEvery / 2 + 1) {
+                            let le = labelEvery > 0 ? labelEvery : majorEvery
+                            if k % le == 0 && abs(k - index) >= max(2, le / 2 + 1) {
                                 ctx.draw(Text(label(k)).font(.system(size: 11, weight: .semibold)).foregroundColor(.white.opacity(Double(fade) * 0.75)),
                                          at: CGPoint(x: x, y: 34))
                             }

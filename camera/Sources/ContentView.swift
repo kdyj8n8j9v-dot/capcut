@@ -35,7 +35,7 @@ struct ContentView: View {
             UIApplication.shared.isIdleTimerDisabled = true
             cam.start()
         }
-        .onChange(of: phase) { p in
+        .onChange(of: phase) { _, p in
             if p == .active { cam.start() } else if p == .background { cam.stop() }
         }
     }
@@ -289,10 +289,10 @@ struct WheelPanel: View {
                     if param == .ev { cam.ev = 0; cam.setValue(.ev, index: cam.index(for: .ev)) } else { cam.setAuto(param, true) }
                 }
                 if param == .wb {
-                    small("☀︎ 5500", on: false) { cam.wbPreset(5500) }
-                    small("☁︎ 6500", on: false) { cam.wbPreset(6500) }
-                    small("💡 3200", on: false) { cam.wbPreset(3200) }
-                    small("⎓ 4000", on: false) { cam.wbPreset(4000) }
+                    small("5500", icon: "sun.max.fill", on: false) { cam.wbPreset(5500) }
+                    small("6500", icon: "cloud.fill", on: false) { cam.wbPreset(6500) }
+                    small("3200", icon: "lightbulb.fill", on: false) { cam.wbPreset(3200) }
+                    small("4000", icon: "light.cylindrical.ceiling.fill", on: false) { cam.wbPreset(4000) }
                     small(cam.wbTint ? "ОТТЕНОК" : "K", on: cam.wbTint) { cam.wbTint.toggle() }
                 } else if param == .focus {
                     small("близко", on: false) { cam.setValue(.focus, index: 0) }
@@ -305,6 +305,7 @@ struct WheelPanel: View {
             }
             .padding(.horizontal, 8)
             WheelView(count: vals.count, index: cam.index(for: param), majorEvery: cam.majorEvery(param),
+                      labelEvery: param == .shutter ? 6 : 0,
                       label: { i in vals.indices.contains(i) ? cam.text(param, vals[i]) : "" },
                       onChange: { i in cam.setValue(param, index: i) },
                       onDrag: { d in if param == .focus { cam.focusing = d } })
@@ -314,9 +315,12 @@ struct WheelPanel: View {
         .background(LinearGradient(colors: [Color.black.opacity(0.35), Color.black.opacity(0.8)], startPoint: .top, endPoint: .bottom))
     }
 
-    private func small(_ t: String, on: Bool, action: @escaping () -> Void) -> some View {
+    private func small(_ t: String, icon: String? = nil, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(t).font(.system(size: 11, weight: .bold))
+            HStack(spacing: 3) {
+                if let icon = icon { Image(systemName: icon).font(.system(size: 10, weight: .semibold)) }
+                Text(t).font(.system(size: 11, weight: .bold))
+            }
                 .foregroundColor(on ? .black : .white)
                 .padding(.horizontal, 8).frame(height: 24)
                 .background(Capsule().fill(on ? Color.accent : Color.white.opacity(0.16)))
