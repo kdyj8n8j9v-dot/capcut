@@ -9,6 +9,7 @@
 - Анализ рынка и макет — `docs/`.
 
 ## Установка без Mac (бесплатно)
+Пошагово для iOS 18 с компьютером — `INSTALL.md`.
 SideStore подписывает приложение вашим бесплатным Apple ID (лучше завести отдельный). Подпись живёт 7 дней,
 SideStore продлевает её сам в фоне; одновременно — до 3 таких приложений (SideStore — одно из них).
 1. Поставить SideStore. iOS 27+: целиком на телефоне через SideInstaller (sideinstaller.net / github FrizzleM/SideInstaller).
