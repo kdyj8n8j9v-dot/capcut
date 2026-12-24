@@ -540,3 +540,23 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 /* готовый кусок (baked): значок ⚙ на клипе и наложении, рецепт */
 .clip.baked::after, .ov.baked::after { content: "⚙"; position: absolute; right: 4px; top: 2px; font-size: 12px; color: #ffd60a; text-shadow: 0 0 2px #000; pointer-events: none; }
 .baked-recipe { white-space: pre-wrap; font-size: 12px; max-height: 180px; overflow: auto; background: rgba(255,255,255,.05); border-radius: 8px; padding: 8px; margin: 0 0 8px; }
+/* футажи: папки и плитки с миниатюрами (library.js openFootage) */
+.foot .seg { margin-bottom: 8px; }
+.foot-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 6px 0; font-size: 14px; color: var(--muted); }
+.foot-crumbs button { color: var(--accent); padding: 4px 6px; } .foot-crumbs b { padding: 4px 6px; color: var(--fg, #fff); }
+.foot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.ft { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 0 0 6px; border-radius: 10px; background: var(--s2); overflow: hidden; text-align: left; border: 2px solid transparent; }
+.ft.on { border-color: var(--accent); }
+.ft .th { aspect-ratio: 16 / 10; display: grid; place-items: center; background: #111113 center / cover no-repeat; color: var(--muted); }
+.ft b { font-size: 12px; font-weight: 600; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ft small { font-size: 11px; color: var(--muted); padding: 0 6px; }
+.ft .fstar { position: absolute; top: 4px; right: 4px; color: #ffd60a; filter: drop-shadow(0 1px 2px #000); }
+.ft.dir .th { background: none; color: var(--accent); }
+.foot-pick { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 10px; padding: 10px; border-radius: 14px; background: var(--s2); }
+.foot-pick .pv { width: 100%; max-height: 34vh; border-radius: 10px; background: #000; object-fit: contain; }
+.foot-pick .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.foot-pick .row .btn { flex: 1; min-width: 120px; }
+/* звуки: разделы-чипы и ★ (library.js openSoundPicker) */
+.chips { display: flex; gap: 6px; overflow-x: auto; margin: 4px 0 8px; scrollbar-width: none; } .chips .chip { flex: none; white-space: nowrap; }
+.chips .chip.on { background: var(--accent); color: #fff; }
+.item.snd .round.sm.on { color: #ffd60a; }

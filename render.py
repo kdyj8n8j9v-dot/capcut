@@ -479,6 +479,14 @@ def build_audio(project, out_wav):
     joined = Path(out_wav).with_suffix(".joined.wav")
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", fc, "-map", "[a]",
                     "-c:a", "pcm_f32le", "-ar", "48000", str(joined)], check=True)
+    # звуки с источником-видео (app «Звук отдельно»: sounds[].media) — файл = оригинал клипа
+    snds = [dict(x, file=str(clip_path(clips[x["media"]]))) if x.get("media") in clips else x for x in project.get("sounds") or []]
+    snds = [x for x in snds if x.get("file") and Path(x["file"]).exists() and (not x.get("media") or has_audio(Path(x["file"])))]
+    vs = [x for x in snds if x.get("asVoice")]
+    if vs:   # «обработка как у голоса»: в дорожку голоса до обработки — замер, шумодав, выравнивание и громкость те же, что у звука клипов
+        mixed = joined.with_suffix(".asvoice.wav")
+        mix_sounds(joined, vs, total_len(segs), mixed, None, limit=False)
+        joined.unlink(missing_ok=True); mixed.rename(joined)
     a = dict(project.get("audio") or {})
     ap = audio_params(a)
     if a.get("preset") in ("auto", "montage"):   # «Авто» / «Монтаж»: обработка под эту запись; значения, записанные явно (чатом), главнее
@@ -496,7 +504,7 @@ def build_audio(project, out_wav):
         else:
             print("шумодав: DeepFilterNet у сборщика нет — работает обычный (afftdn)", file=sys.stderr)
     nf = noise_floor(joined) if (ap["denoise"] or ap["leveler"]) else -60.0
-    sounds = [x for x in project.get("sounds") or [] if x.get("file") and Path(x["file"]).exists()]
+    sounds = [x for x in snds if not x.get("asVoice")]
     for v in (project.get("scene") or {}).get("videos") or []:   # звук видео в графике сцены — как у видео-наложения
         if float(v.get("volume") or 0) > 0 and v.get("media") in clips:
             path = clip_path(clips[v["media"]])
@@ -606,7 +614,7 @@ def probe_samples(wav):
     return int(st.get("duration_ts") or 0) or int(float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(wav)], capture_output=True, text=True).stdout or 0) * 48000)
 
 
-def mix_sounds(voice, sounds, T, out_wav, speech=None):
+def mix_sounds(voice, sounds, T, out_wav, speech=None, limit=True):
     """Music and sound effects on top of the voice track (the app's «Звук» → sounds). Each sound: its part of the file
     (from, start..end on the timeline), volume, fades; «duck» lowers it under the voice (sidechain compressor)."""
     fmt = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
@@ -631,7 +639,9 @@ def mix_sounds(voice, sounds, T, out_wav, speech=None):
         d = end - start
         if d <= 0.01:
             continue
-        inputs += ["-ss", f"{float(x.get('from') or 0):.6f}", "-t", f"{d:.6f}", "-i", str(x["file"])]
+        r = float(x.get("rate") or 1)   # «Звук отдельно» клипа со скоростью: тот же кусок исходника, та же скорость (app sndRate)
+        inputs += ["-ss", f"{float(x.get('from') or 0):.6f}", "-t", f"{d * r:.6f}", "-i", str(x["file"])]
+        tempo = "" if abs(r - 1) < 1e-6 else "," + (f"asetrate={48000 * r:.3f},aresample=48000" if x.get("pitch") == "natural" else atempo(r))
         k_in = inputs.count("-i") - 1   # номер этого входа у ffmpeg (короткие звуки пропускаются — номер не совпадает с i)
         vol = 0.0 if x.get("mute") else float(x.get("volume", 1))
         fi, fo = min(float(x.get("fadeIn") or 0), d), min(float(x.get("fadeOut") or 0), d)
@@ -643,9 +653,9 @@ def mix_sounds(voice, sounds, T, out_wav, speech=None):
                 fx = [kx[0]] + [kx[j] + (kx[j + 1] - kx[j]) * q / 16 for j in range(len(kx) - 1) for q in range(1, 17)]
                 kx, ky, km = fx, [curve_at(kx, ky, v, km, ke) for v in fx], ["linear"] * len(fx)
             e = curve_expr(kx, ky, km)
-            chain = f"[{k_in}:a]{fmt},volume=eval=frame:volume='{e}'"
+            chain = f"[{k_in}:a]{fmt}{tempo},volume=eval=frame:volume='{e}'"
         else:
-            chain = f"[{k_in}:a]{fmt},volume={vol:.4f}"
+            chain = f"[{k_in}:a]{fmt}{tempo},volume={vol:.4f}"
         if fi > 0:
             chain += f",afade=t=in:st=0:d={fi:.3f}"
         if fo > 0:
@@ -659,7 +669,7 @@ def mix_sounds(voice, sounds, T, out_wav, speech=None):
             chain += f"[m{i}];[m{i}][sc{k}]sidechaincompress=threshold=0.02:ratio=8:attack=30:release=400:makeup=1"
         parts.append(chain + f"[s{i}]")
         mix.append(f"[s{i}]")
-    fc = ";".join(parts) + ";" + "".join(mix) + f"amix=inputs={len(mix)}:normalize=0:duration=first,atrim=0:{T:.6f},alimiter=limit=0.97:level=false[a]"
+    fc = ";".join(parts) + ";" + "".join(mix) + f"amix=inputs={len(mix)}:normalize=0:duration=first,atrim=0:{T:.6f}" + (",alimiter=limit=0.97:level=false" if limit else "") + "[a]"
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", fc, "-map", "[a]",
                     "-c:a", "pcm_s24le", "-ar", "48000", str(out_wav)], check=True)
     for x in sounds:

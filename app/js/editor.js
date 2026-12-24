@@ -184,7 +184,7 @@ export async function openEditor(P, onExit) {
     tool("color", "color", "Цвет", () => { colorScope = 0; openPanel("color"); }));
   const clipBar = h("nav.tools.clipbar", { hidden: true },
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
-    tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("cvol", "sound", "Громкость", () => openPanel("cvol")),
+    tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("cvol", "sound", "Громкость", () => openPanel("cvol")), tool("extract", "sound", "Звук отдельно", extractAudio),
     tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
     tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("baked", "magic", "Кусок", () => openPanel("baked")), tool("c-dup", "copy", "Копия", duplicate));
   // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
@@ -1172,10 +1172,15 @@ export async function openEditor(P, onExit) {
   const sndEls = new Map();
   // форма волны звука на дорожке (как в CapCut Pro): один раз на файл, картинкой во всю длину звука
   const waves = new Map();
+  // источник звука: файл звука (audio) или видео (media — «Звук отдельно»: звук клипа своим отрезком); rate — скорость клипа
+  const sndKey = (x) => x.audio || "m:" + x.media;
+  const sndDur = (x) => (x.media ? P.media[x.media]?.dur : P.audios[x.audio]?.dur) || 0;
+  const sndRate = (x) => x.rate || 1;
+  const sndUrl = async (x) => (x.media ? mediaUrl(x.media) : (await audioUrl(x.audio)) || (await ensureAudio(x.audio, P.audios[x.audio])));
   async function waveOf(key) {
     if (waves.has(key)) return; waves.set(key, 1);
     try {
-      const url = (await audioUrl(key)) || (await ensureAudio(key, P.audios[key])); if (!url) throw 0;
+      const url = key.startsWith("m:") ? await mediaUrl(key.slice(2)) : (await audioUrl(key)) || (await ensureAudio(key, P.audios[key])); if (!url) throw 0;
       const buf = await (await fetch(url)).arrayBuffer(), AC = window.AudioContext || window.webkitAudioContext, ac = new AC();
       const ab = await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); }); ac.close?.();
       const d = ab.getChannelData(0), N = 1200, step = Math.max(1, Math.floor(d.length / N)), cv = document.createElement("canvas"); cv.width = N; cv.height = 48;
@@ -1188,9 +1193,10 @@ export async function openEditor(P, onExit) {
     if (sndEls.has(x.id)) return;
     const r = { el: null, ok: false }; sndEls.set(x.id, r);
     try {
-      const url = (await audioUrl(x.audio)) || (await ensureAudio(x.audio, P.audios[x.audio]));
+      const url = await sndUrl(x);
       if (!url) throw 0;
       const a = new Audio(); a.preload = "auto"; a.src = url; r.el = a;
+      if (x.pitch === "natural") a.preservesPitch = a.webkitPreservesPitch = false;   // «как плёнка»: быстрее — выше
       a.addEventListener("loadedmetadata", () => { r.ok = true; syncSnd(); });
     } catch { sndEls.delete(x.id); }
   }
@@ -1210,7 +1216,7 @@ export async function openEditor(P, onExit) {
     return spVal;
   }
   function sndGain(x) {
-    let g = x.mute || trk("sn").mute ? 0 : sndVol(x);
+    let g = x.mute || trk("sn").mute ? 0 : sndVol(x) * (x.asVoice ? P.volume : 1);   // «как голос» — с общей громкостью голоса и видео
     const fi = x.fadeIn || 0, fo = x.fadeOut || 0;
     if (fi > 0) g *= clamp((t - x.start) / fi, 0, 1);
     if (fo > 0) g *= clamp((x.end - t) / fo, 0, 1);
@@ -1221,7 +1227,8 @@ export async function openEditor(P, onExit) {
   function syncSnd() {
     for (const x of P.sounds) {
       const r = sndEls.get(x.id); if (!r || !r.ok) continue;
-      const a = r.el, on = t >= x.start && t < x.end, want = (x.from || 0) + (t - x.start);
+      const a = r.el, on = t >= x.start && t < x.end, want = (x.from || 0) + (t - x.start) * sndRate(x);
+      if (a.playbackRate !== sndRate(x)) a.playbackRate = sndRate(x);
       if (!on || !playing) { if (!a.paused) a.pause(); if (on && Math.abs(a.currentTime - want) > 0.05) a.currentTime = want; continue; }
       a.volume = sndGain(x);
       if (a.paused) { a.currentTime = want; a.play().catch(() => {}); } else if (Math.abs(a.currentTime - want) > 0.25) a.currentTime = want;
@@ -1268,16 +1275,42 @@ export async function openEditor(P, onExit) {
     if (panel !== "sound") { panel = "sound"; requestAnimationFrame(fit); }
     layoutSnds(); renderPanel(); syncBar(); save();
   }
+  // «Звук отдельно» (как «Извлечь звук» в CapCut): звук клипа — свой отрезок на дорожке звуков (тот же кусок исходника,
+  // та же скорость), клип — без звука. Дальше звук живёт сам: сдвиг, обрезка, разрезать, громкость, ключи, удалить.
+  function extractAudio() {
+    const c = target(); if (!c) return toast("Выберите клип");
+    if (c.curve || c.reverse || c.freeze != null) return toast("Звук клипа с кривой скорости, обратным ходом или стоп-кадром не отделить: уберите их в «Скорости»", 5000);
+    if (c.mute || c.pitch === "mute") return toast("У клипа выключен звук — отделять нечего", 3000);
+    const i = P.clips.indexOf(c), s0 = startOf(i);
+    begin(); pause();
+    const x = { id: uid(), media: c.media, from: c.in, start: s0, end: Math.min(total(), s0 + len(c)), volume: c.volume ?? 1, fadeIn: c.fadeIn || 0, fadeOut: c.fadeOut || 0, asVoice: true,
+      ...((c.speed || 1) !== 1 ? { rate: c.speed } : {}), ...(c.pitch === "natural" ? { pitch: "natural" } : {}) };
+    x.layer = freeSndLayer(x.start, x.end); c.mute = true;
+    clearObjSel("sound"); objView = "s-vol"; P.sounds.push(x); sndSel = x.id; loadSnd(x);
+    if (panel !== "sound") { panel = "sound"; requestAnimationFrame(fit); }
+    setVolume(); layout(); layoutSnds(); renderPanel(); syncBar(); save();
+    toast("Звук отделён: он на дорожке звуков, клип — без звука", 3000);
+  }
+  // разрезать выбранный звук в месте линии: две части того же файла (ключи громкости делятся, затухания — по краям)
+  function splitSound() {
+    const x = P.sounds.find((y) => y.id === sndSel);
+    if (!x || t <= x.start + 0.05 || t >= x.end - 0.05) return toast("Поставьте линию на звук, где разрезать");
+    begin(); pause();
+    const cut = t - x.start, b = { ...x, id: uid(), start: t, from: (x.from || 0) + cut * sndRate(x), fadeIn: 0 };
+    if (x.keys?.length) { b.keys = x.keys.filter((k) => k.t >= cut).map((k) => ({ ...k, t: k.t - cut })); x.keys = x.keys.filter((k) => k.t <= cut); if (!b.keys.length) delete b.keys; if (!x.keys.length) delete x.keys; }
+    x.end = t; x.fadeOut = 0;
+    P.sounds.push(b); sndSel = b.id; loadSnd(b); layoutSnds(); renderPanel(); save();
+  }
   function removeSound() { begin(); const r = sndEls.get(sndSel); if (r && r.el) { r.el.pause(); r.el.src = ""; } sndEls.delete(sndSel); P.sounds = P.sounds.filter((x) => x.id !== sndSel); sndSel = null; layoutSnds(); renderPanel(); syncBar(); save(); }
-  const sndName = (x) => P.audios[x.audio]?.name || "Звук";
+  const sndName = (x) => (x.media ? "Звук · " + (P.media[x.media]?.name || "клип") : P.audios[x.audio]?.name || "Звук");
   function layoutSnds() {
     sndRow.style.width = total() * pps + "px"; sndRow.hidden = !P.sounds.length;
     const n = Math.max(0, ...P.sounds.map((x) => (x.layer | 0) + 1));
     sndRow.replaceChildren(...Array.from({ length: n }, (_, k) => h("div.orow", {}, P.sounds.filter((x) => (x.layer | 0) === k).map((x) => {
       const len = x.end - x.start, fi = Math.min(len, x.fadeIn || 0), fo = Math.min(len, x.fadeOut || 0);
-      const wv = waves.get(x.audio), dur = P.audios[x.audio]?.dur || 0; if (!wv) waveOf(x.audio);
+      const wv = waves.get(sndKey(x)), dur = sndDur(x) / sndRate(x); if (!wv) waveOf(sndKey(x));
       return h("div.sn" + (x.id === sndSel ? ".sel" : "") + (x.duck ? ".duck" : ""), { "data-id": x.id, style: { left: x.start * pps + "px", width: Math.max(8, len * pps - 2) + "px",
-        ...(wv && wv !== 1 && dur ? { backgroundImage: `url(${wv})`, backgroundSize: `${dur * pps}px 100%`, backgroundPosition: `${-(x.from || 0) * pps}px 0`, backgroundRepeat: "no-repeat" } : {}) } },
+        ...(wv && wv !== 1 && dur ? { backgroundImage: `url(${wv})`, backgroundSize: `${dur * pps}px 100%`, backgroundPosition: `${-(x.from || 0) / sndRate(x) * pps}px 0`, backgroundRepeat: "no-repeat" } : {}) } },
         fi > 0 ? h("i.fin", { style: { width: fi * pps + "px" } }) : null, fo > 0 ? h("i.fout", { style: { width: fo * pps + "px" } }) : null,
         h("span", {}, icon("sound", 12), sndName(x) + (x.volume != null && x.volume !== 1 ? ` · ${Math.round(x.volume * 100)} %` : "")),
         h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }), ...(x.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })));
@@ -1301,11 +1334,11 @@ export async function openEditor(P, onExit) {
   });
   sndRow.addEventListener("pointermove", (e) => {
     const g = sdragS; if (!g || e.pointerId !== g.id) return;
-    const x = g.x, d = snapD(x, g.side, g.s0, g.e0, (e.clientX - g.px) / pps, e), tot = total(), len = g.e0 - g.s0, dur = P.audios[x.audio]?.dur || 1e9;
+    const x = g.x, d = snapD(x, g.side, g.s0, g.e0, (e.clientX - g.px) / pps, e), tot = total(), len = g.e0 - g.s0, r = sndRate(x), dur = sndDur(x) || 1e9;
     if (!g.moved && lockedT("sn")) return;
     if (!g.moved) { if (Math.abs(e.clientX - g.px) < 4) return; g.moved = true; begin(); try { sndRow.setPointerCapture(e.pointerId); } catch {} }
-    if (g.side === "l") { x.start = clamp(g.s0 + d, Math.max(0, g.s0 - g.f0), x.end - 0.1); x.from = g.f0 + (x.start - g.s0); }
-    else if (g.side === "r") x.end = clamp(g.e0 + d, x.start + 0.1, Math.min(tot, x.start + dur - (x.from || 0)));
+    if (g.side === "l") { x.start = clamp(g.s0 + d, Math.max(0, g.s0 - g.f0 / r), x.end - 0.1); x.from = g.f0 + (x.start - g.s0) * r; }
+    else if (g.side === "r") x.end = clamp(g.e0 + d, x.start + 0.1, Math.min(tot, x.start + (dur - (x.from || 0)) / r));
     else { x.start = clamp(g.s0 + d, 0, Math.max(0, tot - len)); x.end = x.start + len; }
     g.el.style.left = x.start * pps + "px"; g.el.style.width = Math.max(8, (x.end - x.start) * pps - 2) + "px";
   });
@@ -2141,7 +2174,7 @@ export async function openEditor(P, onExit) {
     requestAnimationFrame(frame);
     return box;
   }
-  function pickOverlay() { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES }); }
+  function pickOverlay() { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES, onClip: (rec) => addClips([rec]) }); }
   // «Копия» выбранного текста, наложения, звука, облака, эффекта: встаёт сразу после него (или на свободный ряд)
   function copyObj() {
     if (/^(scene|title)$/.test(objKind()) && scSel) {
@@ -2265,6 +2298,7 @@ export async function openEditor(P, onExit) {
     toast("Стоп-кадр 1 с — тяните край клипа, чтобы изменить длину");
   }
   function split() {
+    if (objKind() === "sound") return splitSound();
     const loc = locate(t);
     if (!loc || loc.local < MIN_LEN || len(loc.clip) - loc.local < MIN_LEN) return toast("Поставьте линию туда, где нужно разрезать");
     begin(); pause();
@@ -2314,7 +2348,7 @@ export async function openEditor(P, onExit) {
     if (P.clips.length === recs.length) { pps = clamp((scroll.clientWidth * 0.8) / Math.max(1, total()), 3, 240); panel = "quick"; renderPanel(); requestAnimationFrame(fit); }
     layout(); save();
   }
-  function addMedia() { pause(); openLibrary({ onPick: addClips }); }
+  function addMedia() { pause(); openLibrary({ onPick: addClips, foot: { onOverlay: addOverlayVideo, onImage: addOverlayImage } }); }
   // «Заменить»: другое видео на месте выбранного клипа — длина, скорость, цвет, кадр, ключи, переход остаются (как в CapCut)
   function replaceClip() {
     const c = P.clips.find((x) => x.id === sel); if (!c) return toast("Выберите клип");
@@ -2680,6 +2714,7 @@ export async function openEditor(P, onExit) {
           slider("Плавное затухание", () => c.fadeOut || 0, (v) => { if (v > 0) c.fadeOut = v; else delete c.fadeOut; setVolume(); }, { min: 0, max: Math.min(5, len(c) / 2), step: 0.1, def: 0, show: (v) => (v ? v.toFixed(1).replace(".", ",") + " с" : "нет") })),
         h("button.check" + (c.mute ? ".on" : ""), { onclick: () => { begin(); c.mute = !c.mute; if (!c.mute) delete c.mute; setVolume(); renderPanel(); save(); } }, h("i", {}, c.mute ? icon("check", 14) : null), "Без звука"),
         h("button.btn.wide", { onclick: () => { begin(); for (const x of P.clips) { if (c.mute) x.mute = true; else delete x.mute; if ((c.volume ?? 1) !== 1) x.volume = c.volume; else delete x.volume; } setVolume(); layout(); save(); toast("Так же — у всех клипов"); } }, "Так же у всех клипов"),
+        h("button.btn.wide", { "data-extract": "1", onclick: extractAudio }, "Звук отдельно — своим отрезком"),
         h("p.hint", {}, "Только этот клип. Громче 100 % слышно в готовом видео. Общая громкость видео, музыка и голос — во вкладке «Звук»."));
     } else if (panel === "transition") {
       const i = P.clips.findIndex((c) => c.id === trSel), c = P.clips[i];
@@ -2784,7 +2819,7 @@ export async function openEditor(P, onExit) {
       side.replaceChildren(head("Готовый кусок"), ...bakedPanel());
     } else if (panel === "overlay") {
       const o = P.overlays.find((x) => x.id === ovSel);
-      const add = h("button.btn.primary.wide", { onclick: () => { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES }); } }, icon("plus", 18), "Добавить наложение здесь");
+      const add = h("button.btn.primary.wide", { onclick: () => { pause(); openOverlayPicker({ onImage: addOverlayImage, onVideo: addOverlayVideo, onShape: addShape, shapes: SHAPES, onClip: (rec) => addClips([rec]) }); } }, icon("plus", 18), "Добавить наложение здесь");
       if (!o) return side.replaceChildren(head("Наложение"),
         h("p.hint", {}, "Фото, стикер или видео поверх основного видео — например, картинка-в-картинке, логотип, скриншот. Каждое наложение живёт на своей дорожке: его можно двигать по времени, тянуть за края, поднимать выше других."),
         add, h("div.sl-top", {}, "Линии и стрелки"), h("div.seg.shapes", {}, SHAPES.map(([k, n]) => h("button", { "data-shape": k, onclick: () => addShape(k) }, n))),
@@ -2900,6 +2935,7 @@ export async function openEditor(P, onExit) {
           curveRow(objKeyAt(x, t - x.start), x.keys),
           xsl("Плавное начало", "fadeIn", 0, Math.min(8, x.end - x.start), 0, sec), xsl("Плавный конец", "fadeOut", 0, Math.min(8, x.end - x.start), 0, sec),
           h("button.check" + (x.duck ? ".on" : ""), { onclick: () => ch(() => { x.duck = !x.duck; }) }, h("i", {}, x.duck ? icon("check", 14) : null), "Приглушать, когда говорят"),
+          h("button.check" + (x.asVoice ? ".on" : ""), { "data-asvoice": "1", onclick: () => ch(() => { if (x.asVoice) delete x.asVoice; else x.asVoice = true; }) }, h("i", {}, x.asVoice ? icon("check", 14) : null), "Обработка как у голоса"),
           x.duck ? slider("Тише под голосом", () => x.duckDb ?? DUCK.db, (v) => { x.duckDb = Math.round(v); syncSnd(); }, { min: -30, max: 0, step: 1, def: DUCK.db, show: (v) => Math.round(v) + " дБ" }) : null,
           h("div.sl-top.strong", {}, "Весь ролик")] : [];
       side.replaceChildren(head(x ? "Звук · " + sndName(x) : "Звук"), ...own,

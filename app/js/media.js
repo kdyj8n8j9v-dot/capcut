@@ -406,3 +406,83 @@ export async function requestPerson(key, name, ranges, onReady) {
   if (pm) jobDone("person", key, { req });
   return pm;
 }
+
+// ——— футажи: видео и картинки из любых папок MEGA (подборки владельца). Сборщику видео нужно в «Исходниках»:
+// копия делается на сервере MEGA (без скачивания и загрузки), имя то же. Небольшой файл, который устройство умеет
+// показать, сам становится копией для превью (сразу, без сборщика); иначе — обычная подготовка копии сборщиком.
+export const FOOT_VIDEO = VIDEO;
+export const FOOT_IMG = /\.(png|jpe?g|webp|gif)$/i;
+const FOOT_SMALL = 300e6;
+export async function footFolder(path) {
+  const all = (await cloud.browse(path)) || [];
+  return { dirs: all.filter((f) => f.dir && !f.name.startsWith(".")).sort((a, b) => a.name.localeCompare(b.name, "ru")),
+    files: all.filter((f) => !f.dir && (VIDEO.test(f.name) || FOOT_IMG.test(f.name))).map((f) => ({ ...f, path })).sort((a, b) => a.name.localeCompare(b.name, "ru")) };
+}
+export async function footFind(path) {
+  return (await cloud.find(path, /\.(mov|mp4|m4v|mxf|png|jpe?g|webp|gif)$/i)).filter((f) => !f.path.split("/").some((p) => p.startsWith(".")));
+}
+// миниатюра: из MEGA (кэш на устройстве) или null
+const thumbs = new Map();
+export async function footThumb(f) {
+  const id = f.path + "/" + f.name;
+  if (thumbs.has(id)) return thumbs.get(id);
+  const p = (async () => {
+    let b = await db.get("blobs", "th:" + id).catch(() => null);
+    if (!b && f.th !== undefined) { b = await cloud.thumb(f.path, f.name, 0).catch(() => null); if (b) await db.put("blobs", b, "th:" + id).catch(() => {}); }
+    if (!b && FOOT_IMG.test(f.name) && f.size < 8e6) b = await cloud.download(f.path, f.name).catch(() => null);   // картинка — сама себе миниатюра
+    return b ? URL.createObjectURL(b) : null;
+  })();
+  thumbs.set(id, p); return p;
+}
+// посмотреть футаж до вставки: небольшой — скачать (он же потом станет копией для превью)
+const footBlobs = new Map();
+export async function footBlob(f) {
+  const id = f.path + "/" + f.name;
+  if (footBlobs.has(id)) return footBlobs.get(id);
+  if (f.size > FOOT_SMALL) return null;
+  const key = await nameKey(f.name);
+  setBusy(key, "Скачиваю", 0);
+  try { const b = await cloud.download(f.path, f.name, (p) => setBusy(key, "Скачиваю", p)); footBlobs.set(id, b); return b; }
+  finally { setBusy(key, null); }
+}
+// взять видео-футаж в монтаж: запись медиа с длиной и размером (как из «Моих видео»)
+export async function takeFootage(f) {
+  const key = await nameKey(f.name);
+  if (await mediaUrl(key)) { const rec = await db.get("media", key); if (rec && rec.dur) return rec; }
+  const there = ((await cloud.list(PATHS.in)) || []).find((x) => !x.dir && x.name === f.name);
+  if (there && there.size !== f.size) throw new Error(`В «Исходниках» уже есть другой файл «${f.name}». Переименуйте футаж в MEGA.`);
+  if (!there) { setBusy(key, "Копирую в «Исходники»"); try { await cloud.copy(f.path, f.name, PATHS.in); } finally { setBusy(key, null); } }
+  const m = { key, name: f.name, size: f.size, ts: Math.floor(Date.now() / 1000), foot: f.path };
+  const blob = await footBlob(f).catch(() => null);
+  if (blob) {
+    const u = URL.createObjectURL(blob); let info = null;
+    try { info = await probe(u); } catch {} finally { URL.revokeObjectURL(u); }
+    if (info) { await db.put("blobs", blob, key); urls.delete(key); emit(); return saveMeta({ ...m, ...info }); }
+  }
+  if (!github.has()) throw new Error("Футаж большой или в формате, который устройство не показывает: копию подготовит сборщик — нужен токен GitHub в «Настройках»");
+  return ensure({ ...m, inCloud: true, proxy: false });
+}
+// картинка-футаж → наложение (как картинка из «Для монтажа ПАК»)
+export async function takeFootImage(f) {
+  const full = f.path + "/" + f.name, key = await nameKey(full);
+  let blob = await db.get("blobs", "img:" + key);
+  if (!blob) { blob = await cloud.download(f.path, f.name); await db.put("blobs", blob, "img:" + key); }
+  // сборщик берёт картинки только из «Для монтажа ПАК» и «.studio/media»: из другой папки — копия на сервере MEGA
+  let path = full;
+  if (!full.startsWith(PATHS.pack + "/")) { await cloud.copy(f.path, f.name, PATHS.media); path = PATHS.media + "/" + f.name; }
+  return { key, name: f.name, ...(await imgSize(blob)), path };
+}
+
+// ——— встроенные звуки (app/sfx, свой синтез scripts/sfx.py — свободно): при вставке копия уходит в MEGA «.studio/media»,
+// как звук с устройства (сборщик берёт звуки только из MEGA); одна копия на файл — повторно не загружается
+let sfxList = null;
+export async function builtinSounds() { return (sfxList ||= fetch("sfx/list.json").then((r) => r.json()).catch(() => [])); }
+export async function addBuiltinAudio(f) {
+  if (!cloud.signedIn()) throw new Error("Сначала войдите в MEGA в «Настройках»: звук нужен сборщику");
+  const key = await nameKey("sfx:" + f.file), name = "sfx-" + f.file, path = PATHS.media + "/" + name;
+  let blob = await db.get("blobs", "aud:" + key);
+  if (!blob) { blob = await (await fetch("sfx/" + f.file)).blob(); await db.put("blobs", blob, "aud:" + key); }
+  const there = ((await cloud.list(PATHS.media)) || []).some((x) => x.name === name && x.size === blob.size);
+  if (!there) { setBusy(key, "Загружаю в MEGA", 0); cloud.upload(PATHS.media, name, blob, (p) => setBusy(key, "Загружаю в MEGA", p)).catch(() => {}).finally(() => setBusy(key, null)); }
+  return { key, name: f.name, dur: f.dur || (await audDur(blob)), path };
+}

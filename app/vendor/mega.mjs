@@ -14494,6 +14494,7 @@ var File = class _File extends import_events2.EventEmitter {
     this.type = opt.t;
     this.directory = !!opt.t;
     this.owner = opt.u;
+    this.fa = opt.fa || null;   // studio: атрибуты файла (миниатюра, превью) — app/js/megathumb.mjs
     this.name = null;
     if (this.directory && !this.children) this.children = [];
     if (!aes || !opt.k) return;

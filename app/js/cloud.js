@@ -83,10 +83,30 @@ const real = {
     if (!f) return null;
     return (f.children || []).map((c) => Object.defineProperty({ name: norm(c.name), size: c.size || 0, ts: c.timestamp || 0, dir: !!c.directory }, "_n", { value: c }));
   },
+  // папка для обзора (футажи): подпапки и файлы; th — хеш миниатюры MEGA (у файлов, загруженных приложениями MEGA)
+  async browse(path) {
+    const f = await this.folder(path);
+    if (!f) return null;
+    const { attrHash } = await import("./megathumb.mjs");
+    return (f.children || []).map((c) => Object.defineProperty({ name: norm(c.name), size: c.size || 0, ts: c.timestamp || 0, dir: !!c.directory,
+      ...(c.fa && attrHash(c.fa, 0) ? { th: attrHash(c.fa, 0) } : {}) }, "_n", { value: c }));
+  },
+  // миниатюра (type 0) или превью (1) файла — Blob JPEG или null
+  async thumb(path, name, type = 0) {
+    const n = await this.node(path, name); if (!n || !n.fa) return null;
+    return (await import("./megathumb.mjs")).fetchAttr(await this.open(), n, type);
+  },
+  // копия файла в другую папку на сервере MEGA (без скачивания): тот же файл, то же имя
+  async copy(path, name, to) {
+    const n = await this.node(path, name); if (!n) throw new Error("В MEGA нет файла: " + name);
+    const dst = await this.folder(to, true);
+    try { await n.copyTo(dst); } catch (e) { throw new Error(explain(e)); }
+    await this.update().catch(() => {});
+  },
   // все файлы папки и её подпапок, подходящие под образец: [{ name, path, size }] (path — папка файла)
   async find(path, re) {
-    const root = await this.folder(path), out = [];
-    const walk = (f, p) => { for (const c of f.children || []) { if (c.directory) walk(c, p + "/" + norm(c.name)); else if (re.test(c.name || "")) out.push({ name: norm(c.name), path: p, size: c.size || 0 }); } };
+    const root = await this.folder(path), out = [], { attrHash } = await import("./megathumb.mjs");
+    const walk = (f, p) => { for (const c of f.children || []) { if (c.directory) walk(c, p + "/" + norm(c.name)); else if (re.test(c.name || "")) out.push({ name: norm(c.name), path: p, size: c.size || 0, ...(c.fa && attrHash(c.fa, 0) ? { th: attrHash(c.fa, 0) } : {}) }); } };
     if (root) walk(root, path);
     return out;
   },

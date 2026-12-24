@@ -745,6 +745,16 @@ async function run(label, viewport, scale) {
   ok(await ed(() => { const r = [...window.__ed.sndEls.values()][0]; return r && r.ok && !r.el.paused && r.el.currentTime > 0.15; }), "музыка играет вместе с видео в превью");
   await page.click(".play"); await page.waitForTimeout(150);
   ok(await ed(() => [...window.__ed.sndEls.values()][0].el.paused), "и останавливается вместе с ним");
+  // «Звук отдельно»: звук клипа — своим отрезком на дорожке звуков, клип без звука; сдвиг, разрезать, удалить кусок
+  await ed(() => window.__ed.seek(0.3)); await page.locator(".clip").first().click(); await page.click('[data-tool="extract"]');
+  const ex = await ed(() => { const P = window.__ed.P, x = P.sounds.find((y) => y.media); return x && { x, mute: P.clips[0].mute, job: window.__ed.job().sounds.find((y) => y.media) }; });
+  ok(ex && ex.mute && ex.x.media === (await ed(() => window.__ed.P.clips[0].media)) && ex.x.asVoice && ex.job && !ex.job.path, "звук отдельно: свой отрезок, клип без звука, в задании — media");
+  await ed(() => window.__ed.seek(window.__ed.P.sounds.find((y) => y.media).start + 0.8)); await page.click('[data-tool="split"]');
+  ok(await ed(() => window.__ed.P.sounds.filter((y) => y.media).length === 2 && Math.abs(window.__ed.P.sounds.filter((y) => y.media)[1].from - window.__ed.P.sounds.filter((y) => y.media)[0].from - 0.8) < 0.01), "звук разрезается в месте линии");
+  await page.click('[data-tool="delete"]');
+  ok(await ed(() => window.__ed.P.sounds.filter((y) => y.media).length === 1), "кусок звука удаляется");
+  await page.click('[data-tool="undo"]'); await page.click('[data-tool="undo"]'); await page.click('[data-tool="undo"]');
+  ok(await ed(() => !window.__ed.P.sounds.some((y) => y.media) && !window.__ed.P.clips[0].mute), "отмена возвращает звук в клип");
   await page.click(".panel >> text=Улучшить голос");
   ok(await ed(() => window.__ed.P.voice.denoise > 0 && window.__ed.P.voice.lufs === -14), "«Улучшить голос» одной кнопкой");
   await page.click(".panel >> text=Тонкая настройка"); await page.locator('input[aria-label="Убрать шум (фон, вентилятор)"]').fill("0.7");

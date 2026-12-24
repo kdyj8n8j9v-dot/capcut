@@ -12,7 +12,10 @@
     const cv = document.createElement("canvas"); cv.width = 300; cv.height = 200; const g = cv.getContext("2d");
     g.fillStyle = "#ff2d55"; g.beginPath(); g.ellipse(150, 100, 140, 90, 0, 0, 7); g.fill();
     files["Для монтажа ПАК/Стикеры/Звезда.png"] = await new Promise((r) => cv.toBlob(r, "image/png"));
-    files["Для монтажа ПАК/Музыка/Спокойная.webm"] = b;   // любой файл со звуком подходит для проверки
+    files["Для монтажа ПАК/Музыка/Спокойная.webm"] = b;
+    files["Для монтажа ПАК/Футажи/Огонь/Искры.mp4"] = b;   // футажи по папкам (видео читается по содержимому)
+    files["Для монтажа ПАК/Футажи/Дым.mov"] = b;
+    files["Для монтажа ПАК/Футажи/Огонь/Пламя.mp4"] = b;   // любой файл со звуком подходит для проверки
     files["Для монтажа ПАК/Шрифты/Мой шрифт.ttf"] = await fetch("/app/fonts/Caveat_700Bold.ttf").then((r) => r.blob());
     files["Для монтажа ПАК/Шрифты/Титры/Второй.otf"] = await fetch("/app/fonts/Oswald_600SemiBold.ttf").then((r) => r.blob());
     files["10 бит/.studio/lib/Плашка чата.json"] = new Blob([JSON.stringify({ v: 1, name: "Плашка чата", group: "Библиотека", schema: [{ key: "t", label: "Текст", type: "text", set: [["tx", "text"]], def: "Из чата" }],
@@ -29,6 +32,23 @@
     async open() {}, async refresh() { await ready; }, async update() { await ready; },
     async list(path) { await ready; const p = path + "/"; return Object.keys(files).filter((k) => k.startsWith(p) && !k.slice(p.length).includes("/")).map((k) => ({ name: k.slice(p.length), size: files[k].size, ts: stamps[k] || 1, dir: false })); },
     async find(path, re) { await ready; return Object.keys(files).filter((k) => k.startsWith(path + "/") && re.test(k)).map((k) => ({ name: k.split("/").pop(), path: k.split("/").slice(0, -1).join("/"), size: files[k].size })); },
+    async browse(path) {
+      await ready; const p = path ? path + "/" : "", seen = new Set(), out = [];
+      for (const k of Object.keys(files)) {
+        if (!k.startsWith(p)) continue;
+        const rest = k.slice(p.length), i = rest.indexOf("/");
+        if (i < 0) out.push({ name: rest, size: files[k].size, ts: stamps[k] || 1, dir: false, ...(/Искры|Дым/.test(rest) ? { th: "th:" + k } : {}) });
+        else if (!seen.has(rest.slice(0, i))) { seen.add(rest.slice(0, i)); out.push({ name: rest.slice(0, i), size: 0, ts: 1, dir: true }); }
+      }
+      return out;
+    },
+    async thumb(path, name) {   // миниатюра MEGA: цветной квадрат с буквой
+      if (!/Искры|Дым/.test(name)) return null;
+      const c = document.createElement("canvas"); c.width = 120; c.height = 120; const g = c.getContext("2d");
+      g.fillStyle = name.includes("Дым") ? "#8e8e93" : "#ff9500"; g.fillRect(0, 0, 120, 120); g.fillStyle = "#fff"; g.font = "60px sans-serif"; g.fillText(name[0], 40, 80);
+      return new Promise((r) => c.toBlob(r, "image/jpeg"));
+    },
+    async copy(path, name, to) { await ready; const b = files[path + "/" + name]; if (!b) throw new Error("В MEGA нет файла: " + name); files[to + "/" + name] = b; stamps[to + "/" + name] = ++clock; log.push("copy " + path + "/" + name + " → " + to); },
     async download(path, name, onProgress) { await ready; const b = files[path + "/" + name]; if (!b) throw new Error("В MEGA нет файла: " + name); onProgress && onProgress(1); return b; },
     async upload(path, name, blob, onProgress) { onProgress && onProgress(0.5); await new Promise((r) => setTimeout(r, 300)); files[path + "/" + name] = blob; stamps[path + "/" + name] = ++clock; log.push("upload " + path + "/" + name); },
     async remove(path, name) { delete files[path + "/" + name]; },

@@ -9,6 +9,7 @@ bash tests/parity.sh || r=1   # превью = готовое видео
 NODE_PATH=$(npm root -g) node tests/mousetrim.mjs || r=1   # мышь: края объектов тянутся сразу
 python3 tests/slicetest.py 9 || r=1   # сборка по частям из кусков = из целых файлов
 python3 tests/ovaudiotest.py || r=1   # звук видео-наложений у сборщика
+python3 tests/extracttest.py || r=1   # «Звук отдельно» у сборщика
 python3 tests/loudtest.py || r=1   # громкость всего микса −14 LUFS, пик ≤ −1 dBTP
 python3 tests/ducktest.py || r=1   # приглушение музыки по словам
 python3 tests/dfntest.py || r=1   # шумодав DeepFilterNet (если программа есть)
@@ -23,4 +24,5 @@ NODE_PATH=$(npm root -g) node tests/sceneedit.mjs || r=1   # ручная пра
 node tests/scenelibtest.mjs || r=1   # встроенные приёмы графики
 node tests/migratetest.mjs || r=1   # перевод старого в сцену: старое = новое
 NODE_PATH=$(npm root -g) node tests/scenelibapp.mjs || r=1   # приёмы в приложении
+NODE_PATH=$(npm root -g) node tests/footage.mjs || r=1   # футажи и звуки из папок MEGA, встроенные звуки
 exit $r

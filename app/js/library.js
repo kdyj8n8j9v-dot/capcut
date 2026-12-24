@@ -4,9 +4,11 @@ import { h, icon, sheet, toast, fmtSize, fmtTime } from "./ui.js";
 import { cloud } from "./cloud.js";
 import { github } from "./github.js";
 import { ask } from "./ui.js";
-import { library, localLibrary, ensure, addFromDevice, onMedia, busyOf, removeMedia, forgetLocal, projectsUsing, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl } from "./media.js";
+import { library, localLibrary, ensure, addFromDevice, onMedia, busyOf, removeMedia, forgetLocal, projectsUsing, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl, FOOT_VIDEO, footFolder, footFind, footThumb, footBlob, takeFootage, takeFootImage, builtinSounds, addBuiltinAudio } from "./media.js";
+import { settings, nameKey } from "./store.js";
+import { PATHS } from "./cloud.js";
 
-export function openLibrary({ onPick, title, action }) {
+export function openLibrary({ onPick, title, action, foot }) {
   let items = null, picked = [];
   const pending = new Map();   // взятые из MEGA, пока скачиваются/готовятся (в списке — с ходом работы)
   const gone = new Set();      // только что убранные: не возвращаются в список, пока идёт удаление
@@ -15,6 +17,7 @@ export function openLibrary({ onPick, title, action }) {
   const body = h("div.lib", {},
     h("button.item.accent", { onclick: () => file.click() }, icon("device"), h("span.item-main", {}, h("b", {}, "С этого устройства"), h("small", {}, "«Фото» или «Файлы». Оригинал сам загрузится в MEGA.")), file),
     h("button.item.accent", { "data-from-mega": "1", onclick: () => openMegaPicker({ onPick: takeFromMega }) }, icon("film"), h("span.item-main", {}, h("b", {}, "Из MEGA · Исходники"), h("small", {}, "Видео, которые уже лежат в MEGA."))),
+    foot ? h("button.item.accent", { "data-footage": "1", onclick: () => { s.close(); openFootage({ onClip: (rec) => onPick([rec]), ...foot }); } }, icon("folder"), h("span.item-main", {}, h("b", {}, "Футажи · папки MEGA"), h("small", {}, "Подборки по папкам: миниатюры, поиск, ★. В ролик или наложением."))) : null,
     h("div.sec", {}, h("span", {}, "Мои видео"), h("span.sec-links", {}, h("button.link.danger-link", { "data-clean": "all", onclick: cleanAll }, "Очистить"))),
     list, h("div.lib-foot", {}, addBtn));
   const s = sheet(title || "Медиа", body, { wide: true, onclose: () => off() });
@@ -133,13 +136,14 @@ export function openMegaPicker({ onPick }) {
 }
 
 // Окно «Наложение»: что положить поверх основного видео.
-export function openOverlayPicker({ onImage, onVideo, onShape, shapes }) {
+export function openOverlayPicker({ onImage, onVideo, onShape, shapes, onClip }) {
   const file = h("input", { type: "file", accept: "image/*,video/*", hidden: true, onchange: fromDevice });
   const list = h("div.list");
   let items = null, error = null, q = "";
   const body = h("div.lib", {},
     h("button.item.accent", { onclick: () => file.click() }, icon("photo"), h("span.item-main", {}, h("b", {}, "Фото или видео с этого устройства"), h("small", {}, "Копия сама загрузится в MEGA — её возьмёт сборщик.")), file),
     h("button.item.accent", { onclick: () => { s.close(); openLibrary({ onPick: (recs) => recs.forEach(onVideo) }); } }, icon("film"), h("span.item-main", {}, h("b", {}, "Видео из MEGA"), h("small", {}, "Из папки «Исходники»."))),
+    h("button.item.accent", { "data-footage": "1", onclick: () => { s.close(); openFootage({ overlay: true, onClip: onClip || onVideo, onOverlay: onVideo, onImage }); } }, icon("folder"), h("span.item-main", {}, h("b", {}, "Футажи · папки MEGA"), h("small", {}, "Видео и картинки из любых папок: миниатюры, поиск, ★"))),
     onShape ? [h("div.sec", {}, h("span", {}, "Линии и стрелки")), h("div.seg.shapes", {}, (shapes || []).map(([k, n]) => h("button", { "data-shape": k, onclick: () => { s.close(); onShape(k); } }, n)))] : null,
     h("div.sec", {}, h("span", {}, "Для монтажа ПАК · картинки и стикеры"), h("button.link", { onclick: () => load(true) }, "Обновить")),
     list);
@@ -185,50 +189,68 @@ export function openOverlayPicker({ onImage, onVideo, onShape, shapes }) {
   load();
 }
 
-// Окно «Музыка и звуки»: с устройства или из «Для монтажа ПАК» (с прослушиванием перед добавлением).
+// Окно «Звуки» (как библиотека звуков CapCut): «Встроенные» (свои, синтез scripts/sfx.py — свободно), «Мои папки» —
+// «Для монтажа ПАК» по разделам-подпапкам (эффекты, переходы, музыка…), ★ избранное, недавние, поиск, прослушивание.
 export function openSoundPicker({ onSound }) {
   const file = h("input", { type: "file", accept: "audio/*,.mp3,.m4a,.wav,.aac", hidden: true, onchange: fromDevice });
-  const list = h("div.list");
-  let items = null, error = null, q = "", player = null, playing = null;
+  const fav = () => settings.get("sndFav") || [], recent = () => settings.get("sndRecent") || [];
+  const idOf = (f) => (f.file ? "sfx:" + f.file : f.path + "/" + f.name);
+  const groupOf = (f) => (f.file ? f.group : f.path.replace(/^Для монтажа ПАК\/?/, "").split("/")[0] || "Без раздела");
+  let tab = settings.get("sndTab") || "pack", group = null, items = null, builtin = null, error = null, q = "", player = null, playing = null;
+  const top = h("div"), list = h("div.list");
   const body = h("div.lib", {},
-    h("button.item.accent", { onclick: () => file.click() }, icon("sound"), h("span.item-main", {}, h("b", {}, "Музыка или звук с этого устройства"), h("small", {}, "Из «Файлов». Копия сама загрузится в MEGA — её возьмёт сборщик.")), file),
-    h("div.sec", {}, h("span", {}, "Для монтажа ПАК · музыка и звуки"), h("button.link", { onclick: () => load(true) }, "Обновить")),
-    list);
+    h("button.item.accent", { onclick: () => file.click() }, icon("sound"), h("span.item-main", {}, h("b", {}, "Музыка или звук с этого устройства"), h("small", {}, "Из «Файлов». Копия сама загрузится в MEGA."))),
+    file, top, list);
   const stop = () => { if (player) { player.pause(); player.src = ""; } playing = null; };
-  const s = sheet("Музыка и звуки", body, { wide: true, onclose: () => { stop(); off(); } });
+  const s = sheet("Звуки", body, { wide: true, onclose: () => { stop(); off(); } });
   const off = onMedia(render);
   async function load(refresh) {
     error = null; if (refresh) { items = null; render(); }
-    try { items = cloud.signedIn() ? await packAudio(refresh) : []; } catch (e) { error = e.message; items = []; }
+    try {
+      builtin ||= await builtinSounds();
+      if (tab === "pack" || tab === "fav" || tab === "recent") items = cloud.signedIn() ? await packAudio(refresh) : [];
+    } catch (e) { error = e.message; items ||= []; }
     render();
   }
-  function render() {
-    if (!cloud.signedIn()) return list.replaceChildren(h("p.muted.pad", {}, "Войдите в MEGA в «Настройках», чтобы видеть музыку и звуки из «Для монтажа ПАК»."));
-    if (!items) return list.replaceChildren(h("p.muted.pad", {}, "Ищу музыку и звуки…"));
-    if (error) return list.replaceChildren(h("p.muted.pad", {}, error));
-    if (!items.length) return list.replaceChildren(h("p.muted.pad", {}, "В «Для монтажа ПАК» не нашлось звуков (MP3, M4A, WAV)."));
-    const shown = items.filter((f) => !q || (f.path + "/" + f.name).toLowerCase().includes(q.toLowerCase()));
-    list.replaceChildren(items.length > 10 ? h("input.field", { placeholder: `Поиск среди ${items.length}`, value: q, oninput: (e) => { q = e.target.value; render(); list.querySelector("input").focus(); } }) : "",
-      ...shown.slice(0, 100).map((f) => {
-        const id = f.path + "/" + f.name;
-        return h("div.item.snd", {},
-          h("button.round.sm", { "aria-label": "Послушать", onclick: () => listen(f) }, icon(playing === id ? "pause" : "play", 16)),
-          h("button.item-main", { onclick: () => pick(f) }, h("b", {}, f.name), h("small", {}, (f.path.replace(/^Для монтажа ПАК\/?/, "") || "ПАК"))),
-          h("button.badge", { onclick: () => pick(f) }, "Добавить"));
-      }),
-      shown.length > 100 ? h("p.hint", {}, `Показаны первые 100 из ${shown.length}. Уточните поиск.`) : "");
+  function row(f) {
+    const id = idOf(f), starred = fav().some((x) => idOf(x) === id);
+    return h("div.item.snd", { "data-snd": f.name }, h("button.round.sm", { "aria-label": "Послушать", onclick: () => listen(f) }, icon(playing === id ? "pause" : "play", 16)),
+      h("button.item-main", { onclick: () => pick(f) }, h("b", {}, f.name.replace(/\.[^.]+$/, "")), h("small", {}, groupOf(f) + (f.dur ? " · " + (f.dur < 10 ? f.dur.toFixed(1).replace(".", ",") + " с" : fmtTime(f.dur)) : f.size ? " · " + fmtSize(f.size) : ""))),
+      h("button.round.sm" + (starred ? ".on" : ""), { "aria-label": starred ? "Из избранного" : "В избранное", "data-snd-star": "1", onclick: () => { settings.set("sndFav", starred ? fav().filter((x) => idOf(x) !== id) : [f, ...fav()]); render(); } }, icon("star", 16)),
+      h("button.badge", { onclick: () => pick(f) }, "Добавить"));
   }
+  function render() {
+    top.replaceChildren(h("div.seg", {}, [["pack", "ПАК"], ["sfx", "Встроенные"], ["fav", "★"], ["recent", "Недавние"]].map(([k, n]) =>
+      h("button" + (tab === k ? ".on" : ""), { "data-snd-tab": k, onclick: () => { tab = k; group = null; q = ""; settings.set("sndTab", k); load(); } }, n))));
+    if (tab === "pack" && !cloud.signedIn()) return list.replaceChildren(h("p.muted.pad", {}, "Войдите в MEGA в «Настройках», чтобы видеть музыку и звуки из «Для монтажа ПАК»."));
+    if (error) return list.replaceChildren(h("p.muted.pad", {}, error));
+    let all = tab === "sfx" ? builtin : tab === "pack" ? items : tab === "fav" ? fav() : recent();
+    if (!all) return list.replaceChildren(h("p.muted.pad", {}, "Ищу музыку и звуки…"));
+    const groups = [...new Set(all.map(groupOf))];
+    if ((tab === "pack" || tab === "sfx") && groups.length > 1) top.append(h("div.chips", {}, [null, ...groups].map((g) =>
+      h("button.chip" + (group === g ? ".on" : ""), { "data-snd-group": g || "", onclick: () => { group = g; render(); } }, g || "Все"))));
+    if (all.length > 8) top.append(h("input.field", { type: "search", placeholder: `Поиск среди ${all.length}`, value: q, oninput: (e) => { q = e.target.value; render(); const i = top.querySelector("input"); i.focus(); i.setSelectionRange(q.length, q.length); } }));
+    if (group) all = all.filter((f) => groupOf(f) === group);
+    if (q) all = all.filter((f) => (groupOf(f) + "/" + f.name).toLowerCase().includes(q.toLowerCase()));
+    if (!all.length) return list.replaceChildren(h("p.muted.pad", {}, tab === "fav" ? "Отметьте звуки ☆ — они будут здесь." : tab === "recent" ? "Здесь будут звуки, которые вы добавляли." : q ? "Ничего не нашлось." : "В «Для монтажа ПАК» не нашлось звуков (MP3, M4A, WAV)."));
+    list.replaceChildren(...all.slice(0, 150).map(row), all.length > 150 ? h("p.hint", {}, `Показаны первые 150 из ${all.length}. Уточните поиск или выберите раздел.`) : "");
+  }
+  const recOf = (f) => (f.file ? addBuiltinAudio(f) : addPackAudio(f));
   async function listen(f) {
-    const id = f.path + "/" + f.name;
+    const id = idOf(f);
     if (playing === id) { stop(); return render(); }
     try {
-      const rec = await addPackAudio(f);
-      stop(); player ||= new Audio(); player.src = await audioUrl(rec.key); player.play().catch(() => {}); playing = id; player.onended = () => { playing = null; render(); };
+      const rec = f.file ? null : await addPackAudio(f);
+      stop(); player ||= new Audio(); player.src = f.file ? "sfx/" + f.file : await audioUrl(rec.key); player.play().catch(() => {}); playing = id; player.onended = () => { playing = null; render(); };
     } catch (e) { toast(e.message, 5000); }
     render();
   }
   async function pick(f) {
-    try { const rec = await addPackAudio(f); s.close(); onSound(rec); } catch (e) { toast(e.message, 5000); }
+    try {
+      const rec = await recOf(f);
+      settings.set("sndRecent", [f, ...recent().filter((x) => idOf(x) !== idOf(f))].slice(0, 40));
+      s.close(); onSound(rec);
+    } catch (e) { toast(e.message, 5000); }
   }
   async function fromDevice() {
     const fs = [...file.files]; file.value = "";
@@ -239,6 +261,95 @@ export function openSoundPicker({ onSound }) {
         s.close(); onSound(rec);
       } catch (e) { toast(e.message, 5000); }
     }
+  }
+  load();
+}
+
+// Окно «Футажи»: подборки владельца в любых папках MEGA — папки и подпапки, миниатюры MEGA, поиск, ★ избранное, недавние.
+// Нажать на плитку — сверху предпросмотр и «В ролик» (клип на основную дорожку) / «Наложение» (видео поверх).
+export function openFootage({ onClip, onOverlay, onImage, overlay }) {
+  const fav = () => settings.get("footFav") || [], recent = () => settings.get("footRecent") || [];
+  const idOf = (f) => f.path + "/" + f.name;
+  let tab = "dirs", path = settings.get("footPath") || null, q = "", data = null, found = null, error = null, pick = null, gen = 0, box = null;
+  const top = h("div.foot-top"), list = h("div.foot-list");
+  const s = sheet("Футажи", h("div.lib.foot", {}, top, list), { wide: true, onclose: () => { off(); stopPv(); } });
+  const off = onMedia(() => { if (pick) renderPick(); });
+  let pv = null; const stopPv = () => { if (pv) { pv.pause(); pv.removeAttribute("src"); pv = null; } };
+  async function load() {
+    const g = ++gen; error = null; data = null; found = null; render();
+    if (!cloud.signedIn()) return render();
+    try {
+      if (tab === "dirs" && q.trim()) found = await footFind(path || PATHS.pack);
+      else if (tab === "dirs") data = path ? await footFolder(path) : { dirs: ((await cloud.browse("")) || []).filter((f) => f.dir && !f.name.startsWith(".")).sort((a, b) => (b.name === PATHS.pack) - (a.name === PATHS.pack) || a.name.localeCompare(b.name, "ru")), files: [] };
+    } catch (e) { error = e.message; }
+    if (g === gen) render();
+  }
+  const go = (p) => { path = p; q = ""; pick = null; box = null; stopPv(); settings.set("footPath", p); load(); };
+  function tile(f) {
+    const th = h("div.th", {}, icon(FOOT_VIDEO.test(f.name) ? "film" : "photo", 28));
+    footThumb(f).then((u) => { if (u) { th.style.backgroundImage = `url(${u})`; th.replaceChildren(); } });
+    return h("button.ft" + (pick && idOf(pick) === idOf(f) ? ".on" : ""), { "data-foot": f.name, onclick: () => { pick = f; box = null; stopPv(); render(); } }, th,
+      h("b", {}, f.name), h("small", {}, (f.size ? fmtSize(f.size) : "") + (tab !== "dirs" || q ? " · " + f.path.split("/").slice(-1)[0] : "")),
+      fav().some((x) => idOf(x) === idOf(f)) ? h("i.fstar", {}, icon("star", 14)) : null);
+  }
+  function render() {
+    top.replaceChildren(h("div.seg", {}, [["dirs", "Папки"], ["fav", "★ Избранное"], ["recent", "Недавние"]].map(([k, n]) =>
+      h("button" + (tab === k ? ".on" : ""), { "data-foot-tab": k, onclick: () => { tab = k; pick = null; box = null; stopPv(); load(); } }, n))));
+    if (tab === "dirs") {
+      const parts = (path || "").split("/").filter(Boolean);
+      top.append(h("div.foot-crumbs", {}, h("button", { onclick: () => go(null) }, "MEGA"), ...parts.flatMap((p, i) => ["›", i === parts.length - 1 ? h("b", {}, p) : h("button", { onclick: () => go(parts.slice(0, i + 1).join("/")) }, p)])),
+        h("input.field", { type: "search", placeholder: "Поиск в " + (path ? "этой папке и подпапках" : "«" + PATHS.pack + "»"), value: q, "data-foot-q": "1",
+          oninput: (e) => { q = e.target.value; clearTimeout(top._t); top._t = setTimeout(() => { load().then(() => { const i = top.querySelector("input"); if (i) { i.focus(); i.setSelectionRange(q.length, q.length); } }); }, 300); } }));
+    }
+    if (pick) top.append(renderPick());
+    if (!cloud.signedIn()) return list.replaceChildren(h("p.muted.pad", {}, "Войдите в MEGA в «Настройках» на главном экране."));
+    if (error) return list.replaceChildren(h("p.muted.pad", {}, error));
+    let dirs = [], files = [];
+    if (tab === "fav") files = fav(); else if (tab === "recent") files = recent();
+    else if (found) files = found.filter((f) => (f.path + "/" + f.name).toLowerCase().includes(q.trim().toLowerCase()));
+    else if (data) { dirs = data.dirs; files = data.files; }
+    else return list.replaceChildren(h("p.muted.pad", {}, "Загружаю…"));
+    if (!dirs.length && !files.length) return list.replaceChildren(h("p.muted.pad", {}, tab === "fav" ? "Отметьте футажи ★ — они будут здесь." : tab === "recent" ? "Здесь будут футажи, которые вы вставляли." : q ? "Ничего не нашлось." : "В этой папке нет видео и картинок."));
+    list.replaceChildren(h("div.foot-grid", {},
+      ...dirs.map((d) => h("button.ft.dir", { "data-foot-dir": d.name, onclick: () => go((path ? path + "/" : "") + d.name) }, h("div.th", {}, icon("folder", 34)), h("b", {}, d.name), h("small", {}, "папка"))),
+      ...files.slice(0, 300).map(tile)),
+      files.length > 300 ? h("p.hint", {}, `Показаны первые 300 из ${files.length}. Уточните поиск или откройте подпапку.`) : "");
+  }
+  function renderPick() {
+    const f = pick, video = FOOT_VIDEO.test(f.name), starred = fav().some((x) => idOf(x) === idOf(f));
+    box ||= h("div.foot-pick");
+    const b = busyNow(f);
+    const watch = video ? h("button.btn", { "data-foot-watch": "1", onclick: () => watchIt(f, box) }, icon("play", 16), f.size > 300e6 ? "Большой — только миниатюра" : "Посмотреть") : null;
+    if (video && f.size > 300e6) watch.disabled = true;
+    const keep = box.querySelector("video, img.pv");
+    box.replaceChildren(...[keep || h("img.pv", { alt: "" })].filter(Boolean),
+      h("b", {}, f.name), h("small.muted", {}, f.path + (f.size ? " · " + fmtSize(f.size) : "") + (b ? " · " + b : "")),
+      h("div.row", {}, watch,
+        video ? h("button.btn.primary", { "data-foot-clip": "1", onclick: () => take(f, "clip") }, icon("plus", 16), "В ролик") : null,
+        h("button.btn" + (overlay || !video ? ".primary" : ""), { "data-foot-ov": "1", onclick: () => take(f, "overlay") }, icon("layers", 16), "Наложение"),
+        h("button.btn", { "data-foot-star": "1", onclick: () => { settings.set("footFav", starred ? fav().filter((x) => idOf(x) !== idOf(f)) : [{ name: f.name, path: f.path, size: f.size, th: f.th }, ...fav()]); render(); } }, icon("star", 16), starred ? "Из избранного" : "В избранное")));
+    if (!keep) { const img = box.querySelector("img.pv"); footThumb(f).then((u) => { if (u) img.src = u; else img.remove(); });
+      cloud.thumb && f.th !== undefined && cloud.thumb(f.path, f.name, 1).then((bl) => { if (bl && img.isConnected) img.src = URL.createObjectURL(bl); }).catch(() => {}); }
+    return box;
+  }
+  const busyKeys = new Map();
+  function busyNow(f) { const k = busyKeys.get(idOf(f)); const b = k && busyOf(k); return b ? b.text + (b.p != null ? ` ${Math.round(b.p * 100)} %` : "…") : ""; }
+  async function watchIt(f, box) {
+    busyKeys.set(idOf(f), await nameKey(f.name)); renderPick();
+    try {
+      const blob = await footBlob(f); if (!blob || pick !== f) return;
+      stopPv(); pv = h("video.pv", { controls: true, playsinline: true, autoplay: true, src: URL.createObjectURL(blob) });
+      box.querySelector("img.pv, video")?.replaceWith(pv); renderPick();
+    } catch (e) { toast(e.message, 4000); }
+  }
+  async function take(f, how) {
+    const id = idOf(f); busyKeys.set(id, await nameKey(f.name)); renderPick();
+    try {
+      settings.set("footRecent", [{ name: f.name, path: f.path, size: f.size, th: f.th }, ...recent().filter((x) => idOf(x) !== id)].slice(0, 40));
+      if (!FOOT_VIDEO.test(f.name)) { const rec = await takeFootImage(f); s.close(); return onImage(rec); }
+      const rec = await takeFootage(f); if (!rec) return toast("Уже готовится — подождите", 2500);
+      s.close(); (how === "clip" ? onClip : onOverlay)(rec);
+    } catch (e) { toast(e.message, 6000); renderPick(); }
   }
   load();
 }
