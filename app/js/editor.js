@@ -20,6 +20,7 @@ import { openExport, buildJob } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
 import { favStar, favSort, easePicker, mine, favList, recentList, useRecent } from "./fav.js";
 import { askPilot, pilotKey, setPilotKey, PANELS, PROVIDERS, pilotProvider, setPilotProvider } from "./pilot.mjs";
+import { detectBeats } from "./beats.mjs";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
 import { openFast, Stream } from "./fastplay.mjs";
@@ -1111,6 +1112,7 @@ export async function openEditor(P, onExit) {
     const pts = [0, total(), t, ...(P.markers || []).map((m) => m.t)];
     P.clips.forEach((c, i) => pts.push(startOf(i), startOf(i) + len(c)));
     for (const l of [P.overlays, P.texts, P.sounds, P.effects, P.clouds, P.masks]) for (const o of l || []) if (o !== self) pts.push(o.start, o.end);
+    for (const x of P.sounds || []) if (x !== self) pts.push(...sndBeats(x));   // удары музыки («Ритм»)
     return pts;
   }
   function snapD(self, side, s0, e0, d, ev) {
@@ -1313,6 +1315,21 @@ export async function openEditor(P, onExit) {
     P.sounds.push(b); sndSel = b.id; loadSnd(b); layoutSnds(); renderPanel(); save();
   }
   function removeSound() { begin(); const r = sndEls.get(sndSel); if (r && r.el) { r.el.pause(); r.el.src = ""; } sndEls.delete(sndSel); P.sounds = P.sounds.filter((x) => x.id !== sndSel); sndSel = null; layoutSnds(); renderPanel(); syncBar(); save(); }
+  // «Ритм»: удары файла (P.audios[ключ].beats, секунды файла) → моменты ролика на отрезке этого звука
+  const sndBeats = (x) => (x.audio && P.audios[x.audio]?.beats || []).map((b) => x.start + (b - (x.from || 0)) / sndRate(x)).filter((v) => v >= x.start && v <= x.end);
+  async function markBeats(x) {
+    const a = P.audios[x.audio]; if (!a) return;
+    if (a.beats) { begin(); delete a.beats; delete a.bpm; layoutSnds(); renderPanel(); save(); return; }
+    toast("Слушаю ритм…", 1500);
+    try {
+      const url = await sndUrl(x), buf = await (await fetch(url)).arrayBuffer(), AC = window.AudioContext || window.webkitAudioContext, ac = new AC();
+      const ab = await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); }); ac.close?.();
+      const r = detectBeats(ab.getChannelData(0), ab.sampleRate);
+      if (!r.beats.length) return toast("Ритм не нашёлся — звук слишком короткий или без ударов", 4000);
+      begin(); a.beats = r.beats; a.bpm = r.bpm; layoutSnds(); renderPanel(); save();
+      toast(`Ритм ${r.bpm} уд/мин: удары отмечены — клипы и объекты к ним прилипают`, 3500);
+    } catch { toast("Не удалось послушать звук", 3000); }
+  }
   const sndName = (x) => (x.media ? "Звук · " + (P.media[x.media]?.name || "клип") : P.audios[x.audio]?.name || "Звук");
   function layoutSnds() {
     sndRow.style.width = total() * pps + "px"; sndRow.hidden = !P.sounds.length;
@@ -1324,7 +1341,8 @@ export async function openEditor(P, onExit) {
         ...(wv && wv !== 1 && dur ? { backgroundImage: `url(${wv})`, backgroundSize: `${dur * pps}px 100%`, backgroundPosition: `${-(x.from || 0) / sndRate(x) * pps}px 0`, backgroundRepeat: "no-repeat" } : {}) } },
         fi > 0 ? h("i.fin", { style: { width: fi * pps + "px" } }) : null, fo > 0 ? h("i.fout", { style: { width: fo * pps + "px" } }) : null,
         h("span", {}, icon("sound", 12), sndName(x) + (x.volume != null && x.volume !== 1 ? ` · ${Math.round(x.volume * 100)} %` : "")),
-        h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }), ...(x.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })));
+        h("i.g.l", { "data-side": "l" }), h("i.g.r", { "data-side": "r" }), ...(x.keys || []).map((k) => h("i.kf", { style: { left: k.t * pps + "px" } })),
+        ...sndBeats(x).map((b) => h("i.bt", { style: { left: (b - x.start) * pps + "px" } })));
     }))));
     autoTl(); reveal(sndRow.querySelector(".sn.sel"));
   }
@@ -2946,6 +2964,7 @@ export async function openEditor(P, onExit) {
           curveRow(objKeyAt(x, t - x.start), x.keys),
           xsl("Плавное начало", "fadeIn", 0, Math.min(8, x.end - x.start), 0, sec), xsl("Плавный конец", "fadeOut", 0, Math.min(8, x.end - x.start), 0, sec),
           h("button.check" + (x.duck ? ".on" : ""), { onclick: () => ch(() => { x.duck = !x.duck; }) }, h("i", {}, x.duck ? icon("check", 14) : null), "Приглушать, когда говорят"),
+          x.audio ? h("button.btn.wide" + (P.audios[x.audio]?.beats ? ".on" : ""), { "data-beats": "1", onclick: () => markBeats(x) }, P.audios[x.audio]?.beats ? `Ритм ${P.audios[x.audio].bpm || ""} уд/мин — убрать удары` : "Ритм: отметить удары") : null,
           h("button.check" + (x.asVoice ? ".on" : ""), { "data-asvoice": "1", onclick: () => ch(() => { if (x.asVoice) delete x.asVoice; else x.asVoice = true; }) }, h("i", {}, x.asVoice ? icon("check", 14) : null), "Обработка как у голоса"),
           x.duck ? slider("Тише под голосом", () => x.duckDb ?? DUCK.db, (v) => { x.duckDb = Math.round(v); syncSnd(); }, { min: -30, max: 0, step: 1, def: DUCK.db, show: (v) => Math.round(v) + " дБ" }) : null,
           h("div.sl-top.strong", {}, "Весь ролик")] : [];

@@ -560,3 +560,4 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 .chips { display: flex; gap: 6px; overflow-x: auto; margin: 4px 0 8px; scrollbar-width: none; } .chips .chip { flex: none; white-space: nowrap; }
 .chips .chip.on { background: var(--accent); color: #fff; }
 .item.snd .round.sm.on { color: #ffd60a; }
+.sn .bt { position: absolute; bottom: 2px; width: 4px; height: 4px; margin-left: -2px; border-radius: 2px; background: #ffd60a; pointer-events: none; }

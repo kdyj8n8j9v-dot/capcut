@@ -57,6 +57,13 @@ async function run(label, viewport, scale) {
   await page.waitForTimeout(500);
   const sj = await ed(() => { const P = window.__ed.P, x = P.sounds.find((y) => P.audios[y.audio]?.name === "Удар"); return x && { path: P.audios[x.audio].path, up: !!window.__fakeFiles[P.audios[x.audio].path], dur: P.audios[x.audio].dur }; });
   ok(sj && sj.up && sj.path.startsWith("10 бит/.studio/media/sfx-") && sj.dur > 1, "встроенный «Удар» на дорожке, копия в MEGA " + (sj && sj.path));
+  // «Ритм» у встроенного бита 120: удары отмечены, края объектов к ним прилипают
+  await page.click(".panel >> text=Добавить музыку или звук здесь");
+  await page.click('.lib [data-snd-tab="sfx"]'); await page.click('.lib [data-snd-group="Музыка"]'); await page.click('.lib [data-snd="Бит 120"] .badge');
+  await page.waitForTimeout(400); await page.click(".panel [data-beats]");
+  await page.waitForFunction(() => Object.values(window.__ed.P.audios).some((a) => a.beats), null, { timeout: 8000 }).catch(() => {});
+  const bt = await ed(() => { const a = Object.values(window.__ed.P.audios).find((a) => a.beats); return a && { bpm: a.bpm, n: a.beats.length, dots: document.querySelectorAll(".sn .bt").length }; });
+  ok(bt && bt.bpm === 120 && bt.dots > 5, "«Ритм»: удары бита отмечены на дорожке " + JSON.stringify(bt));
   await page.click(".panel >> text=Добавить музыку или звук здесь");
   await page.click('.lib [data-snd-tab="fav"]'); await page.waitForTimeout(100);
   ok(await page.locator('.lib [data-snd="Удар"]').count() === 1, "★ у звука — в «Избранном»");
