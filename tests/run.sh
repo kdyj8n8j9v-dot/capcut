@@ -17,6 +17,8 @@ python3 tests/voicetest.py || r=1   # голос под каждую запис�
 NODE_PATH=$(npm root -g) node tests/e2erender.mjs || r=1   # сквозная сборка: приложение → задание → render.py
 node tests/masktest.mjs || r=1   # маски у сборщика: кадр клипа, градиент, картинка
 node tests/beattest.mjs || r=1   # «Ритм»: удары музыки
+node tests/curvetest.mjs || r=1   # кривые и колёса цвета: превью = сборщик
+NODE_PATH=$(npm root -g) node tests/colorui.mjs || r=1   # колёса и кривые в приложении
 node tests/scenetest.mjs || r=1   # сцена: время от слов, клипов, меток
 node tests/easetest.mjs || r=1   # кривые сцены = GSAP
 node tests/scenedraw.mjs || r=1   # рисование сцены в node

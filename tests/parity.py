@@ -35,6 +35,10 @@ wb = cv2.warpAffine(src, Mb, (270, 480), flags=cv2.INTER_LINEAR | cv2.WARP_INVER
 for k, bg, lim in (("bgblur", {"kind": "blur", "a": 0.6}, 4), ("bgcolor", {"kind": "color", "color": "#3366cc"}, 1.5)):
     m = np.abs(render.canvas_bg(src, Mb, wb, 270, 480, bg) - rd(f"gl_{k}.png")).mean() * 255
     bad += m > lim; print(f"{'✗' if m > lim else '✓'} фон клипа {k} {m:.2f}/255")
+CG = {"saturation": 0.2, "curves": {"l": [[0, 0.05], [0.3, 0.22], [0.7, 0.8], [1, 0.97]], "r": [[0, 0], [0.5, 0.56], [1, 1]], "b": [[0.2, 0.1], [1, 1]]},
+      "wheels": {"lift": [0.1, -0.2, 0.05], "gamma": [-0.3, 0.1, 0.1], "gain": [0.2, 0.3, -0.1]}}
+m = np.abs(G.color(src, G.settings(CG)) - rd("gl_curves.png")).mean() * 255
+bad += m > 1.5; print(f"{'✗' if m > 1.5 else '✓'} кривые и колёса цвета {m:.2f}/255")
 worst = {}
 for k, t, s, x, y, r, rate in json.load(open(d / "motion.json")):
     p = render.fx_frame([{"kind": k, "start": 0.1, "end": 3.1, "amount": 1.2, "rate": rate}], t)

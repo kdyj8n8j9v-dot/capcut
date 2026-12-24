@@ -1,4 +1,5 @@
 // Превью: кадр и цвет на WebGL. Те же шаги, порядок и числа, что в grade.py (сборщик): менять вместе.
+import { curveTable, wheelRGB, wheelsOn, curvesOn } from "./curves.mjs";
 export const HSL_BANDS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"];
 export const GRADE_DEFAULT = {
   exposure: 0, brightness: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0,
@@ -99,6 +100,7 @@ void main(){
 }`;
 const FS_GRADE = `precision highp float; varying vec2 v; uniform sampler2D tex, blur;
 uniform float g[${KEYS.length}]; uniform vec3 hsl[8]; uniform float useHsl, aspect, sharpSigma; uniform vec2 px;
+uniform sampler2D crv; uniform float useCrv, useWh; uniform vec3 wL, wG, wK;
 ${KEYS.map((k, i) => `#define ${k.toUpperCase()} g[${i}]`).join("\n")}
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 vec3 rgb2hsv(vec3 c){ float mx = max(c.r,max(c.g,c.b)), mn = min(c.r,min(c.g,c.b)), d = mx-mn, h = 0.;
@@ -107,6 +109,9 @@ vec3 rgb2hsv(vec3 c){ float mx = max(c.r,max(c.g,c.b)), mn = min(c.r,min(c.g,c.b
 vec3 hsv2rgb(vec3 x){ vec3 k = mod(vec3(5.,3.,1.) + x.x*6., 6.); return x.z - x.z*x.y*clamp(min(k, 4.-k), 0., 1.); }
 float skinMask(vec3 q){ float d = abs(mod(q.x*360. - 25. + 180., 360.) - 180.);
   return (1.-smoothstep(15.,40.,d)) * smoothstep(0.08,0.2,q.y) * (1.-smoothstep(0.65,0.85,q.y)) * smoothstep(0.12,0.3,q.z); }
+// кривые: таблица 256 × 2 (верхний и нижний байт; r, g, b, яркость), между точками — линейно (как grade.py curve_table)
+vec4 tv(float i){ vec4 hi = texture2D(crv, vec2((i+0.5)/256., 0.25)), lo = texture2D(crv, vec2((i+0.5)/256., 0.75)); return (floor(hi*255.+0.5)*256. + floor(lo*255.+0.5))/65535.; }
+float cv(float x, vec4 sel){ float f = clamp(x,0.,1.)*255., i = min(254., floor(f)); return dot(mix(tv(i), tv(i+1.), f-i), sel); }
 float centre(int i){ return i==0?0.: i==1?30.: i==2?60.: i==3?120.: i==4?180.: i==5?220.: i==6?270.: 320.; }
 vec3 color(vec3 c){
   c = clamp(c, 0., 1.);
@@ -133,6 +138,9 @@ vec3 color(vec3 c){
     q.x = mod(q.x + dh*SKIN_TONE*0.6*m, 1.); q.y = clamp(q.y*(1.+0.5*SKIN_SAT*m), 0., 1.); q.z = clamp(q.z*(1.+0.3*SKIN_LIGHT*m), 0., 1.);
     c = hsv2rgb(q);
   }
+  c = clamp(c, 0., 1.);
+  if (useWh > 0.5) { c *= 1. + 0.5*wK; vec3 lf = 0.2*wL; c = lf + c*(1.-lf); c = pow(clamp(c,0.,1.), exp2(-0.8*wG)); }   // колёса (curves.mjs WHEEL_K)
+  if (useCrv > 0.5) { vec4 A = vec4(0.,0.,0.,1.); c = vec3(cv(c.r,A), cv(c.g,A), cv(c.b,A)); c = vec3(cv(c.r,vec4(1.,0.,0.,0.)), cv(c.g,vec4(0.,1.,0.,0.)), cv(c.b,vec4(0.,0.,1.,0.))); }
   return clamp(c, 0., 1.);
 }
 void main(){
@@ -181,6 +189,18 @@ export function createRenderer(canvas) {
     return t;
   };
   const target = () => ({ t: tex(), f: gl.createFramebuffer(), w: 0, h: 0 });
+  // таблица кривых: 256 × 2 RGBA (r, g, b, яркость; строка 0 — старший байт, 1 — младший), без сглаживания
+  let crvT = null, crvKey = "";
+  const curveTex = (cv) => {
+    const key = JSON.stringify(cv);
+    if (crvT && key === crvKey) return crvT;
+    crvT ||= tex(); crvKey = key; gl.bindTexture(gl.TEXTURE_2D, crvT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const T = ["r", "g", "b", "l"].map((k) => curveTable(cv[k])), d = new Uint8Array(256 * 2 * 4);
+    for (let i = 0; i < 256; i++) for (let c = 0; c < 4; c++) { const v = Math.round(T[c][i] * 65535); d[i * 4 + c] = v >> 8; d[1024 + i * 4 + c] = v & 255; }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
+    return crvT;
+  };
   const size = (o, w, h) => {
     if (o.w === w && o.h === h) return;
     o.w = w; o.h = h;
@@ -286,6 +306,10 @@ export function createRenderer(canvas) {
         const hs = HSL_BANDS.flatMap((b) => (g.hsl && g.hsl[b]) || [0, 0, 0]);
         gl.uniform3fv(p.u("hsl[0]"), hs); gl.uniform1f(p.u("useHsl"), hs.some(Boolean) ? 1 : 0);
         gl.uniform1f(p.u("aspect"), W / H); gl.uniform1f(p.u("sharpSigma"), Math.max(0.7, H / 1600)); gl.uniform2f(p.u("px"), 1 / W, 1 / H);
+        const wh = wheelsOn(g); gl.uniform1f(p.u("useWh"), wh ? 1 : 0);
+        if (wh) for (const [k, u] of [["lift", "wL"], ["gamma", "wG"], ["gain", "wK"]]) gl.uniform3fv(p.u(u), wheelRGB(g.wheels[k]));
+        const cu = curvesOn(g); gl.uniform1f(p.u("useCrv"), cu ? 1 : 0);
+        if (cu) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, curveTex(g.curves)); gl.uniform1i(p.u("crv"), 2); gl.activeTexture(gl.TEXTURE0); }
       });
       if (!fx) return;
       let cur = F;

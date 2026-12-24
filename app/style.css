@@ -561,3 +561,9 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 .chips .chip.on { background: var(--accent); color: #fff; }
 .item.snd .round.sm.on { color: #ffd60a; }
 .sn .bt { position: absolute; bottom: 2px; width: 4px; height: 4px; margin-left: -2px; border-radius: 2px; background: #ffd60a; pointer-events: none; }
+/* цвет: колёса и кривые (editor.js wheelsUI / curvesUI) */
+.wheels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.wheel-box { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; } .wheel-box > b { font-size: 13px; color: var(--muted); }
+.wheel-box .wheel { width: 100%; max-width: 150px; aspect-ratio: 1; touch-action: none; }
+.wheel-box .sl, .wheel-box > div { width: 100%; }
+.curvebox { display: block; width: 100%; max-width: 260px; aspect-ratio: 1; margin: 8px auto 4px; touch-action: none; }

@@ -20,6 +20,7 @@ import { openExport, buildJob } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
 import { favStar, favSort, easePicker, mine, favList, recentList, useRecent } from "./fav.js";
 import { askPilot, pilotKey, setPilotKey, PANELS, PROVIDERS, pilotProvider, setPilotProvider } from "./pilot.mjs";
+import { curveTable, CURVE_CH, WHEELS, isIdentity } from "./curves.mjs";
 import { detectBeats } from "./beats.mjs";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
@@ -2567,7 +2568,7 @@ export async function openEditor(P, onExit) {
       // у клипа без своего цвета показываем цвет и пресет ролика; первая правка даёт клипу свою копию
       const cur = () => S.grade || P.grade || {}, look = own ? (cc.grade ? cc.look : P.look) : P.look;
       const g = new Proxy({}, { get: (_, k) => cur()[k], set: (_, k, v) => { if (own && !cc.grade) { cc.grade = JSON.parse(JSON.stringify(P.grade)); if (P.look) cc.look = { ...P.look }; layout(); } (S.grade ||= {})[k] = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v; return true; }, has: (_, k) => k in cur() });
-      const tabs = ["Пресеты", ...GROUPS.map((x) => x[0]), "Оттенки"];
+      const tabs = ["Пресеты", ...GROUPS.map((x) => x[0]), "Оттенки", "Колёса", "Кривые"];
       // что красим — подписью, а переключить — одной ссылкой (без отдельной вкладки)
       const scope = cc ? h("div.cscope", {}, h("span", {}, own ? "Красим этот клип" : "Красим весь ролик"),
         h("button.link", { onclick: () => { colorScope = own ? 0 : 1; renderPanel(); } }, own ? "Весь ролик" : "Только этот клип")) : null;
@@ -2581,6 +2582,8 @@ export async function openEditor(P, onExit) {
           h("p.hint", {}, "Пресет ставит ползунки во вкладках «Свет», «Цвет», «Детали» — их можно подправить после.")].filter(Boolean);
         lookThumbs();
       } else if (colorTab <= GROUPS.length) body = GROUPS[colorTab - 1][1].map(([k, label, min]) => slider(label, () => g[k] ?? GRADE_DEFAULT[k], (v) => g[k] = v, { min: min ?? -1 }));
+      else if (colorTab === GROUPS.length + 2) body = wheelsUI(g, cur);
+      else if (colorTab === GROUPS.length + 3) body = curvesUI(g, cur);
       else {
         const b = HSL_BANDS[band], arr = () => ((g.hsl ||= {})[b] ||= [0, 0, 0]);
         body = [h("div.bands", {}, BAND_COLORS.map((col, i) => h("button" + (i === band ? ".on" : ""), { style: { background: col }, "aria-label": "Цвет " + (i + 1), onclick: () => { band = i; renderPanel(); } }))),
@@ -2980,6 +2983,68 @@ export async function openEditor(P, onExit) {
         ...(x ? [h("p.hint", {}, "Тяните звук на дорожке, за жёлтые края — обрезайте. Ключи громкости — ◆+ у ▶.")]
           : [P.sounds.length ? h("p.hint", {}, "Чтобы изменить звук, нажмите на него на дорожке внизу.") : h("p.hint", {}, "Фоновая музыка или звуковой эффект из «Для монтажа ПАК» или с устройства. Музыка сама встанет тише и будет приглушаться под голос.")]));
     }
+  }
+  // ——— колёса цвета (как в Resolve): тени / середина / света — шайба (оттенок и сила) и яркость; формулы — app/js/curves.mjs
+  function wheelsUI(g, cur) {
+    const get = (k) => [...(cur().wheels?.[k] || [0, 0, 0])];
+    const put = (k, w) => { const all = JSON.parse(JSON.stringify(cur().wheels || {})); all[k] = w.map((v) => Math.round(v * 1000) / 1000); g.wheels = all; draw(); };
+    return [h("div.wheels", {}, WHEELS.map(([k, name]) => {
+      const cv = h("canvas.wheel", { width: 220, height: 220, "data-wheel": k, "aria-label": "Колесо «" + name + "»" });
+      const paint = () => {
+        const c = cv.getContext("2d"), R = 100, [x, y] = get(k); c.clearRect(0, 0, 220, 220);
+        for (let a = 0; a < 360; a += 3) { c.fillStyle = `hsl(${90 - a},70%,50%)`; c.beginPath(); c.moveTo(110, 110); c.arc(110, 110, R, ((a - 1.6) * Math.PI) / 180, ((a + 1.6) * Math.PI) / 180); c.fill(); }   // вверху — красный (как wheelRGB)
+        const gr = c.createRadialGradient(110, 110, 0, 110, 110, R); gr.addColorStop(0, "#2c2c2e"); gr.addColorStop(0.92, "rgba(44,44,46,.55)"); gr.addColorStop(1, "rgba(44,44,46,0)");
+        c.fillStyle = gr; c.beginPath(); c.arc(110, 110, R, 0, 7); c.fill();
+        c.strokeStyle = "rgba(255,255,255,.25)"; c.beginPath(); c.moveTo(110, 20); c.lineTo(110, 200); c.moveTo(20, 110); c.lineTo(200, 110); c.stroke();
+        c.fillStyle = "#fff"; c.strokeStyle = "#000"; c.lineWidth = 3; c.beginPath(); c.arc(110 + x * R, 110 - y * R, 11, 0, 7); c.fill(); c.stroke();
+      };
+      let drag = false;
+      const move = (e) => { const r = cv.getBoundingClientRect(); let x = ((e.clientX - r.left) / r.width - 0.5) / (100 / 220), y = -((e.clientY - r.top) / r.height - 0.5) / (100 / 220); const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; } const w = get(k); put(k, [x, y, w[2]]); paint(); };
+      cv.addEventListener("pointerdown", (e) => { e.preventDefault(); begin(); drag = true; cv.setPointerCapture(e.pointerId); move(e); });
+      cv.addEventListener("pointermove", (e) => { if (drag) move(e); });
+      const up = () => { if (drag) { drag = false; save(); } };
+      cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+      cv.addEventListener("dblclick", () => { begin(); put(k, [0, 0, get(k)[2]]); paint(); save(); });
+      requestAnimationFrame(paint);
+      return h("div.wheel-box", {}, h("b", {}, name), cv, slider("Яркость", () => get(k)[2], (v) => { const w = get(k); w[2] = v; put(k, w); }, { min: -1, max: 1, def: 0 }));
+    })), h("p.hint", {}, "Тяните шайбу к цвету — тени, середина или света уходят в этот оттенок; ползунок — светлее/темнее. Двойное касание — шайба в центр.")];
+  }
+  // ——— кривые: яркость (на все каналы) и красный, зелёный, синий; касание — новая точка, тянуть — двигать, утащить за край — удалить
+  let curveCh = "l";
+  function curvesUI(g, cur) {
+    const pts = () => (cur().curves?.[curveCh]?.length ? cur().curves[curveCh].map((p) => [...p]) : [[0, 0], [1, 1]]);
+    const put = (p, fin) => { const all = JSON.parse(JSON.stringify(cur().curves || {})); if (fin && isIdentity(p)) delete all[curveCh]; else all[curveCh] = p.map(([x, y]) => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]).sort((a, b) => a[0] - b[0]); g.curves = all; draw(); };
+    const S = 300, M = 12, cv = h("canvas.curvebox", { width: S + 2 * M, height: S + 2 * M, "data-curve": curveCh, "aria-label": "Кривая" });
+    const COL = { l: "#ffffff", r: "#ff453a", g: "#32d74b", b: "#0a84ff" };
+    const paint = () => {
+      const c = cv.getContext("2d"), p = pts(); c.clearRect(0, 0, cv.width, cv.height);
+      c.fillStyle = "#111113"; c.fillRect(M, M, S, S); c.strokeStyle = "rgba(255,255,255,.12)"; c.lineWidth = 1;
+      for (let i = 1; i < 4; i++) { c.beginPath(); c.moveTo(M + (S * i) / 4, M); c.lineTo(M + (S * i) / 4, M + S); c.moveTo(M, M + (S * i) / 4); c.lineTo(M + S, M + (S * i) / 4); c.stroke(); }
+      c.beginPath(); c.moveTo(M, M + S); c.lineTo(M + S, M); c.stroke();
+      for (const k of CURVE_CH) if (k !== curveCh && cur().curves?.[k]) { const T = curveTable(cur().curves[k]); c.strokeStyle = COL[k] + "55"; c.beginPath(); T.forEach((v, i) => c.lineTo(M + (S * i) / 255, M + S - v * S)); c.stroke(); }
+      const T = curveTable(p); c.strokeStyle = COL[curveCh]; c.lineWidth = 2.5; c.beginPath(); T.forEach((v, i) => c.lineTo(M + (S * i) / 255, M + S - v * S)); c.stroke();
+      c.fillStyle = "#fff"; c.strokeStyle = "#000"; c.lineWidth = 2; for (const [x, y] of p) { c.beginPath(); c.arc(M + x * S, M + S - y * S, 7, 0, 7); c.fill(); c.stroke(); }
+    };
+    let drag = null;
+    const pos = (e) => { const r = cv.getBoundingClientRect(), k = cv.width / r.width; return [((e.clientX - r.left) * k - M) / S, 1 - ((e.clientY - r.top) * k - M) / S]; };
+    cv.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); const [x, y] = pos(e), p = pts(); begin();
+      let i = p.findIndex(([px, py]) => Math.hypot((px - x) * S, (py - y) * S) < 22 * (cv.width / cv.getBoundingClientRect().width));
+      if (i < 0) { p.push([Math.min(0.99, Math.max(0.01, x)), Math.min(1, Math.max(0, y))]); p.sort((a, b) => a[0] - b[0]); i = p.findIndex(([px]) => px === Math.min(0.99, Math.max(0.01, x))); put(p); }
+      drag = { i, end: p[i][0] <= 0 || p[i][0] >= 1 }; cv.setPointerCapture(e.pointerId); paint();
+    });
+    cv.addEventListener("pointermove", (e) => {
+      if (!drag) return; const [x, y] = pos(e), p = pts(), q = p[drag.i]; if (!q) return;
+      if (!drag.end && (y < -0.12 || y > 1.12 || x < -0.08 || x > 1.08)) { p.splice(drag.i, 1); drag = null; put(p); paint(); return; }   // утащили за край — точки нет
+      const lo = drag.end ? q[0] : (p[drag.i - 1]?.[0] ?? 0) + 0.01, hi = drag.end ? q[0] : (p[drag.i + 1]?.[0] ?? 1) - 0.01;
+      p[drag.i] = [Math.min(hi, Math.max(lo, x)), Math.min(1, Math.max(0, y))]; put(p); paint();
+    });
+    const up = () => { drag = null; if (isIdentity(pts())) put(pts(), true); save(); };   // прямая — кривой нет
+    cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+    requestAnimationFrame(paint);
+    return [h("div.seg", {}, [["l", "Яркость"], ["r", "Красный"], ["g", "Зелёный"], ["b", "Синий"]].map(([k, n]) => h("button" + (curveCh === k ? ".on" : ""), { "data-curve-ch": k, onclick: () => { curveCh = k; renderPanel(); } }, n))),
+      cv, h("button.link", { onclick: () => { begin(); put([[0, 0], [1, 1]], true); paint(); save(); } }, "Сбросить эту кривую"),
+      h("p.hint", {}, "Касание — новая точка, тяните — двигать; утащите точку за край — она пропадёт. Яркость действует на все цвета, затем — свой канал.")];
   }
   // превью пресетов цвета на текущем кадре
   let lookR = null; const lookCv = document.createElement("canvas");

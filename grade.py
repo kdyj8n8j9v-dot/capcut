@@ -115,6 +115,87 @@ def vignette(c, g, uv):
 _VIG = {}
 
 
+# 11–12. колёса и кривые (как в Resolve) — те же формулы, что app/js/curves.mjs (превью): менять вместе
+CURVE_N = 256
+WHEEL_AX = [(math.cos(math.radians(a)), math.sin(math.radians(a))) for a in (90, 210, 330)]
+WHEEL_K = {"lift": 0.2, "gamma": 0.8, "gain": 0.5}
+
+
+def curve_table(pts):
+    """Точки [[x, y]] → 256 значений: монотонный кубический сплайн (Фриче — Карлсон), округление до 1/65535."""
+    p = sorted([(min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))) for x, y in (pts or [])])
+    if not p or p[0][0] > 0:
+        p.insert(0, (0.0, 0.0))
+    if p[-1][0] < 1:
+        p.append((1.0, 1.0))
+    q = []
+    for pt in p:
+        if q and abs(q[-1][0] - pt[0]) < 1e-6:
+            q[-1] = pt
+        else:
+            q.append(pt)
+    n = len(q)
+    d = [(q[i + 1][1] - q[i][1]) / (q[i + 1][0] - q[i][0]) for i in range(n - 1)]
+    m = [0.0] * n
+    if n == 2:
+        m[0] = m[1] = d[0]
+    else:
+        m[0], m[-1] = d[0], d[-1]
+        for i in range(1, n - 1):
+            m[i] = 0.0 if d[i - 1] * d[i] <= 0 else (d[i - 1] + d[i]) / 2
+        for i in range(n - 1):
+            if d[i] == 0:
+                m[i] = m[i + 1] = 0.0
+                continue
+            a, b = m[i] / d[i], m[i + 1] / d[i]
+            s2 = a * a + b * b
+            if s2 > 9:
+                k = 3 / math.sqrt(s2)
+                m[i], m[i + 1] = k * a * d[i], k * b * d[i]
+    out = np.zeros(CURVE_N)
+    i = 0
+    for j in range(CURVE_N):
+        x = j / (CURVE_N - 1)
+        while i < n - 2 and x > q[i + 1][0]:
+            i += 1
+        h = q[i + 1][0] - q[i][0]
+        t = (x - q[i][0]) / h
+        t2, t3 = t * t, t * t * t
+        y = (2 * t3 - 3 * t2 + 1) * q[i][1] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * q[i + 1][1] + (t3 - t2) * h * m[i + 1]
+        out[j] = round(min(1.0, max(0.0, y)) * 65535) / 65535
+    return out
+
+
+def curve_identity(pts):
+    return not pts or all(abs(float(x) - float(y)) < 1e-4 for x, y in pts)
+
+
+def wheel_rgb(w):
+    x, y, m = (list(w or []) + [0, 0, 0])[:3]
+    return np.array([m + x * ax + y * ay for ax, ay in WHEEL_AX], np.float32)
+
+
+def wheels_curves(c, g):
+    wh = g.get("wheels") or {}
+    if any(abs(v) > 1e-4 for k in WHEEL_K for v in (wh.get(k) or [])):
+        L, Gm, K = (wheel_rgb(wh.get(k)) for k in ("lift", "gamma", "gain"))
+        c = c * (1 + WHEEL_K["gain"] * K)
+        lf = WHEEL_K["lift"] * L
+        c = lf + c * (1 - lf)
+        c = np.power(np.clip(c, 0, 1), np.power(2.0, -WHEEL_K["gamma"] * Gm)).astype(np.float32)
+    cv = g.get("curves") or {}
+    if any(not curve_identity(cv.get(k)) for k in "lrgb"):
+        def at(tb, x):
+            f = np.clip(x, 0, 1) * (CURVE_N - 1)
+            i = np.minimum(CURVE_N - 2, np.floor(f)).astype(np.int32)
+            u = f - i
+            return (tb[i] + (tb[i + 1] - tb[i]) * u).astype(np.float32)
+        tl = curve_table(cv.get("l"))
+        c = at(tl, c)
+        c = np.stack([at(curve_table(cv.get(ch)), c[..., i]) for i, ch in enumerate("rgb")], -1)
+    return c
+
+
 def color(c, g):
     """Steps 3–10 — per-pixel colour (baked into a 3D LUT for rendering). c: ...x3 in 0..1."""
     c = np.clip(c, 0, 1).astype(np.float32)
@@ -168,6 +249,8 @@ def color(c, g):
         sat = np.clip(sat * (1 + 0.5 * g["skin_sat"] * m), 0, 1)
         v = np.clip(v * (1 + 0.3 * g["skin_light"] * m), 0, 1)
         c = hsv_to_rgb(h, sat, v)
+    # 11–12. колёса (тени/середина/света) и кривые
+    c = wheels_curves(np.clip(c, 0, 1), g)
     return np.clip(c, 0, 1)
 
 

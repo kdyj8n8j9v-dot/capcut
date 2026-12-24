@@ -23,6 +23,9 @@ const res = await pg.evaluate(async () => {
   R.draw(src, 270, 480, { w: 270, h: 480 }, { scale: 1.1, x: 0.03, y: -0.02, rot: 4, fh: true }, null, null, null, null); out.flip = grab();   // «Отразить» клип
   R.draw(src, 270, 480, { w: 270, h: 480 }, { scale: 0.55, x: 0.1, rot: 8, bg: { kind: "blur", a: 0.6 } }, null, null, null, null); out.bgblur = grab();   // «Фон» размытием
   R.draw(src, 270, 480, { w: 270, h: 480 }, { scale: 0.55, x: 0.1, rot: 8, bg: { kind: "color", color: "#3366cc" } }, null, null, null, null); out.bgcolor = grab();
+  const CG = { saturation: 0.2, curves: { l: [[0, 0.05], [0.3, 0.22], [0.7, 0.8], [1, 0.97]], r: [[0, 0], [0.5, 0.56], [1, 1]], b: [[0.2, 0.1], [1, 1]] },
+    wheels: { lift: [0.1, -0.2, 0.05], gamma: [-0.3, 0.1, 0.1], gain: [0.2, 0.3, -0.1] } };
+  R.draw(src, 270, 480, { w: 270, h: 480 }, null, CG, null, null, null); out.curves = grab();   // кривые и колёса цвета
   return out;
 });
 for (const [k, d] of Object.entries(res)) fs.writeFileSync(`${dir}/gl_${k}.png`, Buffer.from(d.split(",")[1], "base64"));
