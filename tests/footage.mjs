@@ -37,6 +37,11 @@ async function run(label, viewport, scale) {
   await page.waitForTimeout(500);
   const ov = await ed(() => (window.__ed.P.scene?.elements || []).filter((e) => e.kind === "video").length);
   ok(ov === 1 && (await ed(() => window.__fakeLog.filter((x) => x.startsWith("copy")).length)) === 1, "«Наложение» из «Недавних»: видео в графике, второй копии нет");
+  // звук видео в графике — отдельно
+  await ed(() => { const e = window.__ed.P.scene.elements.find((x) => x.kind === "video"); e.style.volume = 1; });
+  await page.locator("nav.ctxbar:not([hidden]) [data-tool=sc-edit]").click(); await page.click(".panel [data-sc-extract]");
+  const xs = await ed(() => { const P = window.__ed.P, e = P.scene.elements.find((x) => x.kind === "video"), x = P.sounds.find((y) => y.media === e.style.src); return { vol: e.style.volume, x, job: window.__ed.job().sounds?.some((y) => y.media) }; });
+  ok(xs.vol === 0 && xs.x && xs.x.volume === 1 && xs.job, "звук видео в графике — отдельно на дорожке звуков");
   // «Звуки»: встроенные по разделам, ★, вставка (копия в MEGA .studio/media), «Мои папки» — разделы ПАК
   for (let i = 0; i < 3 && await page.locator("nav.tools:not([hidden]):not(.ctxbar):not(.clipbar) [data-tool=sound]").count() === 0; i++) await page.locator("nav:not([hidden]) [data-tool=back]").first().click();
   await page.locator("nav.tools:not([hidden]):not(.ctxbar):not(.clipbar) [data-tool=sound]").click(); await page.waitForTimeout(200);

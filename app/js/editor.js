@@ -1291,6 +1291,17 @@ export async function openEditor(P, onExit) {
     setVolume(); layout(); layoutSnds(); renderPanel(); syncBar(); save();
     toast("Звук отделён: он на дорожке звуков, клип — без звука", 3000);
   }
+  // то же у видео в графике: звук — на дорожку звуков (тот же кусок исходника), у видео громкость 0
+  function extractSceneAudio(el) {
+    const o = sceneVideos(P, null, total()).find((v) => v.scene === el.id); if (!o) return;
+    begin(); pause();
+    const x = { id: uid(), media: o.media, from: o.from, start: o.start, end: o.end, volume: o.volume || 1, fadeIn: o.fadeIn || 0, fadeOut: o.fadeOut || 0 };
+    x.layer = freeSndLayer(x.start, x.end); setProp(P.scene, el.id, "volume", 0);
+    clearObjSel("sound"); scSel = null; objView = "s-vol"; P.sounds.push(x); sndSel = x.id; loadSnd(x);
+    panel = "sound"; requestAnimationFrame(fit);
+    layout(); layoutSnds(); renderPanel(); syncBar(); save();
+    toast("Звук видео отделён: он на дорожке звуков", 3000);
+  }
   // разрезать выбранный звук в месте линии: две части того же файла (ключи громкости делятся, затухания — по краям)
   function splitSound() {
     const x = P.sounds.find((y) => y.id === sndSel);
@@ -3226,6 +3237,7 @@ export async function openEditor(P, onExit) {
         ...(ck ? [h("div.sl-top", {}, "Цвет фона"), colorPicker(() => ck.color || CHROMA_DEFAULT.color, (v) => { setProp(sc, el.id, "chroma.color", v); draw(); save(); }, begin),
           sl("Похожесть", "chroma.sim", 0, 1, { def: CHROMA_DEFAULT.sim, show: pct }), sl("Мягкость края", "chroma.soft", 0, 1, { def: CHROMA_DEFAULT.soft, show: pct }), sl("Убрать зелёный ореол", "chroma.spill", 0, 1, { def: CHROMA_DEFAULT.spill, show: pct })] : []));
       if (el.kind === "video") out.push(h("div.sl-top.strong", {}, "Звук этого видео"), sl("Громкость", "volume", 0, 2, { def: 0, show: pct }),
+        h("button.btn.wide", { "data-sc-extract": "1", onclick: () => extractSceneAudio(el) }, "Звук отдельно — своим отрезком"),
         sl("Плавное начало", "fadeIn", 0, 5, { show: (v) => v.toFixed(1).replace(".", ",") + " с" }), sl("Плавный конец", "fadeOut", 0, 5, { show: (v) => v.toFixed(1).replace(".", ",") + " с" }),
         sl("Начало в исходнике", "from", 0, Math.max(1, P.media[get("src")]?.dur || 60), { step: 0.01, show: (v) => v.toFixed(2).replace(".", ",") + " с" }));
     } else if (el.kind === "group") {
