@@ -56,6 +56,10 @@ await until(async (k) => { const { db } = await import("/app/js/store.js"); retu
 const log3 = await page.evaluate(() => window.__fakeLog.join("\n"));
 ok(/rename IMG_0042\.webm → Съёмка 3\.webm/.test(log3) && !/upload Исходники\/Съёмка 3/.test(log3) && await page.evaluate(() => !!window.__fakeFiles["Исходники/Съёмка 3.webm"]),
   "загружен приложением MEGA → своя загрузка остановлена, файл найден и назван как в программе");
+const comp = await page.evaluate(async () => { const { looksCompressed: c } = await import("/app/js/media.js");
+  return [c({ name: "IMG_1.MOV", size: 400e6, dur: 60, w: 3840, h: 2160 }), c({ name: "IMG_2.MOV", size: 20e6, dur: 60, w: 1280, h: 720 }), c({ name: "IMG_3.MOV", size: 150e6, dur: 60, w: 1920, h: 1080 }), c({ name: "trim.AB12.MOV", size: 1, dur: 1, w: 1, h: 1 })]; });
+ok(comp.join() === "false,false,false,true" && !(await page.evaluate(async () => (await import("/app/js/media.js")).looksCompressed({ name: "a.mov", size: 60e6, dur: 60, w: 3840, h: 2160 }))) === false,
+  "сжатое iOS видео узнаётся (поток ниже камерного, «trim.…»), оригинал — нет");
 ok(!errors.length, "без ошибок страницы" + (errors.length ? ": " + errors.join("; ") : ""));
 await ctx.close(); await br.close();
 console.log(failed ? `ошибок: ${failed}` : "загрузка: всё ок");

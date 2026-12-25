@@ -228,6 +228,16 @@ if (typeof document !== "undefined") {
   addEventListener("online", () => resumeUploads().catch(() => {}));
 }
 
+// Похоже, iOS сжала видео при выборе из «Фото» (долгое «Сжатие…», меньше кадр или поток): оригинал с камеры —
+// HEVC/H.264 с потоком не ниже ~20 Мбит/с в 4K, ~5 в 1080p, ~2,5 в 720p; файлы «trim.…» — временные копии iOS.
+export function looksCompressed(rec) {
+  if (!rec) return false;
+  if (/^trim\./i.test(rec.name || "")) return true;
+  if (!rec.dur || !rec.size || !rec.w) return false;
+  const mbps = rec.size * 8 / rec.dur / 1e6, side = Math.min(rec.w, rec.h);
+  return side >= 2000 ? mbps < 20 : side >= 1000 ? mbps < 5 : side >= 700 ? mbps < 2.5 : false;
+}
+
 // Файл с устройства: превью сразу (если устройство умеет его показать), оригинал — в MEGA «Исходники» для сборщика.
 export async function addFromDevice(file) {
   const key = await nameKey(file.name);

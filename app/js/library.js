@@ -4,7 +4,7 @@ import { h, icon, sheet, toast, fmtSize, fmtTime } from "./ui.js";
 import { cloud } from "./cloud.js";
 import { github } from "./github.js";
 import { ask } from "./ui.js";
-import { library, localLibrary, ensure, addFromDevice, onMedia, busyOf, removeMedia, forgetLocal, projectsUsing, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl, FOOT_VIDEO, footFolder, footFind, footThumb, footBlob, takeFootage, takeFootImage, builtinSounds, addBuiltinAudio } from "./media.js";
+import { library, localLibrary, ensure, addFromDevice, looksCompressed, onMedia, busyOf, removeMedia, forgetLocal, projectsUsing, addImageFromDevice, packImages, addPackImage, addAudioFromDevice, packAudio, addPackAudio, audioUrl, FOOT_VIDEO, footFolder, footFind, footThumb, footBlob, takeFootage, takeFootImage, builtinSounds, addBuiltinAudio } from "./media.js";
 import { settings, nameKey } from "./store.js";
 import { PATHS } from "./cloud.js";
 
@@ -15,7 +15,7 @@ export function openLibrary({ onPick, title, action, foot }) {
   const list = h("div.list"), addBtn = h("button.btn.primary.wide", { onclick: done }, action || "Добавить");
   const file = h("input", { type: "file", accept: "video/*", multiple: true, hidden: true, onchange: fromDevice });
   const body = h("div.lib", {},
-    h("button.item.accent", { onclick: () => file.click() }, icon("device"), h("span.item-main", {}, h("b", {}, "С этого устройства"), h("small", {}, "«Фото» или «Файлы». Оригинал сам загрузится в MEGA.")), file),
+    h("button.item.accent", { onclick: () => file.click() }, icon("device"), h("span.item-main", {}, h("b", {}, "С этого устройства"), h("small", {}, "Оригинал сам загрузится в MEGA. Из «Фото» iOS может сжать видео — лучше «Параметры» → «Текущий» или выбрать в «Файлах».")), file),
     h("button.item.accent", { "data-from-mega": "1", onclick: () => openMegaPicker({ onPick: takeFromMega }) }, icon("film"), h("span.item-main", {}, h("b", {}, "Из MEGA · Исходники"), h("small", {}, "Видео, которые уже лежат в MEGA."))),
     foot ? h("button.item.accent", { "data-footage": "1", onclick: () => { s.close(); openFootage({ onClip: (rec) => onPick([rec]), ...foot }); } }, icon("folder"), h("span.item-main", {}, h("b", {}, "Футажи · папки MEGA"), h("small", {}, "Подборки по папкам: миниатюры, поиск, ★. В ролик или наложением."))) : null,
     h("div.sec", {}, h("span", {}, "Мои видео"), h("span.sec-links", {}, h("button.link.danger-link", { "data-clean": "all", onclick: cleanAll }, "Очистить"))),
@@ -84,6 +84,7 @@ export function openLibrary({ onPick, title, action, foot }) {
       try {
         const { rec, upload } = await addFromDevice(f);
         upload.then(() => toast("Оригинал в MEGA: можно экспортировать")).catch((e) => toast("Не удалось загрузить в MEGA: " + e.message, 6000));
+        if (looksCompressed(rec)) toast("Похоже, iOS сжала это видео при выборе из «Фото» — в 4K выйдет хуже оригинала. Возьмите оригинал: в окне выбора «Параметры» → «Текущий», или сохраните видео в «Файлы» и выберите оттуда.", 9000);
         if (rec) recs.push(rec); else toast("Это устройство не показывает такой формат. После загрузки подготовлю копию — она появится в списке.", 6000);
       } catch (e) { toast(e.message, 5000); }
     }
