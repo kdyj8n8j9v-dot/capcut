@@ -97,18 +97,65 @@ async function saveMeta(m) {
 }
 
 // Скачать копию для превью (и слова речи) из MEGA на устройство.
-async function fetchProxy(m) {
-  setBusy(m.key, "Лёгкая копия: скачиваю", 0);
-  const blob = await cloud.download(PATHS.studio, stem(m.name) + ".proxy.mp4", (p) => setBusy(m.key, "Лёгкая копия: скачиваю", p));
+// частота копии: .proxy.json сборщика {v:2, fps, srcFps}; нет его — старая копия 30 к/с (частота оригинала — из движения камеры)
+async function proxyInfo(m) {
+  try { const j = JSON.parse(await cloud.getText(PATHS.studio, stem(m.name) + ".proxy.json")); if (j && j.fps) return { pfps: +j.fps, sfps: +j.srcFps || null, pv: 2 }; } catch {}
+  let sf = null; try { sf = JSON.parse(await db.get("blobs", m.key + ".motion")).src_fps || null; } catch {}
+  return { pfps: 30, sfps: sf, pv: 1 };
+}
+async function fetchProxy(m, label = "Лёгкая копия: скачиваю", only) {
+  setBusy(m.key, label, 0);
+  const blob = await cloud.download(PATHS.studio, stem(m.name) + ".proxy.mp4", (p) => setBusy(m.key, label, p));
   await db.put("blobs", new Blob([blob], { type: "video/mp4" }), m.key);
   // дальше превью играет лёгкую копию, а не оригинал с устройства (4K с iPhone на ускорении iPad не успевает показывать)
-  files.delete(m.key); urls.delete(m.key);
+  files.delete(m.key); const u = urls.get(m.key); urls.delete(m.key); if (u) setTimeout(() => URL.revokeObjectURL(u), 30000);
   // оригинал с устройства больше не нужен на iPad: он в MEGA, а превью — копия сборщика (место)
   if ((await db.get("media", m.key))?.uploaded) for (const k of [".orig", ".up"]) await db.del("blobs", m.key + k).catch(() => {});
-  try { await db.put("blobs", await cloud.getText(PATHS.studio, stem(m.name) + ".transcript.json"), m.key + ".words"); } catch {}
-  try { await db.put("blobs", await cloud.getText(PATHS.studio, stem(m.name) + ".motion.json"), m.key + ".motion"); } catch {}   // для стабилизации
+  if (!only) {
+    try { await db.put("blobs", await cloud.getText(PATHS.studio, stem(m.name) + ".transcript.json"), m.key + ".words"); } catch {}
+    try { await db.put("blobs", await cloud.getText(PATHS.studio, stem(m.name) + ".motion.json"), m.key + ".motion"); } catch {}   // для стабилизации
+  }
   const info = await probe(await mediaUrl(m.key));
-  return saveMeta({ key: m.key, name: m.name, size: m.size, ts: m.ts, ...info });
+  return saveMeta({ key: m.key, name: m.name, size: m.size, ts: m.ts, ...info, ...(await proxyInfo(m)) });
+}
+
+// ——— старые копии 30 к/с (до 12-25) у видео 50/60 к/с: пересоздать только копию (сборщик «proxy», без речи и движения),
+// до готовности играет старая; переживает перезапуск (settings.upg)
+export const copyFps = async (key) => { const r = await db.get("media", key).catch(() => null); return r && (await db.get("blobs", key).catch(() => null)) ? { fps: r.pfps || 30, src: r.sfps || null, old: (r.pv || 1) < 2 } : null; };
+const upgrading = new Map();
+export async function needsUpgrade(key) {
+  const r = await db.get("media", key).catch(() => null);
+  if (!r || (r.pv || 1) >= 2 || !(await db.get("blobs", key).catch(() => null))) return false;
+  return r.sfps == null || r.sfps > 31;   // частота оригинала неизвестна — обновим (сборщик сам узнает)
+}
+export function upgradeCopy(key, name) {
+  if (upgrading.has(key)) return upgrading.get(key);
+  const m = { key, name }, lab = "Обновляю копию до 60 к/с";
+  const run = (async () => {
+    // копию могли уже обновить (другое устройство) — тогда только скачать
+    let j = null; try { j = JSON.parse(await cloud.getText(PATHS.studio, stem(name) + ".proxy.json")); } catch {}
+    if (!j) {
+      let job = (settings.get("upg") || {})[key];
+      if (!job || Date.now() - job.at > 6 * 3600e3) {
+        job = { req: "u" + uid(), at: Date.now() };
+        setBusy(key, lab + ": отправляю");
+        await github.dispatch("proxy", { file: "#" + key, req: job.req });
+        settings.set("upg", { ...(settings.get("upg") || {}), [key]: job });
+      }
+      const s = await waitRun(job.req, (ph) => setBusy(key, lab + ({ queued: ": в очереди", setup: ": запускаю", work: ": готовлю" }[ph] || "")));
+      const u = settings.get("upg") || {}; delete u[key]; settings.set("upg", u);
+      if (s.phase !== "done") throw new Error("Сборщик не смог обновить копию");
+      await cloud.update();
+    }
+    await fetchProxy(m, lab, true);
+  })().finally(() => { upgrading.delete(key); setBusy(key, null); });
+  upgrading.set(key, run);
+  return run;
+}
+// при открытии проекта: обновить старые копии его видео (сборщик подключён)
+export async function upgradeOld(keys, nameOf) {
+  if (!cloud.signedIn() || !github.has()) return;
+  for (const k of keys) if (!busy.has(k) && await needsUpgrade(k)) upgradeCopy(k, nameOf(k)).catch(() => {});
 }
 
 const PHASE = { queued: "Лёгкая копия: в очереди", setup: "Лёгкая копия: запускаю сборщик", work: "Лёгкая копия: готовлю" };
@@ -289,7 +336,7 @@ export async function ensureWords(key, name) {
   const file = stem(name) + ".transcript.json";
   const pull = async () => { const t = await cloud.getText(PATHS.studio, file); await db.put("blobs", t, key + ".words"); return JSON.parse(t).words || []; };
   try { return await pull(); } catch {}
-  if (busy.has(key)) throw new Error("Файл ещё обрабатывается. Попробуйте, когда загрузка закончится.");
+  if (busy.has(key) && !busy.get(key).text.startsWith("Обновляю копию")) throw new Error("Файл ещё обрабатывается. Попробуйте, когда загрузка закончится.");
   try { setBusy(key, "Распознаю речь"); await prepare({ key, name }); return await pull(); } finally { setBusy(key, null); }
 }
 

@@ -2,7 +2,7 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice } from "./media.js";
+import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, copyFps, upgradeOld, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice } from "./media.js";
 import { CHROMA_DEFAULT, drawOverlays, ovAt, ovPose, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt, masksAt } from "./subs.mjs";
 import { useFont, packFonts, fontReady } from "./fonts.js";
@@ -178,7 +178,9 @@ export async function openEditor(P, onExit) {
   const pickSeek = h("input.pick-seek", { type: "range", min: 0, max: 1000, value: 0, hidden: true, "aria-label": "Кадр для выбора точки",
     oninput: (e) => { const loc = locate(t); if (!loc) return; const a = startOf(loc.i), b = a + len(loc.clip); seek(a + (b - a - 0.001) * (+e.target.value / 1000)); }, onpointerdown: (e) => e.stopPropagation() });
   const pickCancel = h("button.pick-cancel", { hidden: true, "data-pick-cancel": "1", onclick: (e) => { e.stopPropagation(); pickPoint = false; pickDrag = null; syncPick(); renderPanel(); draw(); } }, "Отмена");
-  const view = h("div.view", {}, canvas, over, guides, empty, guideBtn, fullBtn, snapBtn, fsCtl, pickHint, stabBadge, pickCancel, pickSeek);
+  // частота того, что играет превью: копия сборщика (её частота) или оригинал — чтобы плавность оценивать честно
+  const fpsTag = h("span.fps-tag", { "data-fps-tag": "1" });
+  const view = h("div.view", {}, canvas, over, guides, empty, guideBtn, fullBtn, snapBtn, fpsTag, fsCtl, pickHint, stabBadge, pickCancel, pickSeek);
   const side = h("aside.panel", { hidden: true });
   { const rc = side.replaceChildren.bind(side); side.replaceChildren = (...a) => rc(...a.flat(9).filter((x) => x != null && x !== false && x !== "")); }   // «нет элемента» не печатается словом null
   const tNow = h("span.t-now", {}, "0:00,0"), tAll = h("span.t-all", {}, "0:00");
@@ -372,6 +374,13 @@ export async function openEditor(P, onExit) {
     const a = P.clips[m.i];
     return a.media === m.b.media ? vid2(m.b.media) : vids.get(m.b.media);
   }
+  const fmtFps = (f) => String(Math.round(f * 100) / 100).replace(".", ",");
+  function fpsUpd() {
+    const loc = locate(t), rec = loc && vids.get(loc.clip.media), b = loc && busyOf(loc.clip.media);
+    const txt = !rec ? "" : rec.cf ? (rec.cf.old ? `${fmtFps(rec.cf.fps)} к/с · старая копия` : `${fmtFps(rec.cf.fps)} к/с · копия`) + (b && b.text.startsWith("Обновляю") ? " · обновляю" : "") : rec.heavy ? "оригинал 4K" : "оригинал";
+    if (fpsTag.textContent !== txt) fpsTag.textContent = txt;
+    fpsTag.hidden = !txt;
+  }
   // Тяжёлое видео (больше 1080p — оригинал с устройства, пока нет лёгкой копии): в памяти держим только одно — то, что
   // сейчас под линией; остальные отпускаем (несколько 4K-декодеров на iPad — нехватка памяти, iOS перезапускает страницу)
   function parkHeavy(active) {
@@ -404,6 +413,7 @@ export async function openEditor(P, onExit) {
     // Safari такое видео считает невидимым и отдаёт меньше кадров (замер на iPad: 20 к/с вместо 30)
     v.src = url; rec.url = url; view.prepend(v); sizeVids();
     loadFast(key, rec);
+    copyFps(key).then((c) => { rec.cf = c; fpsUpd(); });
     return rec;
   }
   // быстрый путь воспроизведения: кадры — из декодера WebCodecs, звук — отдельный <audio> (см. fastplay.mjs)
@@ -439,6 +449,7 @@ export async function openEditor(P, onExit) {
     for (const o of [...P.overlays, ...sceneBehinds(P, null, total())]) if (o.behind) for (const k of Object.keys(personRanges(o))) personOf(k, P.media[k]?.name, draw).then(() => alive && draw()).catch(() => {});
     layout(); seek(t);
     restoreMissing().then(checkProject);
+    upgradeOld(Object.keys(P.media), (k) => P.media[k]?.name).catch(() => {});   // старые копии 30 к/с у видео 50/60 к/с — обновить в фоне
   }
   // Проверка проекта (особенно из чата «Монтаж»): чего нет ни на устройстве, ни в MEGA — показать списком, а не рисовать
   // молча запасным шрифтом или пустым местом. Один раз на версию проекта.
@@ -530,6 +541,7 @@ export async function openEditor(P, onExit) {
     const r = vids.get(k), url = await mediaUrl(k);
     if (!r || !url || r.url === url || playing) return;
     r.url = url; r.ok = false; r.heavy = false; r.parked = false; r.v.src = url; r.fast = null; loadFast(k, r);
+    copyFps(k).then((c) => { r.cf = c; fpsUpd(); });
   }
 
   // «За человеком»: поверх наложений — человек из готового кадра (холст превью) по его маске (worker/person.py; та же
@@ -597,6 +609,7 @@ export async function openEditor(P, onExit) {
     g.fillStyle = "#ff453a"; if (lo) g.fillRect(0, 0, 3, hh); if (hi) g.fillRect(w - 3, 0, 3, hh);
     histo.dataset.clip = (lo ? "lo" : "") + (hi ? "hi" : "");
   }
+  let lastBlend = 0;
   function draw() {
     if (!R || !alive) return;
     const loc = locate(t), rec = loc && vids.get(loc.clip.media);
@@ -615,7 +628,12 @@ export async function openEditor(P, onExit) {
     if (st) fr = { ...fr, stab: stabAt(st, playing && rec && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local)) };   // стабилизация — по показанному кадру
     const px = P.effects.length ? pfxAt(fxOn(), t) : null;   // размытие, глитч, Ч/Б, зеркало… — по точкам кадра
     if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fz.timestamp, mix, px);
-    else if (rec && rec.ok) R.draw(rec.v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), playing && rec.rvfc ? rec.v.__f : null, mix, px);
+    else if (rec && rec.ok) {
+      // замедление: кадры исходника реже, чем экран, — новый кадр плавно проявляется поверх прошлого (смешивание)
+      const cf = (rec.cf?.fps || 30) * rateAt(loc.clip, loc.local), blend = playing && rec.rvfc && cf < 45 && !loc.clip.reverse && loc.clip.freeze == null ? 1000 / cf : 0;
+      R.draw(rec.v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), playing && rec.rvfc ? rec.v.__f : null, mix, px, blend);
+      lastBlend = blend;
+    }
     else R.draw(null);
     if (panel === "color" && histo.isConnected) { const n = performance.now(); if (!playing || n - histT > 250) { histT = n; updHisto(); } }
     const a1 = q();
@@ -684,7 +702,7 @@ export async function openEditor(P, onExit) {
   function seek(time, fromScroll) {
     t = clamp(time, 0, total());
     const loc = locate(t);
-    parkHeavy(loc?.clip.media);
+    parkHeavy(loc?.clip.media); fpsUpd();
     for (const [k, r] of vids) if (!loc || k !== loc.clip.media) r.v.pause();
     if (loc) {
       const rec = vids.get(loc.clip.media);
@@ -798,7 +816,7 @@ export async function openEditor(P, onExit) {
   let hs = null;
   function hudTick(now, c, rec, fast) {
     if (!hs || now - hs.t0 > 1000) {
-      if (hs) hud.textContent = `экран ${hs.n} к/с · видео ${hs.vf} к/с · время стояло ${hs.st} · отставание ${Math.round(hs.lag * 1000)} мс · ` +
+      if (hs) hud.textContent = `экран ${hs.n} к/с · видео ${hs.vf} из ${rec ? fmtFps((rec.cf?.fps || 30) * rateAt(c, t - startOf(pi))) : "—"} к/с (${rec?.cf ? (rec.cf.old ? "старая копия " : "копия ") + fmtFps(rec.cf.fps) : "оригинал"}${lastBlend ? ", смешивание" : ""}) · время стояло ${hs.st} · отставание ${Math.round(hs.lag * 1000)} мс · ` +
         `рисование ${(hs.dr / Math.max(1, hs.n)).toFixed(1).replace(".", ",")} мс · смен скорости ${rateN - hs.r0} · ${fast ? "WebCodecs" : "плеер"}${rec?.stream?.err ? " (WebCodecs, " + rec.stream.err + ")" : ""} · ` +
         `${rec ? rec.w + "×" + rec.h : "нет видео"} · ${String(rateAt(c, t - startOf(pi)).toFixed(2)).replace(".", ",")}×`;
       hs = { t0: now, n: 0, vf: 0, st: 0, lag: 0, dr: 0, r0: rateN, lastT: t, lastF: null };
@@ -868,7 +886,7 @@ export async function openEditor(P, onExit) {
       if (pi >= P.clips.length) { playing = false; t = total(); tlSettle(); syncBar(); draw(); return; }
       const n = P.clips[pi], nr = vids.get(n.media);
       parkHeavy(n.media);
-      t = startOf(pi); setVolume();
+      t = startOf(pi); setVolume(); setTimeout(fpsUpd);
       const eb = ovl(pi - 1) > 0 ? mixEl({ i: pi - 1, b: n }) : null;
       if (eb && eb.ok && eb.v.__on && nr) {
         // после наплыва второй клип уже играет — продолжаем его, без перемотки (тот же файл — меняем элементы местами)
@@ -2914,6 +2932,7 @@ export async function openEditor(P, onExit) {
           (k) => setc(() => { if (k) P.fps = +k; else delete P.fps; }), "fps"));
       if (mode === 0) {
         side.replaceChildren(head("Скорость", (cur !== 1 || c.curve) && (() => set(1))), tabs, info,
+          slowNow ? h("p.hint", { "data-slowhint": "1" }, "В превью замедление — смешиванием соседних кадров копии. Дорисовка кадров по движению («Плавное слоумо», оптический поток) — только в готовом видео.") : null,
           h("div.tiles", {}, [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((v) => h("button" + (!c.curve && Math.abs(cur - v) < 1e-6 ? ".on" : ""), { onclick: () => set(v) }, String(v).replace(".", ",") + "×"))),
           slider("Точно", () => cur, (v) => { c.speed = Math.round(v * 100) / 100; live(); }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => v.toFixed(2).replace(".", ",") + "×" }),
           natBtn, smooth,
@@ -4039,5 +4058,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { get blend() { return lastBlend; }, addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }

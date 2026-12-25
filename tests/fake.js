@@ -74,6 +74,7 @@
     async state(req) {
       const r = runs[req]; if (!r) return { phase: "queued" };
       r.n++;
+      if (r.n >= 3 && r.job === "proxy") files["10 бит/.studio/Съёмка 1.proxy.json"] = new Blob([JSON.stringify({ v: 2, fps: 60, srcFps: 60, vfr: false })]);   // копия обновлена до 60 к/с
       if (r.n >= 3 && r.job === "prepare") { files["10 бит/.studio/Съёмка 2.proxy.mp4"] = await sample; }
       if (r.n >= 3 && r.job === "motion") {   // движение камеры: дрожание по синусам, 20 с по 30 кадров
         const m = [...Array(600)].map((_, i) => [0.012 * Math.sin(i * 1.7), 0.009 * Math.cos(i * 2.3), 0.006 * Math.sin(i * 0.9), 0]);

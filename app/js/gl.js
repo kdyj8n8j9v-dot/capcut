@@ -233,9 +233,11 @@ export function createRenderer(canvas) {
     gl.bindTexture(gl.TEXTURE_2D, o.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, o.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o.t, 0);
   };
-  const src = tex(), src2 = tex(), A = target(), B = target(), C = target(), D = target(), E = target();
+  let src = tex(), srcP = tex();   // кадр и прошлый кадр (смешивание при замедлении)
+  const src2 = tex(), A = target(), B = target(), C = target(), D = target(), E = target();
   const F = target(), G = target(), Q1 = target(), Q2 = target(), T1 = target(), T2 = target();
-  const BG1 = target(), BG2 = target(), BG3 = target(), BG4 = target();   // фон клипа (и второго — в наплыве)   // эффекты: кадр, промежуточный, размытый, шлейф
+  const BG1 = target(), BG2 = target(), BG3 = target(), BG4 = target(), PB = target(), PM = target();
+  let tArr = 0, prevOk = false;   // фон клипа (и второго — в наплыве)   // эффекты: кадр, промежуточный, размытый, шлейф
   let trail = [T1, T2];
   let last2 = null, lastFrame2 = null;
   let last = null, lastFrame = null, fr0 = null;
@@ -252,11 +254,16 @@ export function createRenderer(canvas) {
     // mix — наплыв: { video, sw, sh, fr, frame, w } второго клипа, w — доля второго (0…1)
     canvas,
     // pfx — эффекты по точкам кадра в этот момент (effects.mjs pfxAt): [{ k, a, d?, bands? }]
-    draw(video, sw, sh, out, fr, g, frame, mix, pfx) {
+    // blend — замедление в превью: мс между кадрами исходника при этой скорости; новый кадр плавно проявляется поверх
+    // прошлого за это время (как «смешивание кадров» в Resolve), без рывков на 0,25×. 0 — выкл.
+    draw(video, sw, sh, out, fr, g, frame, mix, pfx, blend = 0) {
       const W = canvas.width, H = canvas.height;
       if (!video || !sw) { last = null; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return; }
+      const fresh = frame == null || last !== video || lastFrame !== frame;
+      if (fresh && blend > 0 && frame != null) { prevOk = last === video; const x = srcP; srcP = src; src = x; }   // прошлый кадр сохраняется
+      else if (fresh && !(blend > 0)) prevOk = false;
       gl.bindTexture(gl.TEXTURE_2D, src);
-      if (frame == null || last !== video || lastFrame !== frame) {
+      if (fresh) {
         const u0 = performance.now();
         // в видеокарту — кадр размером с превью, а не целый 1080×1920 (или 4K): загрузка кадра — самое дорогое в превью,
         // уменьшает браузер сам (быстро). Сколько точек исходника реально видно на экране — столько и берём.
@@ -270,7 +277,7 @@ export function createRenderer(canvas) {
         }
         try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, up); } catch { return; }
         if (window.__perfG) { gl.finish(); window.__perfG.push(performance.now() - u0); }
-        last = video; lastFrame = frame;
+        last = video; lastFrame = frame; tArr = performance.now();
       }
       g = { ...GRADE_DEFAULT, ...g };
       size(A, W, H);
@@ -304,6 +311,15 @@ export function createRenderer(canvas) {
       };
       framePass(A, src, fr, sw, sh);
       let base = A;
+      if (blend > 0 && prevOk) {   // смешивание кадров при замедлении: прошлый → новый за время одного кадра исходника
+        const w = Math.min(1, (performance.now() - tArr) / blend);
+        if (w < 1) {
+          size(PB, W, H); size(PM, W, H);
+          framePass(PB, srcP, fr, sw, sh);
+          pass(P.mix, PM, W, H, PB.t, (p) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.t); gl.uniform1i(p.u("tex2"), 1); gl.uniform1f(p.u("w"), w); gl.activeTexture(gl.TEXTURE0); });
+          base = PM;
+        }
+      }
       if (mix && mix.video && mix.sw) {   // наплыв: второй клип в своём кадре, потом смесь
         gl.bindTexture(gl.TEXTURE_2D, src2);
         let ok = true;

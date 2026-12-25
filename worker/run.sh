@@ -1,6 +1,7 @@
 #!/bin/bash
 # Облачный исполнитель «Студии» на GitHub Actions — работает без Claude.
-#   bash worker/run.sh prepare <файл в IN>     → прокси 1080p H.264 + субтитры (слова) → MEGA OUT/.studio/
+#   bash worker/run.sh prepare <файл в IN>     → прокси 1080p H.264 (частота исходника до 60) + субтитры (слова) → MEGA OUT/.studio/
+#   bash worker/run.sh proxy   <файл в IN>     → только новая копия (старые 30 к/с → частота исходника), без речи и движения
 #   bash worker/run.sh track   <номер задания>  → слежение за точкой (задание в MEGA jobs/<номер>.json) → jobs/<номер>.track.json
 #   bash worker/run.sh motion  <файл в IN>     → движение камеры для стабилизации по готовой копии → MEGA OUT/.studio/
 #   bash worker/run.sh export  <номер задания>  → проект из MEGA OUT/.studio/jobs → H.265 10 бит 4:2:2 из оригиналов → MEGA OUT (одна машина)
@@ -14,6 +15,7 @@ STUDIO="$OUT/.studio"; export STUDIO
 mega_up() { mega-mkdir -p "$2" 2>/dev/null || true; mega-put -c "$1" "$2/" >/dev/null; echo "  ✓ $(basename "$1") → $2"; }
 
 case "$job" in
+  proxy) PROXY_ONLY=1 exec bash "$0" prepare "$arg" ;;
   prepare)
     # имя можно дать без расширения или началом: ищем в IN (без учёта регистра)
     q="$arg"
@@ -32,9 +34,9 @@ for l in sys.stdin:
     ANY_SOURCE=1 bash scripts/cloud.sh pull "$arg"
     src="originals/$arg"; [ -f "$src" ] || { echo "файл не скачался или это не видео" >&2; exit 1; }
     stem="${arg%.*}"; mkdir -p work
-    # прокси для монтажа на iPad: 1080 по короткой стороне, H.264 High, ключевой кадр каждые 0,5 с (точная перемотка)
-    ffmpeg -v error -y -i "$src" -vf "scale='if(gt(iw,ih),-2,1080)':'if(gt(iw,ih),1080,-2)':flags=bicubic,fps=30,format=yuv420p" \
-      -c:v libx264 -preset fast -crf 20 -g 15 -c:a aac -b:a 160k -movflags +faststart "work/$stem.proxy.mp4"
+    # лёгкая копия для монтажа на iPad: 1080, частота исходника до 60 к/с (worker/proxy.sh) + .proxy.json
+    bash worker/proxy.sh "$src" "work/$stem.proxy.mp4"
+    [ "${PROXY_ONLY:-}" = 1 ] && { mega_up "work/$stem.proxy.mp4" "$STUDIO"; mega_up "work/$stem.proxy.json" "$STUDIO"; exit 0; }   # только обновить копию
     # текст речи в журнал не пишем (репозиторий публичный)
     python3 worker/transcribe.py "$src" --language ru -o "work/$stem.transcript.json" 2> work/transcribe.log \
       || { echo "распознавание речи не удалось: $(tail -1 work/transcribe.log)" >&2; exit 1; }
@@ -42,6 +44,7 @@ for l in sys.stdin:
     sfps=$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of csv=p=0 "$src" | head -1)
     python3 worker/motion.py "work/$stem.proxy.mp4" "work/$stem.motion.json" "$sfps" || echo "движение камеры не посчиталось — стабилизацию можно запросить позже" >&2
     mega_up "work/$stem.proxy.mp4" "$STUDIO"
+    mega_up "work/$stem.proxy.json" "$STUDIO"
     mega_up "work/$stem.transcript.json" "$STUDIO"
     [ -f "work/$stem.motion.json" ] && mega_up "work/$stem.motion.json" "$STUDIO" ;;
   megacheck)
