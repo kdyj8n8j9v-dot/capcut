@@ -426,7 +426,7 @@ ul.miss { margin: 4px 0 10px; padding-left: 20px; color: var(--muted); font-size
 .ed.studio .transport { grid-column: 1; grid-row: 3; padding: 4px 8px; gap: 6px; }
 .ed.studio .tl { grid-column: 1; grid-row: 4; height: auto !important; min-height: 0; }
 .ed.studio > .tools, .ed.studio > .clipbar, .ed.studio > .ctxbar { grid-column: 1; grid-row: 5; }
-.ed.studio:not(.with-panel) { grid-template-rows: auto 0 auto minmax(0, 1fr) auto; }
+.ed.studio:not(.with-panel) { grid-template-rows: auto minmax(0, 1fr) auto var(--tlrow0, 50%) auto; }   /* без панели: дорожка с середины до низа */
 .ed.studio .acts .round, .ed.studio .zoom > .round { width: 36px; height: 36px; } .ed.studio .acts { gap: 5px; margin-right: 4px; }
 .ed.studio .transport .play { width: 46px; height: 46px; }
 .ed.studio.full, .ed.studio.pickfull { display: flex; }

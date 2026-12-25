@@ -316,8 +316,10 @@ export async function openEditor(P, onExit) {
     draw();
   }
   const grab = ed.querySelector(".tl-grab"), tl = ed.querySelector(".tl");
+  // «студия»: высота дорожки помнится отдельно — с открытой панелью (дорожка внизу, низкая) и без (дорожка с середины до низа)
+  const tlVar = () => (panel ? "--tlrow" : "--tlrow0"), tlKey = () => (panel ? "tlrowP" : "tlrow0");
   const setTlh = (v) => {
-    if (ed.classList.contains("studio")) { ed.style.setProperty("--tlrow", clamp(v, 140, Math.round(innerHeight * 0.75)) + "px"); return; }   // «студия»: высота дорожки — строка сетки
+    if (ed.classList.contains("studio")) { ed.style.setProperty(tlVar(), clamp(v, 104, Math.round(innerHeight * 0.75)) + "px"); return; }   // «студия»: высота дорожки — строка сетки (своя для «с панелью» и «без»)
     tl.style.height = clamp(v, 96, Math.round(innerHeight * 0.55)) + "px";
   };
   // Раскладка «Студия» (iPad альбомно, компьютер): картинка справа во всю высоту, слева сверху — настройки, снизу — дорожка
@@ -327,7 +329,7 @@ export async function openEditor(P, onExit) {
     const on = wide() && settings.get("layout") !== "classic";
     if (on === ed.classList.contains("studio")) return;
     ed.classList.toggle("studio", on);
-    if (on) { tl.style.height = ""; const v = settings.get("tlrow"); if (v) ed.style.setProperty("--tlrow", v + "px"); }
+    if (on) tl.style.height = "";
     layoutBtn.classList.toggle("on", on);
     requestAnimationFrame(() => { fit(); autoTl(); layout(); });
   }
@@ -335,7 +337,7 @@ export async function openEditor(P, onExit) {
   let gdrag = null;
   grab.addEventListener("pointerdown", (e) => { gdrag = { y: e.clientY, h: tl.offsetHeight }; grab.setPointerCapture(e.pointerId); });
   grab.addEventListener("pointermove", (e) => { if (gdrag) setTlh(gdrag.h + gdrag.y - e.clientY); });
-  grab.addEventListener("pointerup", () => { if (gdrag) { if (ed.classList.contains("studio")) settings.set("tlrow", tl.offsetHeight); else settings.set("tlh", tl.offsetHeight); gdrag = null; } });
+  grab.addEventListener("pointerup", () => { if (gdrag) { if (ed.classList.contains("studio")) settings.set(tlKey(), tl.offsetHeight); else settings.set("tlh", tl.offsetHeight); gdrag = null; } });
   addEventListener("resize", applyLayout); applyLayout();
   const ro = new ResizeObserver(fit); ro.observe(view); ro.observe(scroll);
 
@@ -935,9 +937,9 @@ export async function openEditor(P, onExit) {
     const rows0 = () => ruler.offsetHeight + track.offsetHeight + [subRow, cloudRow, maskRow, fxRow, ovRow, txtRow, sndRow, scRow, scaRow].reduce((a, r) => a + (r && !r.hidden ? r.offsetHeight + 3 : 0), 0);
     if (ed.classList.contains("studio")) {   // «студия»: дорожка по числу рядов (+ запас), остальное — панели; своя высота за «ручку» — главнее
       tlEl.style.height = "";
-      if (settings.get("tlrow")) return;
-      const want = clamp(rows0() + 40, 170, Math.round(innerHeight * 0.55));
-      if (Math.abs((parseFloat(ed.style.getPropertyValue("--tlrow")) || 0) - want) > 6) ed.style.setProperty("--tlrow", want + "px");
+      // с панелью — дорожка опущена до упора (настройкам больше места); без панели — с середины до низа, над строкой инструментов
+      const want = settings.get(tlKey()) || (panel ? clamp(rows0() + 12, 112, Math.round(innerHeight * 0.3)) : Math.min(Math.round(innerHeight * 0.75), Math.max(rows0() + 40, Math.round(innerHeight * 0.5))));
+      if (Math.abs((parseFloat(ed.style.getPropertyValue(tlVar())) || 0) - want) > 6) ed.style.setProperty(tlVar(), want + "px");
       return;
     }
     // на телефоне с открытой панелью превью важнее: таймлайн низкий и прокручивается
