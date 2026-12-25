@@ -216,6 +216,22 @@ for i, x in enumerate(p.get("sounds") or []):
         x["file"] = local
     else:
         print("звук не скачался — его не будет в видео", file=sys.stderr)
+# LUT .cube цвета (ролика и клипов со своим цветом): из «Для монтажа ПАК» или папки приложения; не скачался — без LUT
+luts = {}
+for g in [p.get("grade") or {}] + [s.get("grade") or {} for s in p.get("timeline") or []]:
+    lut = g.get("lut") or {}
+    path = lut.get("path", "")
+    if not path or not (path.startswith("Для монтажа ПАК/") or path.startswith("10 бит/.studio/media/")) or ".." in path or not path.lower().endswith(".cube"):
+        continue
+    if path not in luts:
+        os.makedirs("work/lut", exist_ok=True)
+        local = os.path.abspath(f"work/lut/{len(luts)}.cube")
+        ok = subprocess.run(["mega-get", "/" + path, local], capture_output=True).returncode == 0 and os.path.exists(local)
+        luts[path] = local if ok else None
+        if not ok:
+            print("LUT не скачался — цвет без него", file=sys.stderr)
+    if luts[path]:
+        lut["file"] = luts[path]
 # «за человеком»: маски человека для клипов (worker/person.py) — из MEGA «.studio/<имя>.person.pm»
 if any(o.get("behind") for o in p.get("overlays") or []) or any(not e.get("parent") and (e.get("style") or {}).get("behind") for e in (p.get("scene") or {}).get("elements") or []):
     os.makedirs("originals", exist_ok=True)
@@ -247,7 +263,7 @@ PY
       echo "$req" > work/req.txt
       # каждой части — только её куски оригиналов (worker/slice.py, без перекодирования); склейке — проект, звук и план
       python3 worker/slice.py work/project.json "$k" pack
-      for d in pack/*/work; do for x in fonts ov sc mk; do [ -d "work/$x" ] && cp -r "work/$x" "$d/"; done; done   # свои шрифты, картинки-наложения, картинки графики и фона масок
+      for d in pack/*/work; do for x in fonts ov sc mk lut; do [ -d "work/$x" ] && cp -r "work/$x" "$d/"; done; done   # свои шрифты, картинки-наложения, картинки графики и фона масок
       python3 - work/project.json > work/plan.json <<'PY'
 import json, sys, render
 p = json.load(open(sys.argv[1])); n, fps = render.plan(p)

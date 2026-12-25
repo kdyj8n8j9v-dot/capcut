@@ -7,6 +7,7 @@ All values are display-referred Rec.709 in 0..1, float32. Settings come from the
 document (see README.md); every slider is -1..1 with 0 = no change unless noted.
 """
 import math
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -196,6 +197,43 @@ def wheels_curves(c, g):
     return c
 
 
+# 13. LUT .cube — как app/js/cube.mjs: 0…1 по DOMAIN, округление до 1/65535, трилинейно; сила k
+_CUBES = {}
+
+
+def load_cube(path):
+    if path in _CUBES:
+        return _CUBES[path]
+    n, lo, hi, v = 0, [0.0] * 3, [1.0] * 3, []
+    for raw in open(path, encoding="utf-8", errors="replace"):
+        w = raw.split()
+        if not w or w[0].startswith("#"):
+            continue
+        if w[0] == "LUT_3D_SIZE":
+            n = int(w[1])
+        elif w[0] == "DOMAIN_MIN":
+            lo = [float(x) for x in w[1:4]]
+        elif w[0] == "DOMAIN_MAX":
+            hi = [float(x) for x in w[1:4]]
+        elif w[0][0] in "-+.0123456789" and len(w) >= 3:
+            v += [float(w[0]), float(w[1]), float(w[2])]
+    t = np.round(np.clip(np.array(v[: n ** 3 * 3], np.float64), 0, 1) * 65535) / 65535
+    _CUBES[path] = (n, t.reshape(n, n, n, 3).astype(np.float32), np.array(lo, np.float32), np.array(hi, np.float32))   # [b][g][r]
+    return _CUBES[path]
+
+
+def lut_apply(c, path):
+    n, t, lo, hi = load_cube(path)
+    f = np.clip((c - lo) / (hi - lo), 0, 1) * (n - 1)
+    i = np.minimum(n - 2, np.floor(f)).astype(np.int32)
+    u = (f - i).astype(np.float32)
+    r, g, b = i[..., 0], i[..., 1], i[..., 2]
+    ur, ug, ub = u[..., 0:1], u[..., 1:2], u[..., 2:3]
+    L = lambda dr, dg, db: t[b + db, g + dg, r + dr]
+    m = lambda a, b2, k: a + (b2 - a) * k
+    return m(m(m(L(0, 0, 0), L(1, 0, 0), ur), m(L(0, 1, 0), L(1, 1, 0), ur), ug), m(m(L(0, 0, 1), L(1, 0, 1), ur), m(L(0, 1, 1), L(1, 1, 1), ur), ug), ub)
+
+
 def color(c, g):
     """Steps 3–10 — per-pixel colour (baked into a 3D LUT for rendering). c: ...x3 in 0..1."""
     c = np.clip(c, 0, 1).astype(np.float32)
@@ -251,6 +289,10 @@ def color(c, g):
         c = hsv_to_rgb(h, sat, v)
     # 11–12. колёса (тени/середина/света) и кривые
     c = wheels_curves(np.clip(c, 0, 1), g)
+    lut = g.get("lut") or {}
+    if lut.get("file") and Path(lut["file"]).exists() and float(lut.get("k", 1)) > 0:   # 13. LUT (файл скачал run.sh)
+        c = np.clip(c, 0, 1)
+        c = c + (lut_apply(c, lut["file"]) - c) * np.float32(lut.get("k", 1))
     return np.clip(c, 0, 1)
 
 

@@ -2,7 +2,7 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice } from "./media.js";
+import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice } from "./media.js";
 import { CHROMA_DEFAULT, drawOverlays, ovAt, ovPose, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt, masksAt } from "./subs.mjs";
 import { useFont, packFonts, fontReady } from "./fonts.js";
@@ -21,6 +21,7 @@ import { LOOKS, scaleLook } from "./looks.js";
 import { favStar, favSort, easePicker, mine, favList, recentList, useRecent } from "./fav.js";
 import { askPilot, pilotKey, setPilotKey, PANELS, PROVIDERS, pilotProvider, setPilotProvider } from "./pilot.mjs";
 import { curveTable, CURVE_CH, WHEELS, isIdentity } from "./curves.mjs";
+import { cubes } from "./cube.mjs";
 import { detectBeats } from "./beats.mjs";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
@@ -67,7 +68,10 @@ export async function openEditor(P, onExit) {
   }
   // цвет клипа: свой (clip.grade) или общий цвет ролика
   let gradeCompare = false;   // «До/после» в «Цвете»: пока держите — кадр без цветокоррекции
-  const gradeOf = (c) => (gradeCompare ? {} : (c && c.grade) || P.grade);
+  // LUT цвета (grade.lut.path) — скачать и разобрать один раз; пока грузится, кадр без него
+  const cubeWant = new Set();
+  const needCube = (g) => { const p = g && g.lut && g.lut.path; if (p && !cubes.has(p) && !cubeWant.has(p)) { cubeWant.add(p); ensureCube(p).then(() => draw()).catch((e) => toast("LUT не открылся: " + e.message, 4000)); } return g; };
+  const gradeOf = (c) => (gradeCompare ? {} : needCube((c && c.grade) || P.grade));
   // наплыв в момент time: { i — первый клип, b — второй, w — доля второго, localB — время от начала второго }
   function mixAt(time) {
     const { starts } = clipStarts(P.clips);
@@ -2568,7 +2572,7 @@ export async function openEditor(P, onExit) {
       // у клипа без своего цвета показываем цвет и пресет ролика; первая правка даёт клипу свою копию
       const cur = () => S.grade || P.grade || {}, look = own ? (cc.grade ? cc.look : P.look) : P.look;
       const g = new Proxy({}, { get: (_, k) => cur()[k], set: (_, k, v) => { if (own && !cc.grade) { cc.grade = JSON.parse(JSON.stringify(P.grade)); if (P.look) cc.look = { ...P.look }; layout(); } (S.grade ||= {})[k] = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v; return true; }, has: (_, k) => k in cur() });
-      const tabs = ["Пресеты", ...GROUPS.map((x) => x[0]), "Оттенки", "Колёса", "Кривые"];
+      const tabs = ["Пресеты", ...GROUPS.map((x) => x[0]), "Оттенки", "Колёса", "Кривые", "LUT"];
       // что красим — подписью, а переключить — одной ссылкой (без отдельной вкладки)
       const scope = cc ? h("div.cscope", {}, h("span", {}, own ? "Красим этот клип" : "Красим весь ролик"),
         h("button.link", { onclick: () => { colorScope = own ? 0 : 1; renderPanel(); } }, own ? "Весь ролик" : "Только этот клип")) : null;
@@ -2583,6 +2587,7 @@ export async function openEditor(P, onExit) {
         lookThumbs();
       } else if (colorTab <= GROUPS.length) body = GROUPS[colorTab - 1][1].map(([k, label, min]) => slider(label, () => g[k] ?? GRADE_DEFAULT[k], (v) => g[k] = v, { min: min ?? -1 }));
       else if (colorTab === GROUPS.length + 2) body = wheelsUI(g, cur);
+      else if (colorTab === GROUPS.length + 4) body = lutUI(g, cur);
       else if (colorTab === GROUPS.length + 3) body = curvesUI(g, cur);
       else {
         const b = HSL_BANDS[band], arr = () => ((g.hsl ||= {})[b] ||= [0, 0, 0]);
@@ -3008,6 +3013,25 @@ export async function openEditor(P, onExit) {
       requestAnimationFrame(paint);
       return h("div.wheel-box", {}, h("b", {}, name), cv, slider("Яркость", () => get(k)[2], (v) => { const w = get(k); w[2] = v; put(k, w); }, { min: -1, max: 1, def: 0 }));
     })), h("p.hint", {}, "Тяните шайбу к цвету — тени, середина или света уходят в этот оттенок; ползунок — светлее/темнее. Двойное касание — шайба в центр.")];
+  }
+  // ——— LUT .cube (из «Для монтажа ПАК» или с устройства → копия в MEGA): последний шаг цвета, «Сила» — смешивание с исходным
+  let lutList = null;
+  function lutUI(g, cur) {
+    const L = cur().lut, out = [];
+    const set = (v) => { begin(); g.lut = v; draw(); renderPanel(); save(); };
+    if (L) out.push(h("div.ov-name", {}, icon("color", 16), h("span", {}, "LUT · " + (L.name || L.path.split("/").pop()))),
+      slider("Сила", () => cur().lut?.k ?? 1, (v) => { g.lut = { ...cur().lut, k: v }; draw(); }, { min: 0, max: 1, def: 1, show: (v) => Math.round(v * 100) + " %" }),
+      h("button.link.danger-link", { "data-lut-off": "1", onclick: () => set(undefined) }, "Убрать LUT"));
+    const file = h("input", { type: "file", accept: ".cube", hidden: true, onchange: async () => { const f = file.files[0]; file.value = ""; if (!f) return;
+      try { const path = await addCubeFromDevice(f); set({ path, name: f.name, k: 1 }); } catch (e) { toast(e.message, 5000); } } });
+    out.push(h("div.sl-top.strong", {}, "Выбрать LUT"), file,
+      h("button.btn.wide", { onclick: () => file.click() }, icon("device", 16), "Файл .cube с устройства"));
+    if (!lutList) { lutList = []; packCubes().then((l) => { lutList = l; if (panel === "color") renderPanel(); }).catch(() => {}); }
+    out.push(lutList.length ? h("div.list.luts", {}, lutList.map((f) => h("button.item" + (L?.path === f.path + "/" + f.name ? ".picked" : ""), { "data-lut": f.name, onclick: () => set({ path: f.path + "/" + f.name, name: f.name.replace(/\.cube$/i, ""), k: L?.k ?? 1 }) },
+      icon("color"), h("span.item-main", {}, h("b", {}, f.name.replace(/\.cube$/i, "")), h("small", {}, f.path.replace(/^Для монтажа ПАК\/?/, "") || "ПАК")))))
+      : h("p.hint", {}, "Положите файлы .cube в любую папку «Для монтажа ПАК» — они появятся здесь."));
+    out.push(h("p.hint", {}, "LUT — последний шаг цвета (после ползунков, колёс и кривых). Сборщик ставит тот же файл в готовое видео."));
+    return out;
   }
   // ——— кривые: яркость (на все каналы) и красный, зелёный, синий; касание — новая точка, тянуть — двигать, утащить за край — удалить
   let curveCh = "l";

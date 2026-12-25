@@ -26,6 +26,8 @@ const res = await pg.evaluate(async () => {
   const CG = { saturation: 0.2, curves: { l: [[0, 0.05], [0.3, 0.22], [0.7, 0.8], [1, 0.97]], r: [[0, 0], [0.5, 0.56], [1, 1]], b: [[0.2, 0.1], [1, 1]] },
     wheels: { lift: [0.1, -0.2, 0.05], gamma: [-0.3, 0.1, 0.1], gain: [0.2, 0.3, -0.1] } };
   R.draw(src, 270, 480, { w: 270, h: 480 }, null, CG, null, null, null); out.curves = grab();   // кривые и колёса цвета
+  const { parseCube, cubes } = await import("./js/cube.mjs"); cubes.set("warm", parseCube(await (await fetch("/tests/warm.cube")).text()));
+  R.draw(src, 270, 480, { w: 270, h: 480 }, null, { lut: { path: "warm", k: 0.8 } }, null, null, null); out.lut = grab();   // LUT .cube
   return out;
 });
 for (const [k, d] of Object.entries(res)) fs.writeFileSync(`${dir}/gl_${k}.png`, Buffer.from(d.split(",")[1], "base64"));

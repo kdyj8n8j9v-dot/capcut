@@ -486,3 +486,24 @@ export async function addBuiltinAudio(f) {
   if (!there) { setBusy(key, "Загружаю в MEGA", 0); cloud.upload(PATHS.media, name, blob, (p) => setBusy(key, "Загружаю в MEGA", p)).catch(() => {}).finally(() => setBusy(key, null)); }
   return { key, name: f.name, dur: f.dur || (await audDur(blob)), path };
 }
+
+// ——— LUT .cube: из «Для монтажа ПАК» или с устройства (копия в MEGA «.studio/media» — сборщику); на устройстве — "lut:<путь>"
+export async function packCubes() {
+  return (await cloud.find(PATHS.pack, /\.cube$/i)).map((f) => ({ name: f.name, path: f.path })).sort((a, b) => (a.path + a.name).localeCompare(b.path + b.name, "ru"));
+}
+export async function ensureCube(path) {
+  const { parseCube, cubes } = await import("./cube.mjs");
+  if (cubes.has(path)) return cubes.get(path);
+  let b = await db.get("blobs", "lut:" + path);
+  if (!b) { const i = path.lastIndexOf("/"); b = await cloud.download(path.slice(0, i), path.slice(i + 1)); await db.put("blobs", b, "lut:" + path); }
+  const L = parseCube(await b.text()); cubes.set(path, L); return L;
+}
+export async function addCubeFromDevice(file) {
+  if (!cloud.signedIn()) throw new Error("Сначала войдите в MEGA в «Настройках»: LUT нужен сборщику");
+  const { parseCube, cubes } = await import("./cube.mjs");
+  const L = parseCube(await file.text());
+  const name = (await nameKey(file.name + ":" + file.size)) + ".cube", path = PATHS.media + "/" + name;
+  await db.put("blobs", file, "lut:" + path); cubes.set(path, L);
+  await cloud.upload(PATHS.media, name, file);
+  return path;
+}

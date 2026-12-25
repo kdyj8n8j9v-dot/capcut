@@ -18,6 +18,7 @@ NODE_PATH=$(npm root -g) node tests/e2erender.mjs || r=1   # сквозная с
 node tests/masktest.mjs || r=1   # маски у сборщика: кадр клипа, градиент, картинка
 node tests/beattest.mjs || r=1   # «Ритм»: удары музыки
 node tests/curvetest.mjs || r=1   # кривые и колёса цвета: превью = сборщик
+node tests/cubetest.mjs || r=1   # LUT .cube: превью = сборщик
 NODE_PATH=$(npm root -g) node tests/colorui.mjs || r=1   # колёса и кривые в приложении
 node tests/scenetest.mjs || r=1   # сцена: время от слов, клипов, меток
 node tests/easetest.mjs || r=1   # кривые сцены = GSAP

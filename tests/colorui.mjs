@@ -28,6 +28,14 @@ async function run(label, viewport) {
   await page.screenshot({ path: `tests/shots/wheels-${label}.png` });
   await page.click('[data-tool="undo"]');
   ok(!(await ed(() => window.__ed.P.grade.wheels?.gain?.[1])), "отмена шайбы одним шагом");
+  // LUT из «Для монтажа ПАК»: выбран — кадр теплее, в задании путь и сила
+  await page.click(".panel .seg.scroll >> text=LUT"); await page.waitForSelector('.panel [data-lut="Тёплый.cube"]');
+  await page.click('.panel [data-lut="Тёплый.cube"]'); await page.waitForTimeout(500);
+  const lj = await ed(async () => { const { cubes } = await import("/app/js/cube.mjs"); return { lut: window.__ed.job().grade.lut, loaded: cubes.has("Для монтажа ПАК/LUT/Тёплый.cube") }; });
+  ok(lj.lut?.path === "Для монтажа ПАК/LUT/Тёплый.cube" && lj.lut.k === 1 && lj.loaded, "LUT .cube из ПАК: в задании путь, превью его загрузило");
+  await page.screenshot({ path: `tests/shots/lut-${label}.png` });
+  await page.click('.panel [data-lut-off]');
+  ok(!(await ed(() => window.__ed.P.grade.lut)), "«Убрать LUT»");
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 }
