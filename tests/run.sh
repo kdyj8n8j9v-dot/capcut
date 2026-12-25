@@ -30,4 +30,5 @@ node tests/scenelibtest.mjs || r=1   # встроенные приёмы гра�
 node tests/migratetest.mjs || r=1   # перевод старого в сцену: старое = новое
 NODE_PATH=$(npm root -g) node tests/scenelibapp.mjs || r=1   # приёмы в приложении
 NODE_PATH=$(npm root -g) node tests/footage.mjs || r=1   # футажи и звуки из папок MEGA, встроенные звуки
+NODE_PATH=$(npm root -g) node tests/uploadresume.mjs || r=1   # загрузка с устройства продолжается после перезапуска
 exit $r

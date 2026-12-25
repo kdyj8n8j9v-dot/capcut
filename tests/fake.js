@@ -51,7 +51,13 @@
     },
     async copy(path, name, to) { await ready; const b = files[path + "/" + name]; if (!b) throw new Error("В MEGA нет файла: " + name); files[to + "/" + name] = b; stamps[to + "/" + name] = ++clock; log.push("copy " + path + "/" + name + " → " + to); },
     async download(path, name, onProgress) { await ready; const b = files[path + "/" + name]; if (!b) throw new Error("В MEGA нет файла: " + name); onProgress && onProgress(1); return b; },
-    async upload(path, name, blob, onProgress) { onProgress && onProgress(0.5); await new Promise((r) => setTimeout(r, 300)); files[path + "/" + name] = blob; stamps[path + "/" + name] = ++clock; log.push("upload " + path + "/" + name); },
+    // загрузка по 10 кускам; opts.state/save — продолжение с места (как app/js/megaup.mjs); с какого куска начинали — в localStorage
+    async upload(path, name, blob, onProgress, opts = {}) {
+      const st = opts.state && opts.state.size === blob.size ? { ...opts.state } : { done: 0, size: blob.size };
+      localStorage.setItem("fakeUpStarts", JSON.stringify([...(JSON.parse(localStorage.getItem("fakeUpStarts")) || []), name + "@" + st.done]));
+      for (; st.done < 10; st.done++) { onProgress && onProgress(st.done / 10); await new Promise((r) => setTimeout(r, window.__fakeUpStep || 30)); await opts.save?.({ ...st, done: st.done + 1 }); }
+      files[path + "/" + name] = blob; stamps[path + "/" + name] = ++clock; log.push("upload " + path + "/" + name);
+    },
     async remove(path, name) { delete files[path + "/" + name]; },
     async trash(path, name) { delete files[path + "/" + name]; log.push("trash " + path + "/" + name); },
     async putText(path, name, text) { files[path + "/" + name] = new Blob([text]); stamps[path + "/" + name] = ++clock; log.push("put " + path + "/" + name); },

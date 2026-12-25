@@ -20,8 +20,8 @@ export async function localLibrary() {
   const [known, have] = await Promise.all([db.all("media"), db.keys("blobs")]);
   const hv = new Set(have);
   const kn = new Set(known.map((m) => m.key));
-  return [...known.filter((m) => hv.has(m.key) || files.has(m.key) || busy.has(m.key) || taking.has(m.key)), ...[...taking.values()].filter((m) => !kn.has(m.key)).map((m) => ({ ...m, added: Date.now() }))]
-    .map((m) => ({ ...m, local: hv.has(m.key) || files.has(m.key), inCloud: !!m.uploaded || !!m.inCloud || !m.device }))
+  return [...known.filter((m) => hv.has(m.key) || hv.has(m.key + ".orig") || files.has(m.key) || busy.has(m.key) || taking.has(m.key)), ...[...taking.values()].filter((m) => !kn.has(m.key)).map((m) => ({ ...m, added: Date.now() }))]
+    .map((m) => ({ ...m, local: hv.has(m.key) || hv.has(m.key + ".orig") || files.has(m.key), inCloud: !!m.uploaded || !!m.inCloud || !m.device }))
     .sort((a, b) => (b.added || b.ts || 0) - (a.added || a.ts || 0));
 }
 // Всё в MEGA «Исходники» (и что из этого уже на устройстве).
@@ -34,7 +34,7 @@ export async function library(refresh) {
   for (const f of (src || []).filter((f) => !f.dir && VIDEO.test(f.name))) {
     const key = await nameKey(f.name);
     const m = { ...(byKey.get(key) || {}), key, name: f.name, size: f.size, ts: f.ts, inCloud: true };
-    m.local = have.includes(key) || files.has(key);
+    m.local = have.includes(key) || have.includes(key + ".orig") || files.has(key);
     m.proxy = proxies.has(stem(f.name) + ".proxy.mp4");
     byKey.delete(key); out.push(m);
   }
@@ -45,7 +45,7 @@ export async function library(refresh) {
 // Очистка списка «Медиа». С устройства: копия, слова, движение камеры, запись — освобождает место (в MEGA всё остаётся).
 export async function forgetLocal(key) {
   files.delete(key); urls.delete(key); motions.delete(key);
-  for (const k of [key, key + ".words", key + ".motion"]) await db.del("blobs", k).catch(() => {});
+  for (const k of [key, key + ".words", key + ".motion", key + ".orig", key + ".up"]) await db.del("blobs", k).catch(() => {});
   await db.del("media", key).catch(() => {});
   emit();
 }
@@ -63,12 +63,14 @@ export async function projectsUsing(keys) {
   return ps.filter((p) => (p.clips || []).some((c) => keys.includes(c.media)) || (p.overlays || []).some((o) => keys.includes(o.media))).map((p) => p.name || "Проект");
 }
 
-// Адрес для превью: файл этого сеанса или сохранённая копия. null — на устройстве копии нет.
-// сам файл копии (для быстрого воспроизведения через WebCodecs)
-export async function mediaBlob(key) { return files.get(key) || await db.get("blobs", key); }
+// Адрес для превью: файл этого сеанса, копия сборщика или сохранённый оригинал с устройства (пока нет копии).
+// null — на устройстве ничего нет. mediaBlob — сам файл (для быстрого воспроизведения через WebCodecs)
+const localBlob = async (key) => files.get(key) || await db.get("blobs", key)
+  || ((await db.get("media", key))?.dur ? await db.get("blobs", key + ".orig") : null);   // оригинал — только если устройство его показывает
+export async function mediaBlob(key) { return localBlob(key); }
 export async function mediaUrl(key) {
   if (urls.has(key)) return urls.get(key);
-  const b = files.get(key) || await db.get("blobs", key);
+  const b = await localBlob(key);
   if (!b) return null;
   const u = URL.createObjectURL(b);
   urls.set(key, u);
@@ -101,6 +103,8 @@ async function fetchProxy(m) {
   await db.put("blobs", new Blob([blob], { type: "video/mp4" }), m.key);
   // дальше превью играет лёгкую копию, а не оригинал с устройства (4K с iPhone на ускорении iPad не успевает показывать)
   files.delete(m.key); urls.delete(m.key);
+  // оригинал с устройства больше не нужен на iPad: он в MEGA, а превью — копия сборщика (место)
+  if ((await db.get("media", m.key))?.uploaded) for (const k of [".orig", ".up"]) await db.del("blobs", m.key + k).catch(() => {});
   try { await db.put("blobs", await cloud.getText(PATHS.studio, stem(m.name) + ".transcript.json"), m.key + ".words"); } catch {}
   try { await db.put("blobs", await cloud.getText(PATHS.studio, stem(m.name) + ".motion.json"), m.key + ".motion"); } catch {}   // для стабилизации
   const info = await probe(await mediaUrl(m.key));
@@ -140,12 +144,54 @@ export async function ensure(m) {
   } finally { taking.delete(m.key); setBusy(m.key, null); }
 }
 
-// Продолжить подготовки, начатые до перезапуска приложения.
+// Продолжить загрузки оригиналов и подготовки, начатые до перезапуска приложения.
 export async function resumePending() {
+  resumeUploads().catch(() => {});
   const p = settings.get("prep") || {};
   if (!Object.keys(p).length || !cloud.signedIn() || !github.has()) return;
   const lib = await library().catch(() => []);
   for (const m of lib) if (p[m.key] && !m.local) ensure(m).catch(() => {});
+}
+
+// ——— Оригинал с устройства → MEGA «Исходники». Оригинал сразу кладётся в память устройства (IndexedDB), а ход загрузки
+// (адрес, ключ, принятые куски) — после каждого куска: закрыли приложение — при открытии превью сразу, загрузка с места.
+const uploading = new Map();   // key → загрузка, идущая сейчас
+function keepOriginal(key, file) {
+  navigator.storage?.persist?.().catch(() => {});   // чтобы Safari не стёр сохранённое при нехватке места
+  return db.put("blobs", file, key + ".orig").catch(() => {});   // нет места — загрузка просто не продолжится после перезапуска
+}
+function uploadOriginal(rec, blob) {
+  const key = rec.key;
+  if (uploading.has(key)) return uploading.get(key);
+  const run = (async () => {
+    try {
+      const there = (await cloud.list(PATHS.in) || []).find((f) => f.name === rec.name && f.size === blob.size);
+      if (!there) {
+        const state = await db.get("blobs", key + ".up").catch(() => null);
+        setBusy(key, "Загружаю в MEGA", 0);
+        await cloud.upload(PATHS.in, rec.name, blob, (p) => setBusy(key, "Загружаю в MEGA", p),
+          { state: state || undefined, save: (st) => db.put("blobs", st, key + ".up").catch(() => {}) });
+      }
+      await db.del("blobs", key + ".up").catch(() => {});
+      await saveMeta({ key, uploaded: true });
+    } finally { uploading.delete(key); setBusy(key, null); }
+  })();
+  uploading.set(key, run);
+  return run;
+}
+// незаконченные загрузки (после перезапуска, возврата из фона, появления связи) — продолжить
+export async function resumeUploads() {
+  if (!cloud.signedIn()) return;
+  for (const m of await db.all("media").catch(() => [])) {
+    if (!m.device || m.uploaded || uploading.has(m.key)) continue;
+    const b = files.get(m.key) || await db.get("blobs", m.key + ".orig").catch(() => null);
+    if (!b) continue;
+    uploadOriginal(m, b).then(() => github.has() && ensureProxy({ ...m, proxy: false })).catch(() => {});
+  }
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") resumeUploads().catch(() => {}); });
+  addEventListener("online", () => resumeUploads().catch(() => {}));
 }
 
 // Файл с устройства: превью сразу (если устройство умеет его показать), оригинал — в MEGA «Исходники» для сборщика.
@@ -154,19 +200,13 @@ export async function addFromDevice(file) {
   files.set(key, file); urls.delete(key);
   let info = null;
   try { info = await probe(await mediaUrl(key)); } catch { files.delete(key); urls.delete(key); }
-  const rec = await saveMeta({ key, name: file.name.normalize("NFC"), size: file.size, ts: Math.floor(Date.now() / 1000), device: true, ...(info || {}) });
+  const rec = await saveMeta({ key, name: file.name.normalize("NFC"), size: file.size, ts: Math.floor(Date.now() / 1000), device: true, uploaded: false, ...(info || {}) });
+  const kept = keepOriginal(key, file);
   const upload = (async () => {
-    try {
-      const there = (await cloud.list(PATHS.in) || []).find((f) => f.name === rec.name && f.size === file.size);
-      if (!there) {
-        setBusy(key, "Загружаю в MEGA", 0);
-        await cloud.upload(PATHS.in, rec.name, file, (p) => setBusy(key, "Загружаю в MEGA", p));
-      }
-      await saveMeta({ key, uploaded: true });
-      setBusy(key, null);
-      // копия для превью и слова речи — чтобы файл открывался и после перезапуска приложения
-      await ensureProxy({ ...rec, proxy: false });
-    } catch (e) { setBusy(key, null); throw e; }
+    await uploadOriginal(rec, file);
+    await kept;
+    // копия для превью и слова речи — чтобы файл открывался и после перезапуска приложения
+    await ensureProxy({ ...rec, proxy: false });
   })();
   return { rec: info ? rec : null, upload };
 }
