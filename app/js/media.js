@@ -160,23 +160,57 @@ function keepOriginal(key, file) {
   navigator.storage?.persist?.().catch(() => {});   // чтобы Safari не стёр сохранённое при нехватке места
   return db.put("blobs", file, key + ".orig").catch(() => {});   // нет места — загрузка просто не продолжится после перезапуска
 }
+// Safari не грузит в фоне (iOS усыпляет веб-приложение) — пока идёт загрузка, экран не гаснет
+let wl = null;
+async function wake() {
+  try {
+    if (uploading.size && !wl && document.visibilityState === "visible" && navigator.wakeLock) {
+      wl = await navigator.wakeLock.request("screen"); wl.addEventListener("release", () => { wl = null; });
+    } else if (!uploading.size && wl) { const w = wl; wl = null; await w.release(); }
+  } catch {}
+}
+// ход всех загрузок с устройства: { n, p } (для значка), null — ничего не грузится
+export function uploadsState() {
+  if (!uploading.size) return null;
+  const ps = [...uploading.keys()].map((k) => busy.get(k)?.p || 0);
+  return { n: ps.length, p: ps.reduce((a, b) => a + b, 0) / ps.length };
+}
+// тот же файл уже есть в MEGA «Исходники» — загружен приложением MEGA (оно грузит и в фоне) или с другого устройства.
+// Совпадение имени и размера; если имя другое (приложение MEGA называет файлы по-своему), но размер тот же, расширение то же
+// и он появился после того, как файл взяли в программу, и он такой один, — переименовываем его в имя файла программы
+// (сборщик ищет оригинал по имени).
+const extOf2 = (n) => (n.match(/\.[^.]+$/) || [""])[0].toLowerCase();
+async function foundInMega(rec, size, refresh) {
+  if (refresh) await cloud.update().catch(() => {});
+  const list = (await cloud.list(PATHS.in).catch(() => null)) || [];
+  const nm = rec.name.normalize("NFC").toLowerCase();
+  if (list.some((f) => !f.dir && f.size === size && f.name.toLowerCase() === nm)) return true;
+  const since = (rec.added || 0) / 1000 - 600;
+  const cand = list.filter((f) => !f.dir && f.size === size && extOf2(f.name) === extOf2(rec.name) && (f.ts || 0) >= since);
+  if (cand.length !== 1 || !cloud.rename) return false;
+  try { await cloud.rename(PATHS.in, cand[0].name, rec.name); return true; } catch { return false; }
+}
 function uploadOriginal(rec, blob) {
   const key = rec.key;
   if (uploading.has(key)) return uploading.get(key);
   const run = (async () => {
+    const ac = new AbortController();
+    let found = false;
+    const watch = setInterval(async () => { if (!found && await foundInMega(rec, blob.size, true)) { found = true; ac.abort(); } }, window.__pickEvery || 20000);
     try {
-      const there = (await cloud.list(PATHS.in) || []).find((f) => f.name === rec.name && f.size === blob.size);
-      if (!there) {
+      if (!(await foundInMega(rec, blob.size))) {
         const state = await db.get("blobs", key + ".up").catch(() => null);
-        setBusy(key, "Загружаю в MEGA", 0);
-        await cloud.upload(PATHS.in, rec.name, blob, (p) => setBusy(key, "Загружаю в MEGA", p),
-          { state: state || undefined, save: (st) => db.put("blobs", st, key + ".up").catch(() => {}) });
+        setBusy(key, "Загружаю в MEGA", state ? 0.01 : 0);
+        try {
+          await cloud.upload(PATHS.in, rec.name, blob, (p) => setBusy(key, "Загружаю в MEGA", p),
+            { state: state || undefined, save: (st) => db.put("blobs", st, key + ".up").catch(() => {}), signal: ac.signal });
+        } catch (e) { if (!found) throw e; }   // остановили сами: файл уже загружен приложением MEGA
       }
       await db.del("blobs", key + ".up").catch(() => {});
       await saveMeta({ key, uploaded: true });
-    } finally { uploading.delete(key); setBusy(key, null); }
+    } finally { clearInterval(watch); uploading.delete(key); setBusy(key, null); wake(); }
   })();
-  uploading.set(key, run);
+  uploading.set(key, run); wake();
   return run;
 }
 // незаконченные загрузки (после перезапуска, возврата из фона, появления связи) — продолжить
@@ -190,7 +224,7 @@ export async function resumeUploads() {
   }
 }
 if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") resumeUploads().catch(() => {}); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { resumeUploads().catch(() => {}); wake(); } });
   addEventListener("online", () => resumeUploads().catch(() => {}));
 }
 

@@ -568,3 +568,9 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 .wheel-box .sl, .wheel-box > div { width: 100%; }
 .curvebox { display: block; width: 100%; max-width: 260px; aspect-ratio: 1; margin: 8px auto 4px; touch-action: none; }
 .snap-btn { position: absolute; right: 128px; bottom: 8px; z-index: 4; min-height: 30px; padding: 0 8px; background: rgba(44,44,46,.85); }
+
+/* загрузка с устройства в MEGA */
+.upl { position: fixed; z-index: 55; right: 12px; top: calc(env(safe-area-inset-top) + 60px); padding: 5px 12px; border-radius: 999px; border: 0;
+  background: rgba(10, 132, 255, .92); color: #fff; font: 600 12px/1.2 -apple-system, system-ui, sans-serif; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.upl[hidden] { display: none; }
+.upl-help p { margin: 0 0 10px; line-height: 1.4; }

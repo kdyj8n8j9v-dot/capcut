@@ -5,7 +5,7 @@ import { cloud } from "./cloud.js";
 import { github, REPO } from "./github.js";
 import { openEditor } from "./editor.js";
 import { clipStarts } from "./speed.mjs";
-import { resumePending, resumeJobs } from "./media.js";
+import { resumePending, resumeJobs, onMedia, uploadsState } from "./media.js";
 import { pullProjects, removeProject } from "./sync.js";
 
 const root = document.getElementById("app");
@@ -91,8 +91,21 @@ function openSettings() {
   render();
 }
 
+// Значок загрузки с устройства (на любом экране): сколько загружено; касание — как это устроено и что делать
+function uploadBadge() {
+  const el = h("button.upl", { hidden: true, onclick: () => sheet("Загрузка в MEGA", h("div.upl-help", {},
+    h("p", {}, "Оригинал грузится в MEGA для сборки в 4K. Монтировать можно сразу — превью уже на устройстве."),
+    h("p", {}, "Safari не умеет грузить в фоне: если закрыть программу или переключиться, iOS её усыпит. Пока идёт загрузка, экран не гаснет. Закроете — загрузка продолжится с того же места при следующем открытии."),
+    h("p", {}, "Можно загрузить этот же файл приложением MEGA (оно грузит и в фоне) в папку «Исходники» — программа сама его найдёт и остановит свою загрузку.")
+  )) });
+  document.body.append(el);
+  const upd = () => { const s = uploadsState(); el.hidden = !s; if (s) el.textContent = `⬆ MEGA ${Math.floor(s.p * 100)} %` + (s.n > 1 ? ` · ${s.n} файла` : ""); };
+  onMedia(upd); upd();
+}
+
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
 home();
 resumePending().catch(() => {});
+uploadBadge();
 resumeJobs().catch(() => {});   // стабилизация и слежение, начатые до перезапуска, — продолжают ждать сами

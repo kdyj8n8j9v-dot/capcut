@@ -9,6 +9,7 @@ console.log("продолжение загрузки");
 const { ctx, page, errors } = await openApp(br, { width: 1180, height: 820 }, 1);
 const key = await page.evaluate(async () => {
   window.__fakeUpStep = 400;   // 10 кусков по 0,4 с
+  Object.defineProperty(navigator, "wakeLock", { value: { request: async () => { window.__wl = (window.__wl || 0) + 1; return { addEventListener() {}, release: async () => { window.__wlOff = (window.__wlOff || 0) + 1; } }; } } });
   localStorage.setItem("studio.gh", JSON.stringify("github_pat_ok"));   // сборщик подключён
   localStorage.removeItem("fakeUpStarts");
   const f = new File([await (await fetch("/tests/sample.webm")).blob()], "Съёмка 2.webm", { type: "video/webm" });
@@ -21,6 +22,12 @@ async function until(fn, arg, ms) { const end = Date.now() + ms; while (Date.now
 const idb = (k) => page.evaluate(async (k) => { const { db } = await import("/app/js/store.js"); const v = await db.get("blobs", k); return v == null ? null : v instanceof Blob ? "blob:" + v.size : v; }, k);
 await until(async (k) => { const { db } = await import("/app/js/store.js"); const v = await db.get("blobs", k + ".up"); return v && v.done >= 4; }, key, 15000);
 ok(String(await idb(key + ".orig")).startsWith("blob:"), "оригинал сразу сохранён на устройстве");
+ok(/⬆ MEGA [1-9]\d? %/.test(await page.locator(".upl:not([hidden])").textContent().catch(() => "")), "значок «⬆ MEGA N %» на экране");
+ok(await page.evaluate(() => window.__wl >= 1), "пока грузится — экран не гаснет (Wake Lock)");
+await page.click(".upl"); await page.waitForTimeout(200);
+ok(/продолжится с того же места/.test(await page.locator(".sheet").last().textContent()), "касание значка — объяснение: фон, продолжение, приложение MEGA");
+await page.click('.sheet [aria-label="Закрыть"]'); await page.waitForTimeout(200);
+await page.screenshot({ path: "tests/shots/upload-ipad.png" });
 await page.reload(); await page.waitForSelector(".home");
 const t0 = Date.now();
 const url = await page.evaluate(async (k) => (await import("/app/js/media.js")).mediaUrl(k), key);
@@ -33,6 +40,22 @@ ok(await page.evaluate(() => !!window.__fakeFiles["Исходники/Съёмк
 ok(await idb(key + ".up") == null, "ход загрузки убран после окончания");
 await until(async (k) => { const { db } = await import("/app/js/store.js"); return !!(await db.get("blobs", k)) && !(await db.get("blobs", k + ".orig")); }, key, 60000);
 ok(String(await idb(key)).startsWith("blob:") && await idb(key + ".orig") == null, "копия сборщика скачана — локальный оригинал убран (место)");
+ok(await page.locator(".upl").isHidden(), "загрузок нет — значка нет");
+
+// тот же файл загружен приложением MEGA (под своим именем) — программа находит его, останавливает свою загрузку и переименовывает
+const key3 = await page.evaluate(async () => {
+  window.__fakeUpStep = 1500; window.__pickEvery = 400;
+  const b = await (await fetch("/tests/sample.webm")).blob();
+  const f = new File([b, new Uint8Array(1234)], "Съёмка 3.webm", { type: "video/webm" });
+  const m = await import("/app/js/media.js"), { nameKey } = await import("/app/js/store.js");
+  m.addFromDevice(f).then((r) => r.upload.catch(() => {}));
+  setTimeout(() => { window.__fakeFiles["Исходники/IMG_0042.webm"] = new Blob([b, new Uint8Array(1234)]); window.__fakeStamps["Исходники/IMG_0042.webm"] = Math.floor(Date.now() / 1000); }, 1200);
+  return nameKey(f.name);
+});
+await until(async (k) => { const { db } = await import("/app/js/store.js"); return (await db.get("media", k))?.uploaded; }, key3, 10000);
+const log3 = await page.evaluate(() => window.__fakeLog.join("\n"));
+ok(/rename IMG_0042\.webm → Съёмка 3\.webm/.test(log3) && !/upload Исходники\/Съёмка 3/.test(log3) && await page.evaluate(() => !!window.__fakeFiles["Исходники/Съёмка 3.webm"]),
+  "загружен приложением MEGA → своя загрузка остановлена, файл найден и назван как в программе");
 ok(!errors.length, "без ошибок страницы" + (errors.length ? ": " + errors.join("; ") : ""));
 await ctx.close(); await br.close();
 console.log(failed ? `ошибок: ${failed}` : "загрузка: всё ок");

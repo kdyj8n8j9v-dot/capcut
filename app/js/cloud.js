@@ -161,6 +161,7 @@ const real = {
     for (const o of olds) { try { await o.delete(true); detach(o); } catch {} }
     onProgress && onProgress(1);
   },
+  async rename(path, name, to) { const n = await this.node(path, name); if (!n) throw new Error("В MEGA нет файла: " + name); try { await n.rename(to); } catch (e) { throw new Error(explain(e)); } },
   async removeNode(f) { const n = f && f._n; if (n) { await n.delete(true); detach(n); } },
   async remove(path, name) { const n = await this.node(path, name); if (n) { await n.delete(true); detach(n); } },
   // в Корзину MEGA (можно вернуть из приложения MEGA), а не навсегда

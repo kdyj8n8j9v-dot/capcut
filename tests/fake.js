@@ -25,7 +25,7 @@
     files["10 бит/.studio/Съёмка 1.transcript.json"] = new Blob([JSON.stringify({ words: "Привет, это проверка субтитров. Каждое слово стоит на своём месте, и текст можно править!".split(" ").map((x, i) => ({ text: x, start: 0.3 + i * 0.5, end: 0.3 + i * 0.5 + 0.4 })) })]);
   })();
   const s = { get: (k) => JSON.parse(localStorage.getItem("studio." + k)), set: (k, v) => localStorage.setItem("studio." + k, JSON.stringify(v)) };
-  window.__fakeLog = log; window.__fakeFiles = files;
+  window.__fakeLog = log; window.__fakeFiles = files; window.__fakeStamps = stamps;
   window.__fakeCloud = {
     signedIn: () => !!s.get("mega"), account: () => s.get("mega")?.email || "",
     async login(email, password) { if (password !== "верный") throw new Error("Неверная почта или пароль MEGA."); s.set("mega", { email }); },
@@ -55,9 +55,10 @@
     async upload(path, name, blob, onProgress, opts = {}) {
       const st = opts.state && opts.state.size === blob.size ? { ...opts.state } : { done: 0, size: blob.size };
       localStorage.setItem("fakeUpStarts", JSON.stringify([...(JSON.parse(localStorage.getItem("fakeUpStarts")) || []), name + "@" + st.done]));
-      for (; st.done < 10; st.done++) { onProgress && onProgress(st.done / 10); await new Promise((r) => setTimeout(r, window.__fakeUpStep || 30)); await opts.save?.({ ...st, done: st.done + 1 }); }
+      for (; st.done < 10; st.done++) { if (opts.signal?.aborted) throw new Error("Загрузка остановлена"); onProgress && onProgress(st.done / 10); await new Promise((r) => setTimeout(r, window.__fakeUpStep || 30)); await opts.save?.({ ...st, done: st.done + 1 }); }
       files[path + "/" + name] = blob; stamps[path + "/" + name] = ++clock; log.push("upload " + path + "/" + name);
     },
+    async rename(path, name, to) { const b = files[path + "/" + name]; if (!b) throw new Error("В MEGA нет файла: " + name); delete files[path + "/" + name]; files[path + "/" + to] = b; stamps[path + "/" + to] = stamps[path + "/" + name]; log.push("rename " + name + " → " + to); },
     async remove(path, name) { delete files[path + "/" + name]; },
     async trash(path, name) { delete files[path + "/" + name]; log.push("trash " + path + "/" + name); },
     async putText(path, name, text) { files[path + "/" + name] = new Blob([text]); stamps[path + "/" + name] = ++clock; log.push("put " + path + "/" + name); },
