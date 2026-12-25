@@ -148,6 +148,23 @@ export async function openEditor(P, onExit) {
   const guides = h("div.guides", { hidden: true });
   const guideBtn = h("button.chip.guide-btn", { onclick: () => { settings.set("guides", !settings.get("guides")); fit(); } }, "Рамка");
   const fullBtn = h("button.chip.full-btn", { onclick: () => setFull(true), "aria-label": "На весь экран" }, icon("expand", 18));
+  // «Сохранить кадр»: снимок того, что видно в превью (видео, слои смешивания, графика) — PNG в «Фото»/«Файлы»
+  const snapBtn = h("button.chip.snap-btn", { onclick: () => snapshot(), "aria-label": "Сохранить кадр", "data-snap": "1" }, icon("photo", 18));
+  let snapRes = false;
+  async function snapshot() {
+    pause(); snapRes = true; fit(); draw();
+    const c = document.createElement("canvas"); c.width = canvas.width; c.height = canvas.height; const g = c.getContext("2d");
+    g.drawImage(canvas, 0, 0);
+    for (const [m, b] of blendCvs) if (!b.hidden && b.isConnected) { g.globalCompositeOperation = blendOf(m)[2] || "source-over"; g.drawImage(b, 0, 0, c.width, c.height); }
+    g.globalCompositeOperation = "source-over"; g.drawImage(over, 0, 0, c.width, c.height);
+    snapRes = false; fit(); draw();
+    const blob = await new Promise((r) => c.toBlob(r, "image/png")); if (!blob) return toast("Не удалось снять кадр");
+    const name = `Кадр ${fmtTime(t, true).replace(/[:,]/g, "-")}.png`, file = new File([blob], name, { type: "image/png" });
+    window.__lastSnap = { w: c.width, h: c.height, size: blob.size };
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+    const a = h("a", { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove();
+    toast("Кадр сохранён: " + name, 2500);
+  }
   // полноэкранный просмотр: только видео и простые кнопки внизу (сами прячутся во время воспроизведения)
   const fsPlay = h("button.round.fs-play", { onclick: (e) => { e.stopPropagation(); toggle(); fsShow(); }, "aria-label": "Пуск или пауза" }, icon("play", 22));
   const fsTime = h("span.fs-time", {}, "0:00");
@@ -161,7 +178,7 @@ export async function openEditor(P, onExit) {
   const pickSeek = h("input.pick-seek", { type: "range", min: 0, max: 1000, value: 0, hidden: true, "aria-label": "Кадр для выбора точки",
     oninput: (e) => { const loc = locate(t); if (!loc) return; const a = startOf(loc.i), b = a + len(loc.clip); seek(a + (b - a - 0.001) * (+e.target.value / 1000)); }, onpointerdown: (e) => e.stopPropagation() });
   const pickCancel = h("button.pick-cancel", { hidden: true, "data-pick-cancel": "1", onclick: (e) => { e.stopPropagation(); pickPoint = false; pickDrag = null; syncPick(); renderPanel(); draw(); } }, "Отмена");
-  const view = h("div.view", {}, canvas, over, guides, empty, guideBtn, fullBtn, fsCtl, pickHint, stabBadge, pickCancel, pickSeek);
+  const view = h("div.view", {}, canvas, over, guides, empty, guideBtn, fullBtn, snapBtn, fsCtl, pickHint, stabBadge, pickCancel, pickSeek);
   const side = h("aside.panel", { hidden: true });
   { const rc = side.replaceChildren.bind(side); side.replaceChildren = (...a) => rc(...a.flat(9).filter((x) => x != null && x !== false && x !== "")); }   // «нет элемента» не печатается словом null
   const tNow = h("span.t-now", {}, "0:00,0"), tAll = h("span.t-all", {}, "0:00");
@@ -241,7 +258,7 @@ export async function openEditor(P, onExit) {
   function syncBar() {
     undoBtn.disabled = undoBtn2.disabled = !undo.length; redoBtn.disabled = redoBtn2.disabled = !redo.length;
     const none = !P.clips.length;
-    empty.hidden = !none; canvas.hidden = over.hidden = guideBtn.hidden = fullBtn.hidden = none;
+    empty.hidden = !none; canvas.hidden = over.hidden = guideBtn.hidden = fullBtn.hidden = snapBtn.hidden = none;
     fsPlay.replaceChildren(icon(playing ? "pause" : "play", 22)); fsUpd();
     if (full) { if (playing) fsHide(); else fsShow(true); }
     const ok = objKind(), clipMode = !ok && !!sel && (!panel || CLIP_PANELS.has(panel) || panel === "color");
@@ -279,7 +296,7 @@ export async function openEditor(P, onExit) {
     if (bw <= 0 || bh <= 0) return;
     const k = Math.min(bw / o.w, bh / o.h), cw = Math.round(o.w * k), ch = Math.round(o.h * k);
     canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
-    const dpr = Math.min(2, devicePixelRatio || 1), q = Math.min(1, 1080 / (Math.min(cw, ch) * dpr));
+    const dpr = Math.min(2, devicePixelRatio || 1), q = snapRes ? 1080 / (Math.min(cw, ch) * dpr) : Math.min(1, 1080 / (Math.min(cw, ch) * dpr));   // снимок кадра — в 1080 по короткой стороне
     canvas.width = Math.max(2, Math.round(cw * dpr * q)); canvas.height = Math.max(2, Math.round(ch * dpr * q));
     over.style.width = cw + "px"; over.style.height = ch + "px";
     sizeVids(cw, ch); over.width = canvas.width; over.height = canvas.height;

@@ -36,6 +36,9 @@ async function run(label, viewport) {
   await page.screenshot({ path: `tests/shots/lut-${label}.png` });
   await page.click('.panel [data-lut-off]');
   ok(!(await ed(() => window.__ed.P.grade.lut)), "«Убрать LUT»");
+  await page.click("[data-snap]"); await page.waitForTimeout(400);
+  const sn = await ed(() => window.__lastSnap);
+  ok(sn && sn.w > 100 && sn.size > 2000, "«Сохранить кадр»: PNG того, что в превью " + JSON.stringify(sn));
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 }

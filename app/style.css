@@ -315,7 +315,7 @@ textarea.txt { font-size: 17px; }
 .full-btn { position: absolute; right: 86px; bottom: 8px; z-index: 4; min-height: 30px; padding: 0 8px; background: rgba(44,44,46,.85); }
 .fs-ctl { display: none; }
 .ed.full { background: #000; }
-.ed.full > .bar, .ed.full .panel, .ed.full .transport, .ed.full .tl, .ed.full .tools, .ed.full .guide-btn, .ed.full .full-btn { display: none !important; }
+.ed.full > .bar, .ed.full .panel, .ed.full .transport, .ed.full .tl, .ed.full .tools, .ed.full .guide-btn, .ed.full .full-btn, .ed.full .snap-btn { display: none !important; }
 .ed.full .stage { flex: 1; }
 .ed.full .view canvas { border-radius: 0; box-shadow: none; }
 .ed.full .fs-ctl { display: flex; position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; align-items: center; gap: 12px;
@@ -374,7 +374,7 @@ textarea.txt { font-size: 17px; }
 .hint.warn { color: #ffd60a; }
 /* выбор точки для стабилизации — на весь экран */
 .ed.pickfull { background: #000; }
-.ed.pickfull > .bar, .ed.pickfull .panel, .ed.pickfull .transport, .ed.pickfull .tl, .ed.pickfull .tools, .ed.pickfull .guide-btn, .ed.pickfull .full-btn, .ed.pickfull .stab-badge { display: none !important; }
+.ed.pickfull > .bar, .ed.pickfull .panel, .ed.pickfull .transport, .ed.pickfull .tl, .ed.pickfull .tools, .ed.pickfull .guide-btn, .ed.pickfull .full-btn, .ed.pickfull .snap-btn, .ed.pickfull .stab-badge { display: none !important; }
 .ed.pickfull .stage { flex: 1; }
 .pick-cancel { position: absolute; right: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 6; background: rgba(0,0,0,.72); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 16px; font-weight: 600; box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
 .view input.pick-seek { position: absolute; right: auto; left: 16px; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 6; width: calc(100% - 32px); box-sizing: border-box; margin: 0; accent-color: #30d158; height: 32px; }
@@ -567,3 +567,4 @@ textarea.compact { min-height: 40px; resize: none; padding: 8px 12px; }
 .wheel-box .wheel { width: 100%; max-width: 150px; aspect-ratio: 1; touch-action: none; }
 .wheel-box .sl, .wheel-box > div { width: 100%; }
 .curvebox { display: block; width: 100%; max-width: 260px; aspect-ratio: 1; margin: 8px auto 4px; touch-action: none; }
+.snap-btn { position: absolute; right: 128px; bottom: 8px; z-index: 4; min-height: 30px; padding: 0 8px; background: rgba(44,44,46,.85); }
