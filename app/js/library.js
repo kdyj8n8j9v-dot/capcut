@@ -33,7 +33,7 @@ export function openLibrary({ onPick, title, action, foot }) {
   };
   function state(m) {
     const b = busyOf(m.key);
-    if (b) return h("span.badge.busy", {}, b.text + (b.p != null ? ` ${Math.round(b.p * 100)} %` : "…"));
+    if (b && !(m.local && m.dur && /^Обновляю копию/.test(b.text))) return h("span.badge.busy", {}, b.text + (b.p != null ? ` ${Math.round(b.p * 100)} %` : "…"));
     if (!m.local) return h("span.badge.busy", {}, "Жду…");
     if (m.local && m.dur) return picked.includes(m.key) ? h("span.badge.on", {}, icon("check", 16)) : h("span.badge.ok", {}, fmtTime(m.dur));
     return h("span.badge", {}, "Готовлю…");
@@ -45,7 +45,7 @@ export function openLibrary({ onPick, title, action, foot }) {
     if (!items) return list.replaceChildren(h("p.muted.pad", {}, "Загружаю…"));
     if (!ms.length) return list.replaceChildren(h("p.muted.pad", {}, "Здесь будут видео, которые вы взяли с устройства или из MEGA."));
     list.replaceChildren(...ms.map((m) => h("div.item-row", {}, h("button.item" + (picked.includes(m.key) ? ".picked" : ""), { onclick: () => tap(m) },
-      icon("film"), h("span.item-main", {}, h("b", {}, m.name), h("small", {}, fmtSize(m.size) + (m.inCloud || m.uploaded ? " · есть в MEGA" : busyOf(m.key) ? "" : " · только на устройстве"))), state(m)),
+      icon("film"), h("span.item-main", {}, h("b", {}, m.name), h("small", {}, fmtSize(m.size) + (m.inCloud || m.uploaded ? " · есть в MEGA" : busyOf(m.key) ? "" : " · только на устройстве") + (/^Обновляю копию/.test(busyOf(m.key)?.text || "") ? " · обновляю копию до 60 к/с" : ""))), state(m)),
       h("button.item-x", { "aria-label": "Убрать " + m.name, onclick: () => drop(m) }, icon("close", 16)))));
   }
   function tap(m) {
