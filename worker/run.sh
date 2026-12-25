@@ -247,7 +247,7 @@ PY
       echo "$req" > work/req.txt
       # каждой части — только её куски оригиналов (worker/slice.py, без перекодирования); склейке — проект, звук и план
       python3 worker/slice.py work/project.json "$k" pack
-      for d in pack/*/work; do for x in fonts ov; do [ -d "work/$x" ] && cp -r "work/$x" "$d/"; done; done   # свои шрифты, картинки-наложения
+      for d in pack/*/work; do for x in fonts ov sc mk; do [ -d "work/$x" ] && cp -r "work/$x" "$d/"; done; done   # свои шрифты, картинки-наложения, картинки графики и фона масок
       python3 - work/project.json > work/plan.json <<'PY'
 import json, sys, render
 p = json.load(open(sys.argv[1])); n, fps = render.plan(p)

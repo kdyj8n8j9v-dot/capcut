@@ -36,7 +36,11 @@ P = {"id": "slicetest", "name": "slicetest", "output": {"w": W, "h": H}, "clips"
          {"clip": "b", "in": 2.0, "out": 2.6, "freeze": 8.3},
          {"clip": "a", "in": 7.0, "out": 9.0, "frame": {"scale": 1.3, "rot": 4}}],
      "grade": {"exposure": 0.1}, "effects": [{"kind": "trail", "start": 4.0, "end": 6.0}, {"kind": "glitch", "start": 9, "end": 10}],
-     "overlays": [{"kind": "video", "clip": "b", "from": 7.5, "start": 6.0, "end": 9.0, "x": 0.6, "y": 0.3, "scale": 0.4}]}
+     "overlays": [{"kind": "video", "clip": "b", "from": 7.5, "start": 6.0, "end": 9.0, "x": 0.6, "y": 0.3, "scale": 0.4}],
+     # видео в графике сцены (кусок «b», которого больше нигде нет): части должны получить и его
+     "scene": {"v": 1, "elements": [{"id": "v1", "kind": "video", "box": {"x": 0.3, "y": 0.75, "w": 0.4, "h": 0.25}, "style": {"src": "b", "from": 9.2},
+                                     "life": {"from": {"t": 1.0}, "to": {"t": 3.5}}}], "anims": [],
+               "videos": [{"scene": "v1", "media": "b", "from": 9.2, "start": 1.0, "end": 3.5, "volume": 0}]}}
 pj = d / "p.json"
 pj.write_text(json.dumps(P))
 sys.path.insert(0, str(ROOT))

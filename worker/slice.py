@@ -44,6 +44,13 @@ def bounds(p, k):
     return total * i // n, total * (i + 1) // n
 
 
+def ovideos(p):
+    """видео поверх кадра: видео-наложения и видео в графике сцены (scene.videos: media вместо clip) — [{clip, from, start, end, _o}]"""
+    out = [dict(o, _o=o) for o in p.get("overlays") or [] if o.get("kind") == "video"]
+    out += [dict(v, clip=v.get("media"), _o=v) for v in (p.get("scene") or {}).get("videos") or []]
+    return out
+
+
 def ranges(p, A, Bend):
     """{клип: [t0, t1]} — время оригинала, нужное кадрам A…Bend−1 (с разгоном)"""
     clips, segs = p["clips"], p["timeline"]
@@ -77,8 +84,8 @@ def ranges(p, A, Bend):
                 add(seg["clip"], seg["in"], seg["in"] + n / float(fps) * R.spd(seg))
         g0 += n - xk[si]
     t0, t1 = A / float(fps), Bend / float(fps)
-    for o in p.get("overlays") or []:
-        if o.get("kind") == "video" and o.get("clip") in clips and o.get("start", 0) < t1 + 1 and o.get("end", 0) > t0 - 6:
+    for o in ovideos(p):
+        if o.get("clip") in clips and o.get("start", 0) < t1 + 1 and o.get("end", 0) > t0 - 6:
             f = float(o.get("from") or 0)
             add(o["clip"], f, f + float(o["end"]) - float(o["start"]) + 1)
     return out   # без запаса: запас добавляет cut()
@@ -158,16 +165,16 @@ def rebase(p, offs, names, probes, fps):
             seg["freeze"] = float(seg["freeze"]) - off
         if seg.get("stab"):
             seg["stab"] = {**seg["stab"], "t0": float(seg["stab"].get("t0", 0)) - off}
-    for o in q.get("overlays") or []:
-        if o.get("kind") == "video" and offs.get(o.get("clip")):
-            o["from"] = float(o.get("from") or 0) - offs[o["clip"]]
+    for o in ovideos(q):
+        if offs.get(o.get("clip")):
+            o["_o"]["from"] = float(o.get("from") or 0) - offs[o["clip"]]
     return q
 
 
 def main(project, K, outdir):
     p = resolve_auto(json.loads(Path(project).read_text()))
     clips = p["clips"]
-    used = list(dict.fromkeys([s["clip"] for s in p["timeline"]] + [o["clip"] for o in p.get("overlays") or [] if o.get("kind") == "video"]))
+    used = list(dict.fromkeys([s["clip"] for s in p["timeline"]] + [o["clip"] for o in ovideos(p) if o.get("clip") in clips]))
     sizes = []
     fps = R.plan(p)[1]
     probes = {k: R.probe(R.clip_path(clips[k])) for k in used}
