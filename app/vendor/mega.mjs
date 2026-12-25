@@ -15001,6 +15001,29 @@ var MutableFile = class _MutableFile extends file_default {
     });
     return promise;
   }
+  // [студия] узел для файла, уже загруженного своим загрузчиком (app/js/megaup.mjs): то же, что в конце upload()
+  putUploaded(opt, hash, finalKey, originalCb) {
+    const [cb, promise] = createPromise(originalCb);
+    const attributes = { ...(opt.attributes || {}), n: opt.name };
+    finalKey = import_buffer.Buffer.from(finalKey);
+    const at = _MutableFile.packAttributes(attributes);
+    getCipher(finalKey).encryptCBC(at);
+    const storedKey = import_buffer.Buffer.from(finalKey);
+    this.storage.aes.encryptECB(storedKey);
+    const fileObject = { h: e64(import_buffer.Buffer.from(hash)), t: 0, a: e64(at), k: e64(storedKey) };
+    const request = { a: "p", t: this.nodeId, n: [fileObject] };
+    const shares = getShares(this.storage.shareKeys, this);
+    if (shares.length > 0) {
+      request.cr = makeCryptoRequest(this.storage, [{ nodeId: fileObject.h, key: finalKey }], shares);
+    }
+    this.api.request(request, (err, response) => {
+      if (err) return cb(err);
+      const file = this.storage._importFile(response.f[0]);
+      this.storage.emit("add", file);
+      cb(null, file);
+    });
+    return promise;
+  }
   upload(opt, source, originalCb) {
     if (!this.directory) throw Error("node is not a directory");
     if (arguments.length === 2 && typeof source === "function") {

@@ -12,6 +12,7 @@ async function fresh(s) { s.files = {}; await s.reload(true); await (await sync(
 
 function explain(e) {
   const m = String(e && e.message || e);
+  if (/^MEGA|^Нет связи|^Вход в MEGA/.test(m)) return m;
   if (/-9\b|ENOENT/.test(m)) return "Неверная почта или пароль MEGA.";
   if (/-26\b|EMFAREQUIRED/.test(m)) return "MFA";
   if (/-15\b|ESID/.test(m)) return "Вход в MEGA устарел — войдите заново в «Настройках».";
@@ -127,30 +128,38 @@ const real = {
     });
   },
   // одна запись в один файл за раз: две быстрые подряд иначе не видят друг друга и оставляют в MEGA два файла с одним именем
-  upload(path, name, blob, onProgress) {
+  // opts: { state, save, signal } — продолжить загрузку с прошлого раза и сохранять ход (app/js/megaup.mjs)
+  upload(path, name, blob, onProgress, opts) {
     const k = path + "/" + norm(name), prev = upQueue.get(k) || Promise.resolve();
-    const run = prev.catch(() => {}).then(() => this.upload0(path, name, blob, onProgress));
+    const run = prev.catch(() => {}).then(() => this.upload0(path, name, blob, onProgress, opts));
     upQueue.set(k, run); run.finally(() => { if (upQueue.get(k) === run) upQueue.delete(k); }).catch(() => {});
     return run;
   },
-  async upload0(path, name, blob, onProgress) {
-    const f = await this.folder(path, true);
+  // шифрование — WebCrypto (быстро, не тормозит интерфейс), куски крупные и параллельно; узел — кодом megajs
+  async upload0(path, name, blob, onProgress, opts = {}) {
+    const s = await this.open(), f = await this.folder(path, true);
     const olds = (f.children || []).filter((c) => !c.directory && norm(c.name) === norm(name));   // все прежние с этим именем (и накопившиеся копии)
-    const up = f.upload({ name, size: blob.size });
-    const fail = new Promise((_, rej) => up.on("error", (e) => rej(new Error(explain(e)))));
-    const CH = 4 << 20;
-    const feed = (async () => {
-      for (let o = 0; o < blob.size; o += CH) {
-        const buf = new Uint8Array(await blob.slice(o, o + CH).arrayBuffer());
-        if (!up.write(buf)) await new Promise((r) => up.once("drain", r));
-        onProgress && onProgress(Math.min(1, (o + buf.length) / blob.size) * 0.98);
-      }
-      up.end();
-      await up.complete;
-      for (const o of olds) { try { await o.delete(true); detach(o); } catch {} }
-      onProgress && onProgress(1);
-    })();
-    await Promise.race([feed, fail]);
+    const { megaUpload, isStale } = await import("./megaup.mjs");
+    const getUrl = () => new Promise((res, rej) => s.api.request({ a: "u", ssl: 2, s: blob.size, ms: 0, r: 0, e: 0, v: 2 }, (e, r) => e ? rej(new Error(explain(e))) : res(r.p)));
+    const post = async (url, body) => {
+      const r = await fetch(url, { method: "POST", body, signal: opts.signal });
+      if (r.status !== 200) { const e = new Error("MEGA: ответ " + r.status); e.status = r.status; throw e; }
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    const prog = (p) => onProgress && onProgress(p * 0.98);
+    let res;
+    try {
+      if (!blob.size) throw Object.assign(new Error("пусто"), { empty: true });
+      try { res = await megaUpload({ blob, state: opts.state, save: opts.save, getUrl, post, onProgress: prog, signal: opts.signal }); }
+      catch (e) { if (!opts.state || !isStale(e)) throw e; res = await megaUpload({ blob, save: opts.save, getUrl, post, onProgress: prog, signal: opts.signal }); }   // адрес прошлого раза устарел — заново
+    } catch (e) {
+      if (!e.empty) throw new Error(explain(e));
+      await new Promise((ok, no) => f.upload({ name, size: 0 }, new Uint8Array(0), (er) => er ? no(new Error(explain(er))) : ok()));   // пустой файл — как раньше
+      res = null;
+    }
+    if (res) { try { await f.putUploaded({ name }, res.hash, res.key); } catch (e) { throw new Error(explain(e)); } }
+    for (const o of olds) { try { await o.delete(true); detach(o); } catch {} }
+    onProgress && onProgress(1);
   },
   async removeNode(f) { const n = f && f._n; if (n) { await n.delete(true); detach(n); } },
   async remove(path, name) { const n = await this.node(path, name); if (n) { await n.delete(true); detach(n); } },
