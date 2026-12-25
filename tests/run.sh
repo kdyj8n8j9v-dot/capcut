@@ -31,4 +31,5 @@ node tests/migratetest.mjs || r=1   # перевод старого в сцен�
 NODE_PATH=$(npm root -g) node tests/scenelibapp.mjs || r=1   # приёмы в приложении
 NODE_PATH=$(npm root -g) node tests/footage.mjs || r=1   # футажи и звуки из папок MEGA, встроенные звуки
 NODE_PATH=$(npm root -g) node tests/uploadresume.mjs || r=1   # загрузка с устройства продолжается после перезапуска
+NODE_PATH=$(npm root -g) node tests/restore.mjs || r=1   # клип без файла — «Восстановить»; одно 4K-видео в памяти
 exit $r

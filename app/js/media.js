@@ -98,8 +98,8 @@ async function saveMeta(m) {
 
 // Скачать копию для превью (и слова речи) из MEGA на устройство.
 async function fetchProxy(m) {
-  setBusy(m.key, "Скачиваю", 0);
-  const blob = await cloud.download(PATHS.studio, stem(m.name) + ".proxy.mp4", (p) => setBusy(m.key, "Скачиваю", p));
+  setBusy(m.key, "Лёгкая копия: скачиваю", 0);
+  const blob = await cloud.download(PATHS.studio, stem(m.name) + ".proxy.mp4", (p) => setBusy(m.key, "Лёгкая копия: скачиваю", p));
   await db.put("blobs", new Blob([blob], { type: "video/mp4" }), m.key);
   // дальше превью играет лёгкую копию, а не оригинал с устройства (4K с iPhone на ускорении iPad не успевает показывать)
   files.delete(m.key); urls.delete(m.key);
@@ -111,13 +111,13 @@ async function fetchProxy(m) {
   return saveMeta({ key: m.key, name: m.name, size: m.size, ts: m.ts, ...info });
 }
 
-const PHASE = { queued: "В очереди", setup: "Готовлю сборщик", work: "Готовлю копию" };
+const PHASE = { queued: "Лёгкая копия: в очереди", setup: "Лёгкая копия: запускаю сборщик", work: "Лёгкая копия: готовлю" };
 // Попросить сборщик сделать копию для превью и субтитры (около 3–4 минут), затем скачать её.
 async function prepare(m) {
   let job = (settings.get("prep") || {})[m.key];
   if (!job || Date.now() - job.at > 6 * 3600e3) {
     job = { req: "p" + uid(), at: Date.now() };
-    setBusy(m.key, "Отправляю");
+    setBusy(m.key, "Лёгкая копия: отправляю");
     await github.dispatch("prepare", { file: "#" + m.key, req: job.req });
     settings.set("prep", { ...(settings.get("prep") || {}), [m.key]: job });
   }
@@ -150,7 +150,8 @@ export async function resumePending() {
   const p = settings.get("prep") || {};
   if (!Object.keys(p).length || !cloud.signedIn() || !github.has()) return;
   const lib = await library().catch(() => []);
-  for (const m of lib) if (p[m.key] && !m.local) ensure(m).catch(() => {});
+  // подготовка, начатая до перезапуска: продолжить, даже если на устройстве есть оригинал (превью из него тяжёлое)
+  for (const m of lib) if (p[m.key] && !(await db.get("blobs", m.key).catch(() => null))) lightCopy(m).catch(() => {});
 }
 
 // ——— Оригинал с устройства → MEGA «Исходники». Оригинал сразу кладётся в память устройства (IndexedDB), а ход загрузки
@@ -220,7 +221,12 @@ export async function resumeUploads() {
     if (!m.device || m.uploaded || uploading.has(m.key)) continue;
     const b = files.get(m.key) || await db.get("blobs", m.key + ".orig").catch(() => null);
     if (!b) continue;
-    uploadOriginal(m, b).then(() => github.has() && ensureProxy({ ...m, proxy: false })).catch(() => {});
+    uploadOriginal(m, b).then(() => lightCopy(m)).catch(() => {});
+  }
+  // оригинал уже в MEGA, а лёгкой копии на устройстве нет (приложение закрылось до неё) — сделать
+  for (const m of await db.all("media").catch(() => [])) {
+    if (!m.device || !m.uploaded || proxying.has(m.key) || busy.has(m.key) || await db.get("blobs", m.key).catch(() => null)) continue;
+    if (github.has()) lightCopy(m).catch(() => {});
   }
 }
 if (typeof document !== "undefined") {
@@ -249,13 +255,23 @@ export async function addFromDevice(file) {
   const upload = (async () => {
     await uploadOriginal(rec, file);
     await kept;
-    // копия для превью и слова речи — чтобы файл открывался и после перезапуска приложения
-    await ensureProxy({ ...rec, proxy: false });
+    // лёгкая копия для превью и слова речи (4K-оригинал iPad показывает с трудом); после перезапуска продолжится сама
+    lightCopy(rec).catch(() => {});
   })();
   return { rec: info ? rec : null, upload };
 }
-async function ensureProxy(m) {
-  try { await prepare(m); await fetchProxy(m); } finally { setBusy(m.key, null); }
+// лёгкая копия сборщика для файла, оригинал которого уже в MEGA: одна на файл, сколько бы раз ни попросили
+const proxying = new Map();
+export function lightCopy(m) {
+  if (proxying.has(m.key)) return proxying.get(m.key);
+  const run = (async () => {
+    if (!github.has()) throw new Error("Для лёгкой копии подключите GitHub в «Настройках»");
+    const st = await cloud.list(PATHS.studio).catch(() => null);
+    if (!(st || []).some((f) => f.name === stem(m.name) + ".proxy.mp4")) await prepare(m);
+    await fetchProxy(m);
+  })().finally(() => { proxying.delete(m.key); setBusy(m.key, null); });
+  proxying.set(m.key, run);
+  return run;
 }
 
 export async function isUploaded(key) {

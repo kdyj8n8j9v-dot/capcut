@@ -2,7 +2,7 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { mediaUrl, mediaBlob, library, ensure, onMedia, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice } from "./media.js";
+import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice } from "./media.js";
 import { CHROMA_DEFAULT, drawOverlays, ovAt, ovPose, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt, masksAt } from "./subs.mjs";
 import { useFont, packFonts, fontReady } from "./fonts.js";
@@ -353,7 +353,7 @@ export async function openEditor(P, onExit) {
   const vids2 = new Map();
   function vid2(key) {
     const r = vids.get(key);
-    if (!r || !r.url) return null;
+    if (!r || !r.url || r.heavy) return null;   // второй 4K-декодер того же файла — нет (наплыв появится с лёгкой копией)
     let x = vids2.get(key);
     if (x && x.url === r.url) return x;
     if (x) { x.v.src = ""; x.v.remove(); }
@@ -370,6 +370,15 @@ export async function openEditor(P, onExit) {
     const a = P.clips[m.i];
     return a.media === m.b.media ? vid2(m.b.media) : vids.get(m.b.media);
   }
+  // Тяжёлое видео (больше 1080p — оригинал с устройства, пока нет лёгкой копии): в памяти держим только одно — то, что
+  // сейчас под линией; остальные отпускаем (несколько 4K-декодеров на iPad — нехватка памяти, iOS перезапускает страницу)
+  function parkHeavy(active) {
+    for (const [k, r] of vids) {
+      if (!r.heavy) continue;
+      if (k === active) { if (r.parked) { r.parked = false; r.v.src = r.url; } }
+      else if (!r.parked) { r.parked = true; r.ok = false; r.v.pause(); if (r.stream) r.stream.stop(); r.v.removeAttribute("src"); r.v.load(); }
+    }
+  }
   async function video(key) {
     if (vids.has(key)) return vids.get(key);
     const url = await mediaUrl(key);
@@ -379,7 +388,7 @@ export async function openEditor(P, onExit) {
     v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", "");
     const rec = { v, w: 0, h: 0, ok: false };
     vids.set(key, rec);
-    v.addEventListener("loadeddata", () => { rec.w = v.videoWidth; rec.h = v.videoHeight; rec.ok = true; seek(t); makeThumbs(key); });
+    v.addEventListener("loadeddata", () => { rec.w = v.videoWidth; rec.h = v.videoHeight; rec.ok = true; rec.heavy = rec.w * rec.h > 2.2e6; if (rec.heavy) parkHeavy(locate(t)?.clip.media); seek(t); makeThumbs(key); });
     v.addEventListener("seeked", draw);
     // счётчик новых кадров: пока видео играет, превью перерисовывает картинку только с новым кадром
     rec.frame = 0; watchFrames(v);
@@ -461,16 +470,56 @@ export async function openEditor(P, onExit) {
   }
   // копии для превью, которых нет на этом устройстве, — подтянуть из MEGA
   let restoring = false;
+  const restoreErr = new Map();   // key → почему не вышло восстановить
+  // «Восстановить»: какие клипы без файла и что с каждым можно сделать — одним касанием все из MEGA, остальные — файлом с устройства
+  async function openRestore() {
+    const miss = [...new Set([...P.clips.map((c) => c.media), ...P.overlays.filter((o) => o.kind === "video").map((o) => o.media)])].filter((k) => k && P.media[k] && !vids.has(k));
+    if (!miss.length) return toast("Все файлы на месте");
+    const lib = cloud.signedIn() ? await library().catch(() => []) : [];
+    const pick = h("input", { type: "file", accept: "video/*", hidden: true });
+    const row = (k) => {
+      const m = lib.find((x) => x.key === k), b = busyOf(k), name = P.media[k].name;
+      const st = b ? b.text + (b.p != null ? " " + Math.round(b.p * 100) + " %" : "…") : restoreErr.get(k) || (m ? (m.proxy ? "Есть в MEGA — скачаю копию" : "Оригинал в MEGA — сборщик сделает копию (~3 мин)") : "Нет ни на устройстве, ни в MEGA");
+      return h("div.rs-row", { "data-restore-key": k }, h("div.rs-main", {}, h("b", {}, name), h("small", {}, st)),
+        m ? null : h("button.btn.small", { "data-restore-pick": k, onclick: () => { pick.onchange = () => relink(k, pick.files[0]); pick.click(); } }, "Выбрать файл"));
+    };
+    const list = h("div.rs-list", {}, miss.map(row));
+    const s = sheet("Клипы без файла", h("div.rs", {},
+      h("p.hint", {}, "Файл клипа не на этом устройстве (iOS могла очистить память или проект открыт на другом устройстве). Монтаж не потерян — нужен только файл."),
+      list, pick,
+      lib.some((m) => miss.includes(m.key)) ? h("button.btn.primary.wide", { "data-restore-all": "1", onclick: () => { restoreErr.clear(); restoreMissing(); toast("Восстанавливаю из MEGA"); } }, "Взять всё из MEGA") : null));
+    const off = onMedia(() => { if (!s.el.isConnected) return off(); const left = miss.filter((k) => P.media[k] && !vids.has(k)); if (!left.length) { off(); s.close(); toast("Файлы на месте"); } else list.replaceChildren(...left.map(row)); });
+  }
+  // файл с устройства вместо пропавшего (то же видео, возможно под другим именем): клипы переходят на него, монтаж прежний
+  async function relink(old, file) {
+    if (!file) return;
+    try {
+      const { rec, upload } = await addFromDevice(file);
+      upload.catch((e) => toast("Не удалось загрузить в MEGA: " + e.message, 6000));
+      if (!rec) return toast("Это устройство не показывает такой формат", 5000);
+      const oldDur = P.media[old]?.dur || 0;
+      begin();
+      if (rec.key !== old) {
+        const np = JSON.parse(JSON.stringify(P).split(old).join(rec.key));   // ключ — 16 знаков sha256: встречается только как ключ файла
+        for (const k of Object.keys(np)) P[k] = np[k];
+      }
+      P.media[rec.key] = { name: rec.name, dur: rec.dur, w: rec.w, h: rec.h };
+      await video(rec.key); layout(); seek(t); save();
+      if (oldDur && Math.abs((rec.dur || 0) - oldDur) > 0.5) toast("Длина видео другая — проверьте клипы", 5000);
+    } catch (e) { toast(e.message, 5000); }
+  }
   async function restoreMissing() {
     const miss = Object.keys(P.media).filter((k) => !vids.has(k));
     if (!miss.length || restoring || !cloud.signedIn()) return;
     restoring = true;
     try {
       const lib = await library();
-      for (const k of miss) {
+      // в MEGA есть: копия готова — скачать, нет — сборщик сделает (все сразу; продолжится и после перезапуска)
+      await Promise.all(miss.map(async (k) => {
         const m = lib.find((x) => x.key === k);
-        if (m && (m.proxy || m.local)) { try { await ensure(m); await video(k); layout(); } catch {} }
-      }
+        if (!m) return;
+        try { if (m.proxy || m.local) await ensure(m); else await lightCopy(m); await video(k); layout(); } catch (e) { restoreErr.set(k, e.message); layout(); }
+      }));
     } catch {} finally { restoring = false; }
   }
   const offMedia = onMedia(() => { if (alive) { for (const k of Object.keys(P.media)) if (!vids.has(k)) video(k).then((r) => r && layout()); else swapLight(k); layoutBusy(); } });
@@ -478,7 +527,7 @@ export async function openEditor(P, onExit) {
   async function swapLight(k) {
     const r = vids.get(k), url = await mediaUrl(k);
     if (!r || !url || r.url === url || playing) return;
-    r.url = url; r.ok = false; r.v.src = url; r.fast = null; loadFast(k, r);
+    r.url = url; r.ok = false; r.heavy = false; r.parked = false; r.v.src = url; r.fast = null; loadFast(k, r);
   }
 
   // «За человеком»: поверх наложений — человек из готового кадра (холст превью) по его маске (worker/person.py; та же
@@ -633,6 +682,7 @@ export async function openEditor(P, onExit) {
   function seek(time, fromScroll) {
     t = clamp(time, 0, total());
     const loc = locate(t);
+    parkHeavy(loc?.clip.media);
     for (const [k, r] of vids) if (!loc || k !== loc.clip.media) r.v.pause();
     if (loc) {
       const rec = vids.get(loc.clip.media);
@@ -815,6 +865,7 @@ export async function openEditor(P, onExit) {
       pi++;
       if (pi >= P.clips.length) { playing = false; t = total(); tlSettle(); syncBar(); draw(); return; }
       const n = P.clips[pi], nr = vids.get(n.media);
+      parkHeavy(n.media);
       t = startOf(pi); setVolume();
       const eb = ovl(pi - 1) > 0 ? mixEl({ i: pi - 1, b: n }) : null;
       if (eb && eb.ok && eb.v.__on && nr) {
@@ -1947,7 +1998,7 @@ export async function openEditor(P, onExit) {
       const el = h("div.clip" + (c.id === sel ? ".sel" : "") + (vids.has(c.media) ? "" : ".missing") + (c.baked ? ".baked" : ""), { "data-id": c.id, style: { width: len(c) * pps + "px", marginRight: -ovl(P.clips.indexOf(c)) * pps + "px" } },
         h("canvas"), h("span.clip-len", {}, fmtTime(len(c), true)), c.grade ? h("span.clip-cc", { title: "Свой цвет" }, "◐") : null, interpFor(c, P, motions) !== "nearest" ? h("span.clip-sm", { title: "Плавные кадры в сборке: " + interpName(interpFor(c, P, motions)) }, "≋") : null, c.reverse ? h("span.clip-rv", { title: "Обратный ход" }, "⟲") : null, c.freeze != null ? h("span.clip-rv", { title: "Стоп-кадр" }, "❚❚") : null, c.stab && c.stab !== "off" ? h("span.clip-st", { title: "Стабилизация" }, "⌖") : null,
         ...(c.keys || []).map((k) => h("i.kf", { style: { left: clamp(outAt(c, k.src), 0, len(c)) * pps + "px" } })),
-        vids.has(c.media) ? null : h("span.clip-note", {}, "нет копии на устройстве"),
+        vids.has(c.media) ? null : h("button.clip-note", { "data-restore": "1", onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); openRestore(); } }, busyOf(c.media) ? "Восстанавливаю…" : "Нет файла · Восстановить"),
         h("div.grip.l", { "data-side": "l" }), h("div.grip.r", { "data-side": "r" }));
       paint(el, c);
       return el;
@@ -3986,5 +4037,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }
