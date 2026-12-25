@@ -7,6 +7,10 @@ const ok = (c, name) => { console.log((c ? "  ✓ " : "  ✗ ") + name); if (!c)
 const br = await browser();
 console.log("продолжение загрузки");
 const { ctx, page, errors } = await openApp(br, { width: 1180, height: 820 }, 1);
+// миниатюры дорожки: готовые сохраняются на устройстве, при новом открытии — сразу из памяти, без декодирования
+const k1 = await page.evaluate(async () => (await import("/app/js/store.js")).nameKey("Съёмка 1.mov"));
+const thOk = await (async () => { for (let i = 0; i < 50; i++) { const n = await page.evaluate(async (k) => ((await (await import("/app/js/store.js")).db.get("blobs", k + ".th")) || []).length, k1); if (n) return n; await page.waitForTimeout(200); } return 0; })();
+ok(thOk >= 1, `миниатюры клипа сохранены на устройстве (${thOk})`);
 const key = await page.evaluate(async () => {
   window.__fakeUpStep = 400;   // 10 кусков по 0,4 с
   Object.defineProperty(navigator, "wakeLock", { value: { request: async () => { window.__wl = (window.__wl || 0) + 1; return { addEventListener() {}, release: async () => { window.__wlOff = (window.__wlOff || 0) + 1; } }; } } });
@@ -29,6 +33,12 @@ ok(/продолжится с того же места/.test(await page.locator(
 await page.click('.sheet [aria-label="Закрыть"]'); await page.waitForTimeout(200);
 await page.screenshot({ path: "tests/shots/upload-ipad.png" });
 await page.reload(); await page.waitForSelector(".home");
+await page.evaluate(() => { const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime"); window.__seeks = 0;
+  Object.defineProperty(HTMLMediaElement.prototype, "currentTime", { get() { return d.get.call(this); }, set(v) { if (!this.closest("body")) window.__seeks++; d.set.call(this, v); }, configurable: true }); });
+await page.click(".card:not(.new)"); await page.waitForSelector(".tl .clip canvas");
+await page.waitForTimeout(800);
+const painted = await page.evaluate(() => { const c = document.querySelector(".tl .clip canvas"); const d = c.getContext("2d").getImageData(0, 0, Math.min(60, c.width), c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return n; });
+ok(painted > 100 && await page.evaluate(() => window.__seeks === 0), "новое открытие: миниатюры сразу из памяти, без перемотки скрытого видео");
 const t0 = Date.now();
 const url = await page.evaluate(async (k) => (await import("/app/js/media.js")).mediaUrl(k), key);
 ok(!!url && Date.now() - t0 < 3000, "после перезапуска превью сразу (из сохранённого оригинала)");

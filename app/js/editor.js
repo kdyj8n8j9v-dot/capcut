@@ -1872,18 +1872,43 @@ export async function openEditor(P, onExit) {
     making = false; renderPanel();
   }
 
-  // ——— миниатюры на дорожке
-  async function makeThumbs(key) {
+  // ——— миниатюры на дорожке. Делаются по одной задаче за раз и только пока ролик не играет: второй декодер 4K иначе
+  // отнимает видеоускоритель у превью. С тяжёлого оригинала (больше 1080p) — реже. Готовые — в память устройства
+  // («ключ.th»): после перезапуска сразу, без декодирования.
+  let thumbQ = Promise.resolve();
+  function makeThumbs(key) {
     if (thumbs.has(key)) return;
     const list = []; thumbs.set(key, list);
-    const url = await mediaUrl(key), m = P.media[key];
-    if (!url || !m) return;
+    thumbQ = thumbQ.then(() => buildThumbs(key, list)).catch(() => {});
+  }
+  const calm = async () => { while (alive && playing) await new Promise((r) => setTimeout(r, 400)); await new Promise((r) => (window.requestIdleCallback || setTimeout)(r, { timeout: 400 })); };
+  const thumbsShown = (key, list) => {
+    paintClips(key); paintOvs(key);
+    if (!P.thumb && P.clips[0]?.media === key && list[0]) { try { P.thumb = list[Math.min(1, list.length - 1)].c.toDataURL("image/jpeg", 0.7); save(); } catch {} }
+  };
+  async function buildThumbs(key, list) {
+    const m = P.media[key];
+    if (!m || !alive) return;
+    const saved = await db.get("blobs", key + ".th").catch(() => null);
+    if (saved && saved.length) {
+      for (const { t: time, b } of saved) {
+        const bm = await createImageBitmap(b), c = document.createElement("canvas");
+        c.width = bm.width; c.height = bm.height; c.getContext("2d").drawImage(bm, 0, 0); bm.close?.();
+        list.push({ t: time, c });
+      }
+      return thumbsShown(key, list);
+    }
+    await calm();
+    const url = await mediaUrl(key);
+    if (!url || !alive) return;
     const v = document.createElement("video");
     v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
     await new Promise((r) => { v.onloadeddata = r; v.onerror = r; });
     if (!v.videoWidth) return;
-    const n = clamp(Math.ceil(m.dur / 2), 1, 40), th = 96, tw = Math.round(th * v.videoWidth / v.videoHeight);
+    const heavy = v.videoWidth * v.videoHeight > 2.2e6;
+    const n = clamp(Math.ceil(m.dur / (heavy ? 4 : 2)), 1, heavy ? 16 : 40), th = 96, tw = Math.round(th * v.videoWidth / v.videoHeight);
     for (let i = 0; i < n && alive; i++) {
+      await calm();
       const time = Math.min(m.dur - 0.05, (i + 0.5) * m.dur / n);
       await new Promise((r) => { v.onseeked = r; v.currentTime = time; setTimeout(r, 1500); });
       const c = document.createElement("canvas"); c.width = tw; c.height = th;
@@ -1891,8 +1916,13 @@ export async function openEditor(P, onExit) {
       list.push({ t: time, c });
       if (i === 0 || i % 4 === 3 || i === n - 1) { paintClips(key); paintOvs(key); }
     }
-    v.src = "";
-    if (!P.thumb && P.clips[0]?.media === key && list[0]) { try { P.thumb = list[Math.min(1, list.length - 1)].c.toDataURL("image/jpeg", 0.7); save(); } catch {} }
+    v.removeAttribute("src"); v.load();
+    thumbsShown(key, list);
+    if (alive && list.length === n) {
+      const out = [];
+      for (const { t: time, c } of list) out.push({ t: time, b: await new Promise((r) => c.toBlob(r, "image/jpeg", 0.75)) });
+      db.put("blobs", out, key + ".th").catch(() => {});
+    }
   }
   function paint(el, clip) {
     const cv = el.querySelector("canvas"), list = thumbs.get(clip.media) || [];

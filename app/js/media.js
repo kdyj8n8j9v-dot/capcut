@@ -45,7 +45,7 @@ export async function library(refresh) {
 // Очистка списка «Медиа». С устройства: копия, слова, движение камеры, запись — освобождает место (в MEGA всё остаётся).
 export async function forgetLocal(key) {
   files.delete(key); urls.delete(key); motions.delete(key);
-  for (const k of [key, key + ".words", key + ".motion", key + ".orig", key + ".up"]) await db.del("blobs", k).catch(() => {});
+  for (const k of [key, key + ".words", key + ".motion", key + ".orig", key + ".up", key + ".th"]) await db.del("blobs", k).catch(() => {});
   await db.del("media", key).catch(() => {});
   emit();
 }
