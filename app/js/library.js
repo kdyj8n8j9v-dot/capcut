@@ -150,7 +150,7 @@ export function openOverlayPicker({ onImage, onVideo, onShape, shapes, onClip })
   let items = null, error = null, q = "";
   const body = h("div.lib", {},
     h("button.item.accent", { onclick: () => file.click() }, icon("photo"), h("span.item-main", {}, h("b", {}, "Фото или видео с этого устройства"), h("small", {}, "Копия сама загрузится в MEGA — её возьмёт сборщик.")), file),
-    h("button.item.accent", { onclick: () => { s.close(); openLibrary({ onPick: (recs) => recs.forEach(onVideo) }); } }, icon("film"), h("span.item-main", {}, h("b", {}, "Видео из MEGA"), h("small", {}, "Из папки «Исходники»."))),
+    h("button.item.accent", { onclick: () => { s.close(); openLibrary({ title: "Видео поверх ролика", action: "Добавить поверх", onPick: (recs) => recs.forEach(onVideo) }); } }, icon("film"), h("span.item-main", {}, h("b", {}, "Видео из MEGA"), h("small", {}, "Из папки «Исходники»."))),
     h("button.item.accent", { "data-footage": "1", onclick: () => { s.close(); openFootage({ overlay: true, onClip: onClip || onVideo, onOverlay: onVideo, onImage }); } }, icon("folder"), h("span.item-main", {}, h("b", {}, "Футажи · папки MEGA"), h("small", {}, "Видео и картинки из любых папок: миниатюры, поиск, ★"))),
     onShape ? [h("div.sec", {}, h("span", {}, "Линии и стрелки")), h("div.seg.shapes", {}, (shapes || []).map(([k, n]) => h("button", { "data-shape": k, onclick: () => { s.close(); onShape(k); } }, n)))] : null,
     h("div.sec", {}, h("span", {}, "Для монтажа ПАК · картинки и стикеры"), h("button.link", { onclick: () => load(true) }, "Обновить")),

@@ -235,7 +235,7 @@ export async function openEditor(P, onExit) {
     // титр (элемент сцены со стилем субтитров): строка как у текста; «Движение» — анимации сцены (ключи, кривые)
     title: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("t-style", "magic", "Стиль", () => openTitle(0)),
       tool("t-font", "type", "Шрифт", () => openTitle(2)), tool("t-color", "color", "Цвет", () => openTitle(3)), tool("t-anim", "speed", "Анимация", () => openTitle(4)),
-      tool("sc-anim", "keyplus", "Движение", () => openObj("scene", "sc-anim")),
+      tool("sc-anim", "arrow", "Движение", () => openObj("scene", "sc-anim")),
       tool("sc-up", "lup", "Выше", () => sceneOrder(1)), tool("sc-down", "ldown", "Ниже", () => sceneOrder(-1)), tool("dup", "copy", "Копия", copyObj)),
   };
   const CLIP_PANELS = new Set(["frame", "speed", "mask", "transition", "cvol", "stab", "baked"]);
@@ -2804,7 +2804,7 @@ export async function openEditor(P, onExit) {
         return side.replaceChildren(head("Помощник"),
           h("p.hint", {}, "Напишите словами, что сделать, — помощник сделает это в монтаже сам или подскажет, где что нажать."),
           h("div.sl-top", {}, "Кто отвечает"), provSeg,
-          h("p.hint", {}, "Ключ: " + prov[2] + ". Хранится только на этом устройстве: в проект, MEGA и GitHub не попадает."),
+          h("p.hint", {}, "Ключ: ", ((u) => u ? h("a", { href: "https://" + u, target: "_blank", rel: "noopener" }, u) : null)((prov[2].match(/^[a-z0-9.-]+\.[a-z]{2,}/) || [])[0]), prov[2].replace(/^[a-z0-9.-]+\.[a-z]{2,}/, ""), ". Хранится только на этом устройстве: в проект, MEGA и GitHub не попадает."),
           inp, h("button.btn.primary.wide", { "data-pilot-key": "save", onclick: () => { if (!inp.value.trim().startsWith(prov[3])) return toast("Ключ " + prov[1].split(" —")[0] + " начинается с «" + prov[3] + "»"); setPilotKey(inp.value); renderPanel(); } }, "Сохранить ключ"));
       }
       const ta = h("textarea.pilot-in", { rows: 2, placeholder: "Например: добавь тряску на 3-й секунде и сделай ролик тёплым", value: pilotDraft,
