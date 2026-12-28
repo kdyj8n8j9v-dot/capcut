@@ -2851,6 +2851,8 @@ export async function openEditor(P, onExit) {
           // «Частота»: разовый эффект повторяется N раз за свою длину, у эффекта с ритмом ритм быстрее или медленнее
           ONE_SHOT.has(f.kind) ? slider("Частота (повторов)", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 1, max: 8, step: 1, def: 1, show: (v) => "×" + v })
             : slider("Частота", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") }),
+          // длительность числом (как Duration в Resolve): короткий эффект за края на дорожке не ухватить
+          slider("Длительность", () => f.end - f.start, (v) => { f.end = Math.min(total(), f.start + v); layoutFx(); }, { min: 0.1, max: Math.max(0.2, total() - f.start), step: 0.05, def: Math.min(1, total() - f.start), show: (v) => v.toFixed(2).replace(".", ",") + " с" }),
           // «Выстрел»: где вспышка (доли кадра); несколько повторов — очередь
           ...(f.kind === "shot" ? [slider("Место: влево — вправо", () => fxNow(f).x, (v) => { fxSet(f, "x", v); }, { min: 0, max: 1, step: 0.01, def: 0.5, show: (v) => Math.round(v * 100) + " %" }),
             slider("Место: вверх — вниз", () => fxNow(f).y, (v) => { fxSet(f, "y", v); }, { min: 0, max: 1, step: 0.01, def: 0.55, show: (v) => Math.round(v * 100) + " %" })] : [])),
