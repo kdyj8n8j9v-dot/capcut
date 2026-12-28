@@ -234,9 +234,26 @@ def lut_apply(c, path):
     return m(m(m(L(0, 0, 0), L(1, 0, 0), ur), m(L(0, 1, 0), L(1, 1, 0), ur), ug), m(m(L(0, 0, 1), L(1, 0, 1), ur), m(L(0, 1, 1), L(1, 1, 1), ur), ug), ub)
 
 
+def luts_of(g):
+    """стопка LUT (app/js/cube.mjs lutsOf/lutsOn): grade.luts или старое grade.lut; включённые, сила > 0, не больше 3"""
+    L = g.get("luts")
+    L = L if isinstance(L, list) else [g["lut"]] if isinstance(g.get("lut"), dict) and g["lut"].get("path", g["lut"].get("file")) else []
+    return [l for l in L if isinstance(l, dict) and (l.get("path") or l.get("file")) and not l.get("off") and float(l.get("k", 1)) > 0][:3]
+
+
+def luts_apply(c, g, pre):
+    """LUT своей группы (pre — до коррекции) по порядку: c + (LUT(c) − c)·k; файла нет (не скачался) — пропуск"""
+    for l in luts_of(g):
+        if bool(l.get("pre")) == pre and l.get("file") and Path(l["file"]).exists():
+            c = np.clip(c, 0, 1)
+            c = c + (lut_apply(c, l["file"]) - c) * np.float32(l.get("k", 1))
+    return c
+
+
 def color(c, g):
     """Steps 3–10 — per-pixel colour (baked into a 3D LUT for rendering). c: ...x3 in 0..1."""
     c = np.clip(c, 0, 1).astype(np.float32)
+    c = luts_apply(c, g, True)   # LUT «до коррекции» (перевод из Log и т. п.)
     # 3. white balance + exposure in linear light
     lin = np.power(c, 2.2)
     gain = np.array([1 + 0.3 * g["temp"], 1 - 0.2 * g["tint"], 1 - 0.3 * g["temp"]], np.float32)
@@ -289,10 +306,7 @@ def color(c, g):
         c = hsv_to_rgb(h, sat, v)
     # 11–12. колёса (тени/середина/света) и кривые
     c = wheels_curves(np.clip(c, 0, 1), g)
-    lut = g.get("lut") or {}
-    if lut.get("file") and Path(lut["file"]).exists() and float(lut.get("k", 1)) > 0:   # 13. LUT (файл скачал run.sh)
-        c = np.clip(c, 0, 1)
-        c = c + (lut_apply(c, lut["file"]) - c) * np.float32(lut.get("k", 1))
+    c = luts_apply(c, g, False)   # 13. LUT после кривых
     return np.clip(c, 0, 1)
 
 

@@ -222,7 +222,9 @@ for i, x in enumerate(p.get("sounds") or []):
 # LUT .cube цвета (ролика и клипов со своим цветом): из «Для монтажа ПАК» или папки приложения; не скачался — без LUT
 luts = {}
 for g in [p.get("grade") or {}] + [s.get("grade") or {} for s in p.get("timeline") or []]:
-    lut = g.get("lut") or {}
+  for lut in (g.get("luts") if isinstance(g.get("luts"), list) else [g.get("lut") or {}]):   # стопка LUT (до 3) или старый один
+    if not isinstance(lut, dict):
+        continue
     path = lut.get("path", "")
     if not path or not (path.startswith("Для монтажа ПАК/") or path.startswith("10 бит/.studio/media/")) or ".." in path or not path.lower().endswith(".cube"):
         continue

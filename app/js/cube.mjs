@@ -25,3 +25,14 @@ export function cubeAt(L, c) {
   });
 }
 export const cubes = new Map();   // путь LUT в MEGA → разобранный (его рисует превью, gl.js)
+// стопка LUT (как ноды Resolve): grade.luts [{path, name, k, off, pre}], до 3; старое grade.lut — стопка из одного.
+// `pre` — до основной коррекции, иначе после кривых; внутри группы — по порядку; выход одной — вход следующей.
+export const LUT_MAX = 3;
+export const lutsOf = (g) => (g && Array.isArray(g.luts) ? g.luts : g && g.lut && g.lut.path ? [g.lut] : []);
+export const lutsOn = (g) => lutsOf(g).filter((l) => l && l.path && !l.off && (l.k ?? 1) > 0).slice(0, LUT_MAX);
+// стопка своей группы (pre — до коррекции) на один цвет — как grade.py luts_apply (сверка в cubetest); у превью то же в шейдере
+export function lutsApply(c, g, pre, get = (p) => cubes.get(p)) {
+  for (const l of lutsOn(g)) { const L = !!l.pre === pre && get(l.path); if (!L) continue;
+    c = c.map((x) => Math.min(1, Math.max(0, x))); const o = cubeAt(L, c), k = l.k ?? 1; c = c.map((x, i) => x + (o[i] - x) * k); }
+  return c;
+}
