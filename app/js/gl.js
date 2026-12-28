@@ -1,6 +1,6 @@
 // Превью: кадр и цвет на WebGL. Те же шаги, порядок и числа, что в grade.py (сборщик): менять вместе.
 import { curveTable, wheelRGB, wheelsOn, curvesOn } from "./curves.mjs";
-import { cubes, lutsOn } from "./cube.mjs";
+import { cubes, lutsOn, lutBytes } from "./cube.mjs";
 export const HSL_BANDS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"];
 export const GRADE_DEFAULT = {
   exposure: 0, brightness: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0,
@@ -213,11 +213,7 @@ export function createRenderer(canvas) {
     if (lutTs.size >= 6) { const [k0, v0] = lutTs.entries().next().value; lutTs.delete(k0); gl.deleteTexture(v0.t); }
     const t0 = had ? had.t : tex(); lutTs.delete(key); lutTs.set(key, { t: t0, L }); gl.bindTexture(gl.TEXTURE_2D, t0);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    const n = L.n, W = n * n, d = new Uint8Array(W * 2 * n * 4);
-    for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) for (let k = 0; k < 3; k++) {
-      const v = Math.round(L.d[((b * n + g) * n + r) * 3 + k] * 65535), x = r + b * n;
-      d[(g * W + x) * 4 + k] = v >> 8; d[((g + n) * W + x) * 4 + k] = v & 255; d[(g * W + x) * 4 + 3] = d[((g + n) * W + x) * 4 + 3] = 255;
-    }
+    const n = L.n, W = n * n, d = L.tex || lutBytes(L);   // байты текстуры готовит Worker разбора (media.js), иначе — здесь
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, 2 * n, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
     return t0;
   };

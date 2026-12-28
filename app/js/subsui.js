@@ -6,6 +6,11 @@ import { WORD_IN, FONTS, HAND_FONTS, SUB_DEFAULT, PRESETS, ANIM_IN, ANIM_OUT, AN
 import { packFonts, useFont, fontReady, haveLocal } from "./fonts.js";
 import { favStar, favSort, easePicker, favList, recentList, useRecent } from "./fav.js";
 
+// плитки стилей рисуются не все сразу при открытии панели, а по кадрам (≤6 мс за кадр): панель появляется сразу
+const paintQ = new Set(); let paintRaf = 0;
+const later = (f) => { paintQ.add(f); if (!paintRaf) paintRaf = requestAnimationFrame(paintRun); };
+function paintRun() { paintRaf = 0; const t = performance.now(); for (const f of paintQ) { paintQ.delete(f); f(); if (performance.now() - t > 6 && paintQ.size) { paintRaf = requestAnimationFrame(paintRun); break; } } }
+
 // ——— цвет: #rrggbb ↔ тон, насыщенность, яркость
 function toHsv(hex) {
   const n = parseInt((hex || "#ffffff").slice(1), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
@@ -110,7 +115,7 @@ export function subsPanel(api) {
     const tile = (name, v, del) => {
       const cv = h("canvas", { width: 320, height: 120 });
       const paint = () => { const c = cv.getContext("2d"); c.clearRect(0, 0, 320, 120); drawSubs(c, 320, 120, 0.3, [{ start: 0, end: 9, words: [{ text: name.split(" ")[0], start: 0, end: 0.2 }, ...(name.includes(" ") ? [{ text: name.split(" ").slice(1).join(" "), start: 0.2, end: 9 }] : [])] }], { ...v, size: Math.min(0.15, 1.5 / Math.max(6, name.length)), x: 0.5, y: 0.5, rot: 0, in: "none", out: "none", loop: "none", reveal: false, maxChars: 99 }); };
-      paint(); useFont(v.font).then(paint).catch(() => {});
+      later(paint); useFont(v.font).then(() => later(paint)).catch(() => {});
       return h("button" + (same(v) ? ".on" : ""), { onclick: () => { if (!del) useRecent("style", name); apply(v); }, "aria-label": name }, cv, !del && favStar("style", name, rerender), del && h("span.x", { onclick: (e) => { e.stopPropagation(); del(); } }, icon("close", 12)));
     };
     body = [h("div.presets", {}, favSort("style", PRESETS).map(([name, v]) => tile(name, v))),

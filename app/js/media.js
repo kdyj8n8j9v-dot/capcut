@@ -640,19 +640,44 @@ export async function addBuiltinAudio(f) {
 export async function packCubes() {
   return (await cloud.find(PATHS.pack, /\.cube$/i)).map((f) => ({ name: f.name, path: f.path })).sort((a, b) => (a.path + a.name).localeCompare(b.path + b.name, "ru"));
 }
-export async function ensureCube(path) {
-  const { parseCube, cubes } = await import("./cube.mjs");
-  if (cubes.has(path)) return cubes.get(path);
-  let b = await db.get("blobs", "lut:" + path);
-  if (!b) { const i = path.lastIndexOf("/"); b = await cloud.download(path.slice(0, i), path.slice(i + 1)); await db.put("blobs", b, "lut:" + path); }
-  const L = parseCube(await b.text()); cubes.set(path, L); return L;
+// разбор — в Worker (cubework.mjs), разобранный хранится на устройстве ("lut:<путь>" → {n, d, lo, hi}): повторно — без скачивания и разбора
+let cubeW = null, cubeN = 0; const cubeCb = new Map(), cubeLoad = new Map();
+async function parseCubeOff(blob) {
+  const buf = await blob.arrayBuffer();
+  try {
+    if (!cubeW) {
+      cubeW = new Worker(new URL("./cubework.mjs", import.meta.url), { type: "module" });
+      cubeW.onmessage = ({ data }) => { const f = cubeCb.get(data.id); cubeCb.delete(data.id); f && f(data); };
+      cubeW.onerror = () => { cubeW = null; for (const f of cubeCb.values()) f({ broken: true }); cubeCb.clear(); };
+    }
+    const id = ++cubeN, r = await new Promise((res) => { cubeCb.set(id, res); cubeW.postMessage({ id, buf }, [buf]); });
+    if (r.L) return r.L;
+    if (r.err) return Promise.reject(Object.assign(new Error(r.err), { parse: true }));
+  } catch (e) { if (e.parse) throw e; }
+  const { parseCube } = await import("./cube.mjs"); return parseCube(await blob.text());   // Worker не запустился — здесь
+}
+export function ensureCube(path) {
+  if (cubeLoad.has(path)) return cubeLoad.get(path);
+  const run = (async () => {
+    const { cubes } = await import("./cube.mjs");
+    if (cubes.has(path)) return cubes.get(path);
+    let v = await db.get("blobs", "lut:" + path).catch(() => null), L = v && v.d && v.n ? v : null;
+    if (!L) {
+      if (!(v instanceof Blob)) { const i = path.lastIndexOf("/"); v = await cloud.download(path.slice(0, i), path.slice(i + 1)); }
+      L = await parseCubeOff(v);
+      db.put("blobs", L, "lut:" + path).catch(() => {});
+    }
+    cubes.set(path, L); return L;
+  })();
+  cubeLoad.set(path, run); run.catch(() => {}).finally(() => cubeLoad.delete(path));
+  return run;
 }
 export async function addCubeFromDevice(file) {
   if (!cloud.signedIn()) throw new Error("Сначала войдите в MEGA в «Настройках»: LUT нужен сборщику");
-  const { parseCube, cubes } = await import("./cube.mjs");
-  const L = parseCube(await file.text());
+  const { cubes } = await import("./cube.mjs");
+  const L = await parseCubeOff(file);
   const name = (await nameKey(file.name + ":" + file.size)) + ".cube", path = PATHS.media + "/" + name;
-  await db.put("blobs", file, "lut:" + path); cubes.set(path, L);
+  await db.put("blobs", L, "lut:" + path); cubes.set(path, L);
   await cloud.upload(PATHS.media, name, file);
   return path;
 }
