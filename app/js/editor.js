@@ -1068,7 +1068,7 @@ export async function openEditor(P, onExit) {
     sceneInsert(ovComp(o, sz.w, sz.h, out().w / out().h), msg, true);
   }
   function placeOverlay(o) {
-    if (o.kind === "image" || o.kind === "video") return ovToScene({ ...o, start: 0, end: Math.min(o.end - o.start, Math.max(0.5, total())) }, (o.kind === "video" ? "Видео" : "Картинка") + " — в месте линии. Анимация, маска, смешивание — в строке внизу");
+    if (o.kind === "image" || o.kind === "video") return ovToScene({ ...o, start: 0, end: Math.min(o.end - o.start, Math.max(0.5, total())) }, (o.kind === "video" ? "Видео" : "Картинка") + " — в месте линии. Анимация — в строке внизу; маска, смешивание, прозрачность — в «Свойствах»");
     const tot = total(), len = Math.min(o.end - o.start, Math.max(0.5, tot));
     o.start = Math.max(0, Math.min(t, tot - len)); o.end = Math.min(tot, o.start + len);
     o.layer = freeLayer(o.start, o.end);
@@ -1597,7 +1597,8 @@ export async function openEditor(P, onExit) {
   // ——— дорожка «Графика»: полоска жизни каждого элемента сцены (тянуть, края), под ней — полоски анимаций выбранного
   let scAnim = null;   // выбранная анимация (id)
   const scLabel = (b) => (sceneIssues(b.id).length ? "⚠ " : "") + scLabel0(b);
-  const scLabel0 = (b) => b.el.name || (b.el.kind === "text" ? String(propOf(b.el, "text") || "").slice(0, 24) : ({ group: "Группа", shape: "Фигура", image: "Картинка", video: "Видео" })[b.el.kind] || "Элемент");
+  const maskLabel = (el) => { const f = MASK_SHAPES.find(([k]) => k === el.style?.shape)?.[1]; return el.name && el.name !== "Маска" ? el.name : "Маска" + (f ? " · " + f : ""); };   // какая форма — видно на дорожке
+  const scLabel0 = (b) => (b.el.kind === "vmask" ? maskLabel(b.el) : b.el.name) || (b.el.kind === "text" ? String(propOf(b.el, "text") || "").slice(0, 24) : ({ group: "Группа", shape: "Фигура", image: "Картинка", video: "Видео" })[b.el.kind] || "Элемент");
   const layoutScRow = spanRow(scRow, () => lifeBars(P, total()), () => scSel, (id) => { clearObjSel("scene"); scSel = id; scAnim = null; objView = "sc-edit"; }, "sc", scLabel, "scene");
   const layoutScaRow = spanRow(scaRow, () => (scSel ? scAnimBars(P, scSel) : []), () => scAnim, (id) => { scAnim = id; objView = "sc-anim"; }, "sca", (b) => PROP_NAMES[b.a.prop] || b.a.prop, "scene");
   function layoutScene() {
@@ -2309,7 +2310,9 @@ export async function openEditor(P, onExit) {
     };
     const search = h("input.fx-search", { type: "search", placeholder: "Поиск эффекта (" + full.length + ")", value: fxQuery, oninput: (e) => { fxQuery = e.target.value; const p = e.target.selectionStart; renderPanel(); const i = side.querySelector(".fx-search"); if (i) { i.focus(); i.setSelectionRange(p, p); } } });
     const chips = h("div.fx-tabs", {}, tabs.map(([g, gn]) => h("button.chip" + (fxTab === g && !q ? ".on" : ""), { "data-fxtab": g, onclick: () => { fxTab = g; fxQuery = ""; renderPanel(); } }, gn)));
-    const box = h("div.fx-groups", {}, search, chips, ...shown().filter(([, l]) => l.length).flatMap(([gn, l]) => [h("div.sl-top.fx-gname", {}, gn + " · " + l.length), h("div.tiles.anim.fx-tiles", {}, l.map(tileOf))]));
+    const groups = shown().filter(([, l]) => l.length);
+    const box = h("div.fx-groups", {}, search, chips, ...groups.flatMap(([gn, l]) => [h("div.sl-top.fx-gname", {}, gn + " · " + l.length), h("div.tiles.anim.fx-tiles", {}, l.map(tileOf))]),
+      q && !groups.length ? h("p.hint.fx-none", {}, `Ничего не найдено по «${fxQuery.trim()}». Попробуйте другое слово: «размытие», «свет», «глитч», «тряска».`) : null);
     const cloud0 = [{ ...CLOUD_DEFAULT, start: 0, end: 1e9, y: 0.72 }];
     let odd = false;
     const frame = (now) => {
@@ -2383,6 +2386,7 @@ export async function openEditor(P, onExit) {
       const l = selLines()[0]; if (!(t >= l.start && t < l.end)) return { miss: "sub" };
       return { kind: "sub", obj: (P.words[l.key][l.i0].ls ||= {}), tau: t - l.start };
     }
+    if (panel === "subs" && P.subs) return { miss: "suball" };   // «Все» — ключ ставится одной строке, не кадру клипа
     const c = target(); if (!c) return null;
     const i = P.clips.indexOf(c), local = t - startOf(i);
     if (local < -0.01 || local > len(c) + 0.01) return null;   // выбранный клип не под линией — не трогаем
@@ -2405,6 +2409,7 @@ export async function openEditor(P, onExit) {
       return toast(on ? "Ключ ◆ здесь: переставьте линию и поправьте — встанет второй" : "Ключ убран");
     }
     const k = keySpot(); if (!k) return toast("Поставьте линию на клип или выберите объект на дорожке");
+    if (k.miss === "suball") return toast("Ключ ◆ ставится одной строке: «Выбранные» → нажмите строку");
     if (k.miss) return toast("Поставьте линию на выбранн" + (k.miss === "mk" ? "ую" : "ый") + " " + KEY_NAME[k.miss]);
     if (k.obj) {   // наложение или текст
       const have = objKeyAt(k.obj, k.tau);
@@ -3096,7 +3101,7 @@ export async function openEditor(P, onExit) {
           h("button.check" + (x.asVoice ? ".on" : ""), { "data-asvoice": "1", onclick: () => ch(() => { if (x.asVoice) delete x.asVoice; else x.asVoice = true; }) }, h("i", {}, x.asVoice ? icon("check", 14) : null), "Обработка как у голоса"),
           x.duck ? slider("Тише под голосом", () => x.duckDb ?? DUCK.db, (v) => { x.duckDb = Math.round(v); syncSnd(); }, { min: -30, max: 0, step: 1, def: DUCK.db, show: (v) => Math.round(v) + " дБ" }) : null,
           h("div.sl-top.strong", {}, "Весь ролик")] : [];
-      side.replaceChildren(head(x ? "Звук · " + sndName(x) : "Звук"), ...own,
+      side.replaceChildren(head(x ? (x.media ? sndName(x) : "Звук · " + sndName(x)) : "Звук"), ...own,
         h("div.sl-top.strong", {}, "Голос и звук видео"),
         slider("Громкость видео", () => P.volume, (v) => { P.volume = v; setVolume(); }, { min: 0, max: 2, def: 1, show: pct }),
         ...voiceBox(),
@@ -3542,7 +3547,7 @@ export async function openEditor(P, onExit) {
     if (scAnim && !list.some((a) => a.id === scAnim)) scAnim = null;
     const a = list.find((x) => x.id === scAnim);
     const re = () => { layoutScene(); draw(); renderPanel(); save(); };
-    const out = [h("div.ov-name", {}, h("span", {}, (el.name || SC_KIND[el.kind] || "Элемент") + " · анимации"))];
+    const out = [h("div.ov-name", {}, h("span", {}, (el.kind === "vmask" ? maskLabel(el) : el.name || SC_KIND[el.kind] || "Элемент") + " · анимации"))];
     out.push(h("div.seg.sc-anims", {}, list.map((x) => h("button" + (x.id === scAnim ? ".on" : ""), { "data-anim": x.id, onclick: () => { scAnim = x.id; const b = scAnimBars(P, el.id).find((y) => y.id === x.id); if (b) seek(b.start); layoutScene(); renderPanel(); } }, PROP_NAMES[x.prop] || x.prop))));
     if (a) {
       const [lo, hi] = PROP_RANGE[a.prop] || [-1, 1], cur = propOf(el, a.prop), isNum = typeof cur === "number" || typeof a.to === "number";

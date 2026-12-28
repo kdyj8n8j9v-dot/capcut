@@ -27,7 +27,7 @@ async function home(pull = true) {
   root.replaceChildren(h("div.home", {},
     h("header.home-head", {}, h("h1", {}, "Проекты"), h("button.round", { onclick: () => openSettings(), "aria-label": "Настройки" }, icon("gear", 22))),
     !ready && h("button.setup", { onclick: () => openSettings() },
-      h("b", {}, "Подключите MEGA и GitHub"), h("span", {}, "Один раз, около трёх минут. Без этого не открыть видео из облака и не собрать готовый файл."), h("span.link.strong", {}, "Открыть настройки")),
+      h("b", {}, cloud.signedIn() ? "Подключите GitHub — для сборки видео" : github.has() ? "Подключите MEGA" : "Подключите MEGA и GitHub"), h("span", {}, "Один раз, около трёх минут. Без этого не открыть видео из облака и не собрать готовый файл."), h("span.link.strong", {}, "Открыть настройки")),
     h("div.grid", {},
       h("button.card.new", { onclick: create }, h("div.thumb", {}, icon("plus", 34)), h("b", {}, "Новый проект")),
       projects.map((p) => h("div.card", { onclick: () => open(p), role: "button", tabIndex: 0 },

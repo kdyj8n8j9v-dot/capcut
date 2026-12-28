@@ -24,6 +24,10 @@ const br = await browser();
   await page.click("[data-tool=tracks]"); await page.click('[data-trk="tx:hide"]'); await page.waitForTimeout(200);
   ok(!(await tj("title")), "«Дорожки → Текст → Скрыть»: титра нет в задании");
   await page.click('[data-trk="tx:hide"]'); await page.click('.sheet [aria-label="Закрыть"]');
+  // поиск эффекта без результата — «Ничего не найдено»
+  await page.click("nav.tools.clipbar [data-tool=back]").catch(() => {}); await page.click("nav.tools:not([hidden]) [data-tool=fx]"); await page.fill(".fx-search", "щщщ"); await page.waitForTimeout(200);
+  ok(await page.locator(".fx-none").count() === 1, "эффекты: пустой поиск — «Ничего не найдено»");
+  await page.fill(".fx-search", ""); await page.keyboard.press("Escape");
   // экспорт с клипом без файла: не «дождитесь», а кнопка «Восстановить»
   await ed(() => { const P = window.__ed.P, c = P.clips[0]; P.media.dead0000dead0000 = { name: "Пропавшее.mov", dur: 8, w: 1280, h: 720 }; P.clips.push({ ...JSON.parse(JSON.stringify(c)), id: "lost1", media: "dead0000dead0000" }); window.__ed.layout(); });
   await page.click("text=Экспорт"); await page.waitForSelector(".export"); await page.click(".export >> text=Собрать видео");
