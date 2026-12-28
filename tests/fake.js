@@ -16,6 +16,7 @@
     files["Для монтажа ПАК/Футажи/Огонь/Искры.mp4"] = b;   // футажи по папкам (видео читается по содержимому)
     files["Для монтажа ПАК/Футажи/Дым.mov"] = b;
     files["Для монтажа ПАК/LUT/Тёплый.cube"] = await fetch("/tests/warm.cube").then((r) => r.blob());   // LUT цвета
+    files["Для монтажа ПАК/LUT/Холодный.cube"] = await fetch("/tests/cool.cube").then((r) => r.blob());   // второй — для стопки LUT
     files["Для монтажа ПАК/Футажи/Огонь/Пламя.mp4"] = b;   // любой файл со звуком подходит для проверки
     files["Для монтажа ПАК/Шрифты/Мой шрифт.ttf"] = await fetch("/app/fonts/Caveat_700Bold.ttf").then((r) => r.blob());
     files["Для монтажа ПАК/Шрифты/Титры/Второй.otf"] = await fetch("/app/fonts/Oswald_600SemiBold.ttf").then((r) => r.blob());

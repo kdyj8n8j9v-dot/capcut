@@ -3133,23 +3133,49 @@ export async function openEditor(P, onExit) {
       return h("div.wheel-box", {}, h("b", {}, name), cv, slider("Яркость", () => get(k)[2], (v) => { const w = get(k); w[2] = v; put(k, w); }, { min: -1, max: 1, def: 0 }));
     })), h("p.hint", {}, "Тяните шайбу к цвету — тени, середина или света уходят в этот оттенок; ползунок — светлее/темнее. Двойное касание — шайба в центр.")];
   }
-  // ——— LUT .cube (из «Для монтажа ПАК» или с устройства → копия в MEGA): последний шаг цвета, «Сила» — смешивание с исходным
+  // ——— стопка LUT .cube (как ноды Resolve; из «Для монтажа ПАК» или с устройства → копия в MEGA): до 3, по порядку — выход одного
+  // вход следующего; у каждого вкл/выкл, «Сила» (смешивание с входом), место — до основной коррекции или после кривых; порядок — за ≡
   let lutList = null;
   function lutUI(g, cur) {
-    const L = cur().lut, out = [];
-    const set = (v) => { begin(); g.lut = v; draw(); renderPanel(); save(); };
-    if (L) out.push(h("div.ov-name", {}, icon("color", 16), h("span", {}, "LUT · " + (L.name || L.path.split("/").pop()))),
-      slider("Сила", () => cur().lut?.k ?? 1, (v) => { g.lut = { ...cur().lut, k: v }; draw(); }, { min: 0, max: 1, def: 1, show: (v) => Math.round(v * 100) + " %" }),
-      h("button.link.danger-link", { "data-lut-off": "1", onclick: () => set(undefined) }, "Убрать LUT"));
+    const stack = () => lutsOf(cur()).map((l) => ({ ...l }));
+    const put = (arr) => { if (cur().lut) g.lut = undefined; g.luts = arr.length ? arr : undefined; draw(); };   // g — Proxy: без delete
+    const set = (arr) => { begin(); put(arr); renderPanel(); save(); };
+    const S0 = stack(), out = [];
+    const add = (l) => { const a = stack(); if (a.length >= LUT_MAX) return toast(`Не больше ${LUT_MAX} LUT — уберите один`, 3000); set([...a, l]); };
+    const box = h("div.lut-stack", {});
+    S0.forEach((L, i) => {
+      const handle = h("span.lut-grip", { "data-lut-grip": i, "aria-label": "Перетащить" }, "≡");
+      const card = h("div.lut-card" + (L.off ? ".off" : ""), { "data-lut-i": i },
+        h("div.lut-row", {}, handle, h("b.lut-n", {}, `${i + 1}. ` + (L.name || L.path.split("/").pop().replace(/\.cube$/i, ""))),
+          h("button.chip" + (L.off ? "" : ".on"), { "data-lut-on": i, title: "Включить / выключить", onclick: () => { const a = stack(); a[i].off = !a[i].off || undefined; set(a); } }, L.off ? "Выкл" : "Вкл"),
+          h("button.chip" + (L.pre ? ".on" : ""), { "data-lut-pre": i, title: "До основной коррекции (перевод из Log) или после кривых (вид)", onclick: () => { const a = stack(); a[i].pre = !a[i].pre || undefined; set(a); } }, L.pre ? "До коррекции" : "После"),
+          h("button.icon-btn", { "data-lut-del": i, "aria-label": "Убрать", onclick: () => { const a = stack(); a.splice(i, 1); set(a); } }, "×")),
+        slider("Сила", () => lutsOf(cur())[i]?.k ?? 1, (v) => { const a = stack(); if (a[i]) { a[i].k = v; put(a); } }, { min: 0, max: 1, def: 1, show: (v) => Math.round(v * 100) + " %" }));
+      // перетаскивание за ≡: карточка едет между соседями, на отпускании — новый порядок
+      handle.addEventListener("pointerdown", (e) => {
+        e.preventDefault(); card.classList.add("drag");
+        const mv = (ev) => { const cards = [...box.children]; for (const c of cards) { if (c === card) continue; const r = c.getBoundingClientRect(), mid = r.top + r.height / 2;
+          if (ev.clientY < mid && cards.indexOf(c) < cards.indexOf(card)) { box.insertBefore(card, c); break; }
+          if (ev.clientY > mid && cards.indexOf(c) > cards.indexOf(card)) { box.insertBefore(card, c.nextSibling); } } };
+        const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); card.classList.remove("drag");
+          const ord = [...box.children].map((c) => +c.dataset.lutI), a = stack(); if (ord.some((k, n) => k !== n)) set(ord.map((k) => a[k])); };
+        addEventListener("pointermove", mv); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+      });
+      box.append(card);
+    });
+    if (S0.length) out.push(h("div.sl-top.strong", {}, `Стопка LUT · ${S0.length} из ${LUT_MAX}`), box,
+      h("button.link.danger-link", { "data-lut-off": "1", onclick: () => set([]) }, S0.length > 1 ? "Убрать все LUT" : "Убрать LUT"));
+    const full = S0.length >= LUT_MAX;
     const file = h("input", { type: "file", accept: ".cube", hidden: true, onchange: async () => { const f = file.files[0]; file.value = ""; if (!f) return;
-      try { const path = await addCubeFromDevice(f); set({ path, name: f.name, k: 1 }); } catch (e) { toast(e.message, 5000); } } });
-    out.push(h("div.sl-top.strong", {}, "Выбрать LUT"), file,
-      h("button.btn.wide", { onclick: () => file.click() }, icon("device", 16), "Файл .cube с устройства"));
+      try { const path = await addCubeFromDevice(f); add({ path, name: f.name.replace(/\.cube$/i, ""), k: 1 }); } catch (e) { toast(e.message, 5000); } } });
+    out.push(h("div.sl-top.strong", {}, S0.length ? (full ? "Стопка полная" : "+ Ещё LUT") : "Выбрать LUT"), file,
+      h("button.btn.wide" + (full ? ".dis" : ""), { onclick: () => (full ? add() : file.click()) }, icon("device", 16), "Файл .cube с устройства"));
     if (!lutList) { lutList = []; packCubes().then((l) => { lutList = l; if (panel === "color") renderPanel(); }).catch(() => {}); }
-    out.push(lutList.length ? h("div.list.luts", {}, lutList.map((f) => h("button.item" + (L?.path === f.path + "/" + f.name ? ".picked" : ""), { "data-lut": f.name, onclick: () => set({ path: f.path + "/" + f.name, name: f.name.replace(/\.cube$/i, ""), k: L?.k ?? 1 }) },
+    const used = new Set(S0.map((l) => l.path));
+    out.push(lutList.length ? h("div.list.luts", {}, lutList.map((f) => h("button.item" + (used.has(f.path + "/" + f.name) ? ".picked" : ""), { "data-lut": f.name, onclick: () => add({ path: f.path + "/" + f.name, name: f.name.replace(/\.cube$/i, ""), k: 1 }) },
       icon("color"), h("span.item-main", {}, h("b", {}, f.name.replace(/\.cube$/i, "")), h("small", {}, f.path.replace(/^Для монтажа ПАК\/?/, "") || "ПАК")))))
       : h("p.hint", {}, "Положите файлы .cube в любую папку «Для монтажа ПАК» — они появятся здесь."));
-    out.push(h("p.hint", {}, "LUT — последний шаг цвета (после ползунков, колёс и кривых). Сборщик ставит тот же файл в готовое видео."));
+    out.push(h("p.hint", {}, `До ${LUT_MAX} LUT, как ноды в Resolve: сверху вниз, выход одного — вход следующего. «До коррекции» — раньше ползунков (перевод из Log), «После» — после кривых (вид). ≡ — перетащить. Сборщик ставит те же файлы в готовое видео.`));
     return out;
   }
   // ——— кривые: яркость (на все каналы) и красный, зелёный, синий; касание — новая точка, тянуть — двигать, утащить за край — удалить

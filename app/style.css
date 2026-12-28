@@ -586,3 +586,15 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
 /* частота превью: что играет и с какой частотой */
 .fps-tag { position: absolute; left: 8px; bottom: 10px; z-index: 3; padding: 2px 7px; border-radius: 6px; background: rgba(0,0,0,.5); color: rgba(255,255,255,.85); font: 500 11px/1.4 -apple-system, system-ui, sans-serif; pointer-events: none; }
 .fps-tag[hidden], .ed.pickfull .fps-tag { display: none; }
+/* стопка LUT (lutUI) */
+.lut-stack { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+.lut-card { background: var(--s2); border-radius: 12px; padding: 8px 10px 4px; }
+.lut-card.off { opacity: .55; }
+.lut-card.drag { outline: 2px solid var(--accent); }
+.lut-row { display: flex; align-items: center; gap: 6px; }
+.lut-row .lut-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lut-row .chip { min-height: 30px; padding: 0 10px; font-size: 13px; white-space: nowrap; background: var(--s3, rgba(255,255,255,.08)); }
+.lut-row .chip.on { background: var(--accent); color: #fff; }
+.lut-grip { font-size: 22px; padding: 0 8px; cursor: grab; touch-action: none; user-select: none; color: var(--muted, #8e8e93); }
+.lut-row .icon-btn { min-width: 32px; min-height: 32px; font-size: 20px; border-radius: 16px; }
+.btn.dis { opacity: .5; }
