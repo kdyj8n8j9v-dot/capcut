@@ -2533,7 +2533,7 @@ export async function openEditor(P, onExit) {
     pause();
     if (!P.clips.length) return toast("Сначала добавьте видео");
     clearTimeout(saveT); P.updated = Date.now(); P.duration = total();
-    db.put("projects", P).then(() => openExport(P, out()));
+    db.put("projects", P).then(() => openExport(P, out(), { restore: openRestore }));
   }
 
   // ——— панели: кадр, цвет, звук

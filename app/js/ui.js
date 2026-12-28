@@ -1,4 +1,6 @@
 // Мелкие помощники интерфейса: элементы, значки, листы (окна снизу), сообщения.
+// окна главного экрана, нужные и в редакторе (main.js кладёт сюда openSettings): без кругового импорта
+export const hooks = {};
 export function h(tag, attrs, ...kids) {
   const [name, ...cls] = tag.split(".");
   const e = document.createElement(name || "div");

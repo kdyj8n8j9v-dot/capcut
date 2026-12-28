@@ -1,5 +1,5 @@
 // Главный экран (проекты) и «Настройки».
-import { h, icon, sheet, toast, ask, fmtTime } from "./ui.js";
+import { h, icon, sheet, toast, ask, fmtTime, hooks } from "./ui.js";
 import { db, settings, uid } from "./store.js";
 import { cloud } from "./cloud.js";
 import { github, REPO } from "./github.js";
@@ -25,8 +25,8 @@ async function home(pull = true) {
     if (await ask("Удалить проект?", `«${p.name}» исчезнет из приложения. Видео в MEGA и версия в чате «Монтаж» останутся.`)) { await db.del("projects", p.id); removeProject(p.id); home(false); }
   };
   root.replaceChildren(h("div.home", {},
-    h("header.home-head", {}, h("h1", {}, "Проекты"), h("button.round", { onclick: openSettings, "aria-label": "Настройки" }, icon("gear", 22))),
-    !ready && h("button.setup", { onclick: openSettings },
+    h("header.home-head", {}, h("h1", {}, "Проекты"), h("button.round", { onclick: () => openSettings(), "aria-label": "Настройки" }, icon("gear", 22))),
+    !ready && h("button.setup", { onclick: () => openSettings() },
       h("b", {}, "Подключите MEGA и GitHub"), h("span", {}, "Один раз, около трёх минут. Без этого не открыть видео из облака и не собрать готовый файл."), h("span.link.strong", {}, "Открыть настройки")),
     h("div.grid", {},
       h("button.card.new", { onclick: create }, h("div.thumb", {}, icon("plus", 34)), h("b", {}, "Новый проект")),
@@ -38,9 +38,10 @@ async function home(pull = true) {
   if (pull && !pulling && cloud.signedIn()) { pulling = true; pullProjects().then((n) => { pulling = false; if (n && document.querySelector(".home")) home(false); }).catch(() => { pulling = false; }); }
 }
 
-function openSettings() {
+hooks.settings = (onclose) => openSettings(onclose);   // из редактора: закрыли — остаёмся в редакторе
+function openSettings(onclose = home) {
   const body = h("div.settings");
-  const s = sheet("Настройки", body, { onclose: home });
+  const s = sheet("Настройки", body, { onclose });
   const render = () => {
     // ——— MEGA
     const mail = h("input.field", { type: "email", placeholder: "Почта MEGA", autocomplete: "username", autocapitalize: "off" });

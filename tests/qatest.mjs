@@ -24,6 +24,14 @@ const br = await browser();
   await page.click("[data-tool=tracks]"); await page.click('[data-trk="tx:hide"]'); await page.waitForTimeout(200);
   ok(!(await tj("title")), "«Дорожки → Текст → Скрыть»: титра нет в задании");
   await page.click('[data-trk="tx:hide"]'); await page.click('.sheet [aria-label="Закрыть"]');
+  // экспорт с клипом без файла: не «дождитесь», а кнопка «Восстановить»
+  await ed(() => { const P = window.__ed.P, c = P.clips[0]; P.media.dead0000dead0000 = { name: "Пропавшее.mov", dur: 8, w: 1280, h: 720 }; P.clips.push({ ...JSON.parse(JSON.stringify(c)), id: "lost1", media: "dead0000dead0000" }); window.__ed.layout(); });
+  await page.click("text=Экспорт"); await page.waitForSelector(".export"); await page.click(".export >> text=Собрать видео");
+  ok(await page.locator("[data-exp-settings]").count() === 1, "экспорт без токена GitHub: кнопка «Открыть «Настройки»»");
+  await ed(async () => { const { settings } = await import("/app/js/store.js"); settings.set("gh", "test"); }); await page.click(".export >> text=Собрать видео");
+  await page.waitForSelector("[data-exp-restore]", { timeout: 8000 }).catch(() => {});
+  ok(/без файла/.test(await page.locator(".export .error").textContent().catch(() => "")) && await page.locator("[data-exp-restore]").count() === 1, "экспорт: клип без файла → «Восстановить»");
+  await page.click("[data-exp-restore]"); ok(await page.waitForSelector(".rs-row", { timeout: 4000 }).then(() => true).catch(() => false), "«Восстановить» открывает окно восстановления");
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 }

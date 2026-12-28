@@ -1,5 +1,5 @@
 // Экспорт: проект кладём в MEGA (не в GitHub — репозиторий публичный), сборщику передаём только номер задания.
-import { h, icon, sheet, toast, fmtTime, fmtSize, fill } from "./ui.js";
+import { h, icon, sheet, toast, fmtTime, fmtSize, fill, hooks } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { cloud, PATHS } from "./cloud.js";
 import { github, waitRun } from "./github.js";
@@ -74,7 +74,7 @@ const STEPS = [["send", "Отправляю проект"], ["queued", "Жду �
 const DELIVER = [["mega", "В MEGA"], ["device", "На это устройство"], ["both", "Туда и туда"]];
 const MAX_DEVICE = 1.5e9;   // больше — браузер iPad может не удержать файл целиком; такой файл берётся из приложения MEGA
 
-export function openExport(P, out) {
+export function openExport(P, out, opt = {}) {   // opt.restore — окно «Восстановить» редактора
   let alive = true, blob = null, loading = false, loadErr = "";
   const box = h("div.export");
   const s = sheet("Экспорт", box, { onclose: () => { alive = false; } });
@@ -87,7 +87,9 @@ export function openExport(P, out) {
   function intro(err) {
     fill(box,
       h("div.spec", {}, h("b", {}, `${out.w}×${out.h} · 4K`), h("span", {}, "H.265 · 10 бит · 4:2:2 · наивысшее качество"), h("span.muted", {}, `Длительность ${fmtTime(dur)}`)),
-      err && h("p.error", {}, err),
+      err && h("p.error", {}, err.message || err),
+      err?.act === "restore" && opt.restore && h("button.btn.primary.wide", { "data-exp-restore": "1", onclick: () => { alive = false; s.close(); opt.restore(); } }, "Восстановить"),
+      err?.act === "settings" && hooks.settings && h("button.btn.primary.wide", { "data-exp-settings": "1", onclick: () => { alive = false; s.close(); hooks.settings(() => {}); } }, icon("gear", 18), "Открыть «Настройки»"),
       h("div.sl-top.strong", {}, "Куда положить готовое видео"),
       h("div.seg", {}, DELIVER.map(([k, n]) => h("button" + (deliver === k ? ".on" : ""), { onclick: () => { deliver = k; settings.set("deliver", k); intro(err); } }, n))),
       h("p.muted", {}, "Видео соберётся из оригиналов в облаке. " + where(deliver) + " Приложение можно закрыть."),
@@ -105,18 +107,23 @@ export function openExport(P, out) {
           h("button.btn.primary.wide.big.save", { onclick: saveToFiles, disabled: loading }, icon("down", 18), loading ? "Скачиваю…" : blob ? "Сохранить в «Файлы»" : "Скачать на устройство"),
           h("button.btn.wide", { onclick: () => { P.export = null; blob = null; saveP(); intro(); } }, "Собрать заново")]
         : [h("p.muted", {}, "Можно закрыть это окно и приложение: сборка идёт в облаке, частями на нескольких машинах сразу."),
-          h("button.btn.wide", { onclick: () => { P.export = null; saveP(); alive = false; s.close(); } }, "Отменить слежение")]);
+          h("button.btn.wide", { onclick: () => { P.export = null; saveP(); alive = false; s.close(); } }, "Не следить здесь (сборка идёт дальше)")]);
     if (toDevice && !blob && !loading && !loadErr && !P.export.saved) fetchResult();   // скачать само, как только готово
   }
   async function start() {
     try {
-      if (!cloud.signedIn()) throw new Error("Войдите в MEGA в «Настройках».");
-      if (!github.has()) throw new Error("Добавьте токен GitHub в «Настройках».");
+      const need = (msg, act) => Object.assign(new Error(msg), { act });
+      if (!cloud.signedIn()) throw need("Войдите в MEGA в «Настройках».", "settings");
+      if (!github.has()) throw need("Добавьте токен GitHub в «Настройках».", "settings");
       progress("send");
       for (const x of P.sounds || []) if (busyOf(x.audio)?.text?.startsWith("Загружаю")) throw new Error("Музыка ещё загружается в MEGA. Дождитесь окончания загрузки и попробуйте снова.");
       for (const o of P.overlays || []) if (o.kind === "image" && busyOf(o.image)?.text?.startsWith("Загружаю")) throw new Error("Картинка-наложение ещё загружается в MEGA. Дождитесь окончания загрузки и попробуйте снова.");
       for (const k of new Set([...P.clips.map((c) => c.media), ...(P.overlays || []).filter((o) => o.kind === "video").map((o) => o.media)])) {
-        if (busyOf(k)?.text?.startsWith("Загружаю") || !(await isUploaded(k))) throw new Error("Оригинал ещё загружается в MEGA. Дождитесь окончания загрузки и попробуйте снова.");
+        if (busyOf(k)?.text?.startsWith("Загружаю")) throw new Error("Оригинал ещё загружается в MEGA. Дождитесь окончания загрузки и попробуйте снова.");
+        if (!(await isUploaded(k))) {   // не в MEGA: либо ждёт загрузки (оригинал на устройстве), либо файла нет нигде — ждать бесполезно
+          if (await db.get("blobs", k + ".orig").catch(() => null)) throw new Error("Оригинал ещё не загружен в MEGA — загрузка продолжится сама. Дождитесь её и попробуйте снова.");
+          throw need(`Клип «${P.media[k]?.name || "без имени"}» без файла: оригинала нет ни в MEGA, ни на устройстве. Нажмите «Восстановить» и выберите тот же файл.`, "restore");
+        }
       }
       for (const c of P.clips) if (c.stab && c.stab !== "off") await (c.track ? trackOf(c.track.req) : motionOf(c.media, P.media[c.media]?.name)).catch(() => null);   // стабилизация
       const req = "e" + uid(), job = { ...buildJob(P, out, req), deliver };
@@ -125,7 +132,7 @@ export function openExport(P, out) {
       P.export = { req, at: Date.now(), file: job.name + "-10bit.mov", deliver };
       await saveP();
       follow();
-    } catch (e) { intro(e.message); }
+    } catch (e) { intro(e); }
   }
   async function follow() {
     const req = P.export.req;

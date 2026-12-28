@@ -46,13 +46,19 @@ export function openLibrary({ onPick, title, action, foot }) {
     if (!ms.length) return list.replaceChildren(h("p.muted.pad", {}, "Здесь будут видео, которые вы взяли с устройства или из MEGA."));
     list.replaceChildren(...ms.map((m) => h("div.item-row", {}, h("button.item" + (picked.includes(m.key) ? ".picked" : ""), { onclick: () => tap(m) },
       icon("film"), h("span.item-main", {}, h("b", {}, m.name), h("small", {}, fmtSize(m.size) + (m.inCloud || m.uploaded ? " · есть в MEGA" : busyOf(m.key) ? "" : " · только на устройстве") + (/^Обновляю копию/.test(busyOf(m.key)?.text || "") ? " · обновляю копию до 60 к/с" : ""))), state(m)),
-      h("button.item-x", { "aria-label": "Убрать " + m.name, onclick: () => drop(m) }, icon("close", 16)))));
+      h("button.item-x", { "aria-label": "Убрать " + m.name, onclick: () => dropAsk(m) }, icon("close", 16)))));
   }
   function tap(m) {
     if (!(m.local && m.dur)) return toast("Ещё не готово — подождите", 2500);
     picked = picked.includes(m.key) ? picked.filter((k) => k !== m.key) : [...picked, m.key]; render();
   }
   // убрать из списка: сразу пропадает; копия стирается с устройства, оригинал в MEGA остаётся
+  // ещё не в MEGA — это единственная копия для проектов (оригинал остался только в «Фото»/«Файлах»): сперва спросить
+  const onlyHere = (m) => !(m.inCloud || m.uploaded);
+  async function dropAsk(m) {
+    if (onlyHere(m) && !(await ask("Убрать видео?", `«${m.name}» ещё не загружено в MEGA. Проекты с ним останутся без файла (оригинал в «Фото»/«Файлах» не тронется) — потом его можно будет «Восстановить».`, "Убрать"))) return;
+    drop(m);
+  }
   function drop(m) {
     gone.add(m.key); pending.delete(m.key); render();
     forgetLocal(m.key).catch(() => {}).finally(() => { items = (items || []).filter((x) => x.key !== m.key); gone.delete(m.key); render(); });
@@ -61,7 +67,8 @@ export function openLibrary({ onPick, title, action, foot }) {
   async function cleanAll() {
     const ms = shown();
     if (!ms.length) return toast("Список пуст");
-    if (!(await ask("Очистить список?", `${ms.length} видео пропадут из списка и с этого iPad. Оригиналы в MEGA останутся — их можно снова взять «Из MEGA».`, "Очистить"))) return;
+    const here = ms.filter(onlyHere).length;
+    if (!(await ask("Очистить список?", `${ms.length} видео пропадут из списка и с этого iPad. ` + (here ? `${here} из них ещё не в MEGA — проекты с ними останутся без файла («Восстановить»). Остальные можно снова взять «Из MEGA».` : "Оригиналы в MEGA останутся — их можно снова взять «Из MEGA»."), "Очистить"))) return;
     for (const m of ms) drop(m);
   }
   // из MEGA: сразу в списке (с ходом работы), готовые — отмечены для добавления
