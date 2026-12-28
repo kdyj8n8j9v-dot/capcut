@@ -1036,9 +1036,20 @@ export function migrateOverlays(P, newId, size, R) {
 // ripple: опоры «от начала ролика» {t} после места at сдвигаются на delta (опоры от слов, клипов, меток едут сами)
 export function rippleScene(sc, at, delta) {
   if (!sc || !delta) return;
-  const mv = (a) => { if (!a || a.w || a.c != null || a.m != null || a.t == null) return a; const t0 = a.t + (a.d || 0); return t0 >= at - 0.001 ? { ...a, t: Math.max(0, +(a.t + delta).toFixed(4)) } : a; };
+  const cut = at + Math.min(0, delta);   // удалённый кусок [cut, at): что было внутри — прижимается к месту склейки
+  const mv = (a) => { if (!a || a.w || a.c != null || a.m != null || a.t == null) return a; const t0 = a.t + (a.d || 0);
+    if (t0 >= at - 0.001) return { ...a, t: +(Math.max(0, t0 + delta) - (a.d || 0)).toFixed(4) };
+    return delta < 0 && t0 > cut ? { ...a, t: Math.max(0, +(cut - (a.d || 0)).toFixed(4)) } : a; };
   for (const el of sc.elements || []) if (el.life) el.life = { ...el.life, from: mv(el.life.from), to: mv(el.life.to) };
   for (const a of sc.anims || []) if (a.at) a.at = mv(a.at);
+}
+// клип удаляют: опоры «от клипа» (c без слова) становятся опорами «от начала ролика» на том же месте —
+// иначе графика на удалённом клипе пропала бы молча; дальше её сдвигает rippleScene (как текст дорожки). Звать ДО удаления.
+export function detachClip(P, id) {
+  const sc = P.scene; if (!sc) return;
+  const fix = (a) => (a && typeof a === "object" && !a.w && a.c === id ? { t: +(timeOf(P, a) ?? 0).toFixed(4) } : a);
+  for (const el of sc.elements || []) if (el.life) el.life = { ...el.life, from: fix(el.life.from), to: fix(el.life.to) };
+  for (const a of sc.anims || []) if (a.at) a.at = fix(a.at);
 }
 // маски дорожки (P.masks) → маски видео сцены: место и размер — box, привязка к клипу — follow, ключи — анимации с ключами
 export function migrateMasks(P, newId) {

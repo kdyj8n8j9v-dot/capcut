@@ -34,4 +34,5 @@ NODE_PATH=$(npm root -g) node tests/footage.mjs || r=1   # футажи и зв�
 NODE_PATH=$(npm root -g) node tests/uploadresume.mjs || r=1   # загрузка с устройства продолжается после перезапуска
 NODE_PATH=$(npm root -g) node tests/restore.mjs || r=1   # клип без файла — «Восстановить»; одно 4K-видео в памяти
 NODE_PATH=$(npm root -g) node tests/fpstest.mjs || r=1   # частота превью, обновление старых копий, смешивание кадров при замедлении
+NODE_PATH=$(npm root -g) node tests/qatest.mjs || r=1   # исправления общей проверки (docs/QA-PLAN.md)
 exit $r

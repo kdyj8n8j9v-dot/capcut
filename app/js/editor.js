@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp, migrateOverlays, migrateTexts, migrateMasks as migrateTrackMasks, clipXf, addKeys, delKeys, keysAt, keyTimes, editProp, keyAnim, valueAt, ovComp, rippleScene } from "./scene.mjs";
+import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp, migrateOverlays, migrateTexts, migrateMasks as migrateTrackMasks, clipXf, addKeys, delKeys, keysAt, keyTimes, editProp, keyAnim, valueAt, ovComp, rippleScene, detachClip } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -1885,7 +1885,7 @@ export async function openEditor(P, onExit) {
           case "speed": { const c = clip(a); if (!c || !(a.value > 0)) { bad.push("скорость"); break; } delete c.curve; c.speed = clamp(a.value, 0.1, 10); if (c.speed === 1) delete c.speed; done.push("скорость клипа " + a.index); break; }
           case "transition": { const c = clip(a); if (!c || !TRANSITIONS.some(([k]) => k === a.name)) { bad.push("переход"); break; } if (a.name === "none") delete c.tr; else c.tr = { kind: a.name, dur: 0.6 }; done.push("переход"); break; }
           case "split": seek(s0); split(); done.push("разрез"); break;
-          case "delete_clip": { const c = clip(a); if (!c || P.clips.length < 2) { bad.push("удаление"); break; } P.clips = P.clips.filter((x) => x !== c); done.push("клип удалён"); break; }
+          case "delete_clip": { const c = clip(a); if (!c || P.clips.length < 2) { bad.push("удаление"); break; } detachClip(P, c.id); P.clips = P.clips.filter((x) => x !== c); done.push("клип удалён"); break; }
           case "volume": { const c = clip(a); if (!c || a.value == null) { bad.push("громкость"); break; } c.volume = clamp(a.value, 0, 2); done.push("громкость"); break; }
           case "mask": { if (!MASK_SHAPES.some(([k]) => k === a.name && k !== "none")) { bad.push(a.name); break; } newVMask(a.name, s0, e0, null); done.push("маска"); break; }
           case "zoom": { const z = clamp(a.value ?? 1.2, 1, 3); P.cam = [...(P.cam || []).filter((k) => k.t < s0 - 0.05 || k.t > e0 + 0.05), { t: r2(s0), scale: 1, x: 0, y: 0, rot: 0 }, { t: r2(e0), scale: z, x: 0, y: 0, rot: 0 }].sort((p, q) => p.t - q.t); done.push("наезд"); break; }
@@ -2481,7 +2481,7 @@ export async function openEditor(P, onExit) {
     if (i < 0) return;
     begin(); pause();
     const at = startOf(i), ln = len(P.clips[i]);
-    P.clips.splice(i, 1); sel = null;
+    detachClip(P, P.clips[i].id); P.clips.splice(i, 1); sel = null;
     ripple(at + ln, -ln);
     layout(); seek(Math.min(at, total())); save();
     toast("Удалено. Вернуть — стрелка «Отменить» вверху");
@@ -3913,7 +3913,7 @@ export async function openEditor(P, onExit) {
     for (const id of ids("sn")) { const r = sndEls.get(id); if (r && r.el) { r.el.pause(); r.el.src = ""; } sndEls.delete(id); }
     const subDel = ids("sub"), gone = lines.filter((l) => subDel.has(lineId(l))).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : b.i0 - a.i0));
     for (const l of gone) P.words[l.key].splice(l.i0, l.i1 - l.i0 + 1);   // с конца — номера слов выше не сдвигаются
-    const clipDel = ids("clip"); if (clipDel.size) P.clips = P.clips.filter((c) => !clipDel.has(c.id));
+    const clipDel = ids("clip"); if (clipDel.size) { for (const id of clipDel) detachClip(P, id); P.clips = P.clips.filter((c) => !clipDel.has(c.id)); }
     const scDel = ids("sc"); if (scDel.size && P.scene) {   // графика — с детьми и их анимациями
       for (let n = 0; n !== scDel.size;) { n = scDel.size; for (const e of P.scene.elements) if (e.parent && scDel.has(e.parent)) scDel.add(e.id); }
       P.scene.elements = P.scene.elements.filter((e) => !scDel.has(e.id)); P.scene.anims = (P.scene.anims || []).filter((a) => !scDel.has(a.target));
@@ -3992,9 +3992,9 @@ export async function openEditor(P, onExit) {
     else if ((e.metaKey || e.ctrlKey) && e.key === "-") { e.preventDefault(); zoom(1 / 1.25); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? restore(redo, undo) : restore(undo, redo); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); split(); }
-    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") { const k = objKind(); if (k) { e.preventDefault(); clip0 = copyOf(k); if (clip0) toast("Скопировано — Ctrl+V вставит в месте линии"); } }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") { const k = objKind(); if (k || sel) { e.preventDefault(); clip0 = k ? copyOf(k === "title" ? "scene" : k) : copyClip(); if (clip0) toast("Скопировано — Ctrl+V вставит в месте линии"); } }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") { if (clip0) { e.preventDefault(); pasteObj(); } }
-    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") { e.preventDefault(); copyObj(); }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") { e.preventDefault(); if (!objKind() && sel) duplicate(); else copyObj(); }
     else if (e.metaKey || e.ctrlKey || e.altKey) return;
     else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {   // кадр назад/вперёд; с Shift — на секунду
       e.preventDefault(); pause(); const st = e.shiftKey ? 1 : 1 / (P.fps || 30); seek(clamp(t + (e.key === "ArrowLeft" ? -st : st), 0, total()));
@@ -4024,8 +4024,15 @@ export async function openEditor(P, onExit) {
   const LISTS = { text: () => P.texts, overlay: () => P.overlays, sound: () => P.sounds, fx: () => P.effects, cloud: () => P.clouds, mask: () => P.masks };
   const SELS = { text: () => txtSel, overlay: () => ovSel, sound: () => sndSel, fx: () => fxSel, cloud: () => cloudSel, mask: () => maskSel };
   function copyOf(kind) { if (kind === "scene") return scSel ? { kind, pack: packEls(P, scSel) } : null; const o = LISTS[kind]().find((x) => x.id === SELS[kind]()); return o ? { kind, o: JSON.parse(JSON.stringify(o)) } : null; }
+  // клип основной дорожки: копия встаёт на ближайший к линии стык (клипы не перекрываются — дорожка без дыр)
+  function copyClip() { const c = P.clips.find((x) => x.id === sel); if (!c) return null; const b = JSON.parse(JSON.stringify(c)); delete b.tr; return { kind: "clip", o: b }; }
   function pasteObj() {
     if (clip0.kind === "scene") return sceneInsert(clip0.pack, "Вставлено");
+    if (clip0.kind === "clip") {
+      let i = 0, best = Infinity; for (let k = 0; k <= P.clips.length; k++) { const d = Math.abs(startOf(k) - t); if (d < best) { best = d; i = k; } }
+      begin(); pause(); const b = JSON.parse(JSON.stringify(clip0.o)); b.id = uid();
+      P.clips.splice(i, 0, b); sel = b.id; layout(); seek(startOf(i) + 0.05); save(); syncBar(); toast("Клип вставлен"); return;
+    }
     const { kind, o } = clip0, ln = o.end - o.start, b = JSON.parse(JSON.stringify(o));
     begin(); b.id = uid(); b.start = clamp(t, 0, Math.max(0, total() - 0.1)); b.end = Math.min(total(), b.start + ln);
     LISTS[kind]().push(b); layout(); layoutFx(); layoutTexts(); layoutMasks(); layoutOvs(); layoutSnds(); layoutClouds(); draw(); save(); toast("Вставлено");

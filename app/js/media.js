@@ -130,8 +130,10 @@ export async function needsUpgrade(key) {
 }
 export function upgradeCopy(key, name) {
   if (upgrading.has(key)) return upgrading.get(key);
-  const m = { key, name }, lab = "Обновляю копию до 60 к/с";
+  const lab = "Обновляю копию до 60 к/с";
   const run = (async () => {
+    const old = await db.get("media", key).catch(() => null);   // размер и дата оригинала — не терять («NaN МБ»)
+    const m = { key, name, size: old?.size, ts: old?.ts };
     // копию могли уже обновить (другое устройство) — тогда только скачать
     let j = null; try { j = JSON.parse(await cloud.getText(PATHS.studio, stem(name) + ".proxy.json")); } catch {}
     if (!j) {
