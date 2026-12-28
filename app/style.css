@@ -610,3 +610,5 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
 .seg.wrap { flex-wrap: wrap; } .seg.wrap > button { flex: 1 0 40%; }   /* узкий экран: ряд переносится, а не уходит за край */
 @media (max-width: 480px) { .toast { bottom: auto; top: calc(env(safe-area-inset-top) + 58px); } }   /* iPhone: внизу тост закрывал кнопки у ▶ и дорожку */
 @media (max-height: 500px) and (orientation: landscape) { .ed:not(.studio) .stage > .panel { max-height: 100%; overflow-y: auto; } }   /* iPhone лёжа: панель не наезжает на ряд у ▶ */
+.exp-btn.busy { background: #2c2c2e; color: var(--accent); } .exp-btn.busy .ic { animation: expPulse 1.4s ease-in-out infinite; } .exp-btn.ready { background: var(--ok); }
+@keyframes expPulse { 50% { opacity: .35; } }

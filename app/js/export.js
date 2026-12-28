@@ -77,7 +77,7 @@ const MAX_DEVICE = 1.5e9;   // больше — браузер iPad может �
 export function openExport(P, out, opt = {}) {   // opt.restore — окно «Восстановить» редактора
   let alive = true, blob = null, loading = false, loadErr = "";
   const box = h("div.export");
-  const s = sheet("Экспорт", box, { onclose: () => { alive = false; } });
+  const s = sheet("Экспорт", box, { onclose: () => { alive = false; opt.onclose?.(); } });
   const dur = clipStarts(P.clips).total;
   const saveP = () => db.put("projects", P).catch(() => {});
   let deliver = settings.get("deliver") || "mega";
@@ -185,6 +185,17 @@ export function openExport(P, out, opt = {}) {   // opt.restore — окно «�
   else intro();
 }
 
+// ход сборки, когда окно «Экспорт» закрыто: значок на кнопке «Экспорт» в редакторе (как Render Queue в Resolve).
+// onPhase(фаза | "done" | "failed"); alive() — следить ли дальше. Готово — P.export.done (save — сохранить проект).
+export async function watchExport(P, onPhase, alive, save) {
+  const req = P.export?.req; if (!req || P.export.done || Date.now() - P.export.at > 8 * 3600e3) return;
+  try {
+    const st = await waitRun(req, (ph) => onPhase(ph), 20000, () => alive() && P.export?.req === req && !P.export.done);
+    if (P.export?.req !== req) return;
+    if (st.phase === "done") { P.export.done = true; save(); onPhase("done"); toast("Видео готово — откройте «Экспорт»", 5000); }
+    else if (st.phase === "failed") onPhase("failed");
+  } catch {}
+}
 // графика сцены: опоры уже в секундах (bakeScene); картинки — путь в MEGA по ключу (run.sh скачивает их в scene.files)
 function sceneJob(P, hidden) {
   const sc = hidden ? null : bakeScene(P);

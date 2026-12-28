@@ -16,7 +16,7 @@ import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, 
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
 import { EFFECTS, FX_GROUPS, FX_LEN, fxName, FX_VARIANTS, fxSplit, FX_KEYS, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT, FADE_FX } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
-import { openExport, buildJob } from "./export.js";
+import { openExport, buildJob, watchExport } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
 import { favStar, favSort, easePicker, mine, favList, recentList, useRecent } from "./fav.js";
 import { askPilot, pilotKey, setPilotKey, PANELS, PROVIDERS, pilotProvider, setPilotProvider } from "./pilot.mjs";
@@ -191,6 +191,7 @@ export async function openEditor(P, onExit) {
   const titleBtn = h("button.title", { onclick: rename }, P.name);
   const fmtBtn = h("button.chip", { onclick: pickFormat, "aria-label": "Формат" }, P.format);
   const keysBtn = h("button.round.keys-btn", { onclick: () => showKeys(), title: "Клавиши (?)", "aria-label": "Клавиши" }, "⌨");
+  const expBtn = h("button.btn.primary.exp-btn", { onclick: () => doExport(), title: "Собрать видео 4K" }, icon("share", 18), h("span.exp-lab", {}, "Экспорт"));
   const findBtn = h("button.round.find-btn", { onclick: () => openFind(), title: "Где что лежит: поиск инструментов (/)", "aria-label": "Поиск инструментов" }, icon("search", 20));
   const undoBtn = h("button.round", { onclick: () => restore(undo, redo), "aria-label": "Отменить", title: "Отменить (⌘Z)" }, icon("undo", 20));
   const redoBtn = h("button.round", { onclick: () => restore(redo, undo), "aria-label": "Вернуть" }, icon("redo", 20));
@@ -246,7 +247,7 @@ export async function openEditor(P, onExit) {
   const ed = h("div.ed", {},
     h("header.bar", {},
       h("button.link", { onclick: exit }, icon("back", 20), "Проекты"), titleBtn,
-      h("div.bar-right", {}, findBtn, keysBtn, layoutBtn, undoBtn, redoBtn, fmtBtn, h("button.btn.primary", { onclick: doExport }, icon("share", 18), "Экспорт"))),
+      h("div.bar-right", {}, findBtn, keysBtn, layoutBtn, undoBtn, redoBtn, fmtBtn, expBtn)),
     h("div.stage", {}, view, side),
     h("div.transport", {}, h("div.times", {}, tNow, h("span.muted", {}, " / "), tAll), playBtn,
       h("div.zoom", {}, acts,
@@ -259,7 +260,7 @@ export async function openEditor(P, onExit) {
         h("button.round.more-btn", { "data-tool": "more", "aria-label": "Ещё: прилипание, дорожки, метка, масштаб", onclick: () => moreSheet() }, icon("more", 18)))),
     h("div.tl", {}, h("div.tl-grab", { title: "Потяните, чтобы изменить высоту дорожек" }), scroll, h("div.tl-head")),
     tools, clipBar, ...Object.values(ctxBars));
-  root.replaceChildren(ed);
+  root.replaceChildren(ed); setTimeout(() => expWatch(), 0);   // сборка шла, когда проект закрыли — ход снова на кнопке
 
   function syncBar() {
     undoBtn.disabled = undoBtn2.disabled = !undo.length; redoBtn.disabled = redoBtn2.disabled = !redo.length;
@@ -2567,7 +2568,17 @@ export async function openEditor(P, onExit) {
     pause();
     if (!P.clips.length) return toast("Сначала добавьте видео");
     clearTimeout(saveT); P.updated = Date.now(); P.duration = total();
-    db.put("projects", P).then(() => openExport(P, out(), { restore: openRestore }));
+    db.put("projects", P).then(() => openExport(P, out(), { restore: openRestore, onclose: expWatch }));
+  }
+  // ход сборки на кнопке «Экспорт», пока окно закрыто: «Собирается…» → «Готово ✓»
+  let expWatching = false;
+  function expMark(ph) {
+    const lab = ph === "done" || P.export?.done ? "Готово ✓" : ph === "failed" ? "Не собралось" : P.export ? "Собирается…" : "Экспорт";
+    expBtn.querySelector(".exp-lab").textContent = lab; expBtn.classList.toggle("busy", lab === "Собирается…"); expBtn.classList.toggle("ready", lab === "Готово ✓");
+  }
+  function expWatch() {
+    expMark(); if (expWatching || !P.export || P.export.done) return;
+    expWatching = true; watchExport(P, expMark, () => ed.isConnected, () => db.put("projects", P)).finally(() => { expWatching = false; expMark(); });
   }
 
   // ——— панели: кадр, цвет, звук

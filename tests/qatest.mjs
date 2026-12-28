@@ -65,6 +65,13 @@ const br = await browser();
   ok((await ed(() => (window.__ed.P.markers || []).length)) === 1, "«⋯» → «Метка здесь» ставит метку");
   await page.click(".find-btn"); ok(await page.locator(".find-q").isVisible(), "iPhone: поиск инструментов виден вверху");
   await page.screenshot({ path: "tests/shots/qa-find-iphone.png" });
+  await page.click('.sheet [aria-label="Закрыть"]');
+  // сборка идёт, окно закрыли — ход виден на кнопке «Экспорт»
+  await ed(async () => { const { settings } = await import("/app/js/store.js"); settings.set("gh", "test"); });
+  await page.click(".exp-btn"); await page.click(".export >> text=Собрать видео"); await page.waitForTimeout(1500);
+  await page.click('.sheet [aria-label="Закрыть"]'); await page.waitForTimeout(500);
+  const eb = await page.locator(".exp-btn").textContent();
+  ok(/Собирается|Готово/.test(eb), "окно «Экспорт» закрыто — на кнопке ход: «" + eb.trim() + "»");
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 }
