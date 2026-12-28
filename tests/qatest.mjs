@@ -83,5 +83,16 @@ const br = await browser();
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 }
+{
+  console.log("мышь");
+  const { ctx, page, errors, ed } = await openApp(br, { width: 1180, height: 820 }, 1, { touch: false });
+  const cb = await page.locator(".clip").first().boundingBox();
+  await page.mouse.click(cb.x + cb.width * 0.5, cb.y + cb.height / 2, { button: "right" }); await page.waitForTimeout(200);
+  ok(await page.locator(".ctx-menu").isVisible(), "правая кнопка по клипу — меню");
+  await page.click(".ctx-menu >> text=Разрезать здесь"); await page.waitForTimeout(200);
+  ok((await ed(() => window.__ed.P.clips.length)) === 2 && !(await page.locator(".ctx-menu").count()), "меню → «Разрезать здесь» — два клипа");
+  ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
+  await ctx.close();
+}
 await br.close();
 process.exit(failed ? 1 : 0);

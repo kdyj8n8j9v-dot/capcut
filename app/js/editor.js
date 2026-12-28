@@ -2196,7 +2196,17 @@ export async function openEditor(P, onExit) {
   };
   track.addEventListener("pointerup", endDrag);
   track.addEventListener("pointercancel", endDrag);
-  track.addEventListener("contextmenu", (e) => e.preventDefault());
+  // правая кнопка мыши по клипу — меню дел с клипом (как в CapCut Pro / Resolve); долгое касание занято перестановкой
+  track.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const el = e.target.closest(".clip"); if (!el || e.pointerType === "touch" || !matchMedia("(any-pointer: fine)").matches) return;
+    const c = P.clips.find((x) => x.id === el.dataset.id); if (!c) return;
+    const i = P.clips.indexOf(c), a = startOf(i), b = a + len(c), tx = clamp(a + (e.clientX - el.getBoundingClientRect().left) / pps, a + 0.02, b - 0.02);
+    selectClip(c.id); seek(tx);
+    ctxMenu(e.clientX, e.clientY, [["Разрезать здесь", "⌘B", () => split()], ["Копия", "⌘D", () => duplicate()], ["Стоп-кадр здесь", "", () => freezeHere()],
+      [c.reverse ? "Снова вперёд" : "Наоборот", "", () => toggleReverse()], ["Звук отдельно", "", () => extractAudio()], ["Скорость…", "", () => { if (panel !== "speed") openPanel("speed"); }],
+      ["Кадр…", "", () => { if (panel !== "frame") openPanel("frame"); }], ["Цвет клипа…", "", () => { colorScope = 1; if (panel !== "color") openPanel("color"); else renderPanel(); }], null, ["Удалить", "Delete", () => remove(), true]]);
+  });
 
   // ——— выбор клипа: внизу появляются его действия, открытая панель клипа сразу показывает его
   function selectClip(id) {
@@ -4245,6 +4255,14 @@ export async function openEditor(P, onExit) {
     render();
     s = sheet("Где что лежит", h("div.find", {}, inp, list));
     setTimeout(() => inp.focus(), 50);
+  }
+  function ctxMenu(x, y, items) {
+    document.querySelector(".ctx-menu")?.remove();
+    const m = h("div.ctx-menu", { role: "menu" }, items.map((it) => it ? h("button" + (it[3] ? ".danger" : ""), { role: "menuitem", onclick: () => { m.remove(); it[2](); } }, h("span", {}, it[0]), it[1] ? h("kbd", {}, it[1]) : null) : h("hr")));
+    document.body.append(m);
+    const r = m.getBoundingClientRect(); m.style.left = Math.min(x, innerWidth - r.width - 6) + "px"; m.style.top = Math.min(y, innerHeight - r.height - 6) + "px";
+    const off = (e) => { if (!m.contains(e.target) || e.key === "Escape") { m.remove(); removeEventListener("pointerdown", off, true); removeEventListener("keydown", off, true); } };
+    setTimeout(() => { addEventListener("pointerdown", off, true); addEventListener("keydown", off, true); });
   }
   function moreSheet() {
     let s; const go = (fn) => () => { s.close(); fn(); };
