@@ -116,9 +116,26 @@ const real = {
     // одноимённых может быть несколько (старые копии) — берём самый свежий
     return f && (f.children || []).filter((c) => !c.directory && norm(c.name) === norm(name)).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0] || null;
   },
+  // расшифровка — WebCrypto (app/js/megadown.mjs: в ~50 раз быстрее megajs, куски по 8 МБ параллельно, MAC проверяется); megajs — запасной путь
   async download(path, name, onProgress) {
     const n = await this.node(path, name);
     if (!n) throw new Error("В MEGA нет файла: " + name);
+    if (n.key && globalThis.crypto?.subtle && n.api) {
+      const { megaDownload } = await import("./megadown.mjs");
+      const req = { a: "g", g: 1, ssl: 2 };
+      if (n.nodeId) req.n = n.nodeId; else if (Array.isArray(n.downloadId)) { req._querystring = { n: n.downloadId[0] }; req.n = n.downloadId[1]; } else req.p = n.downloadId;
+      const getUrl = () => new Promise((res, rej) => n.api.request(req, (e, r) => e ? rej(new Error(explain(e))) : typeof r?.g !== "string" || !r.g.startsWith("http") ? rej(new Error("MEGA не дала адрес скачивания (слишком часто?) — попробуйте ещё раз")) : res({ url: r.g, size: r.s })));
+      const get = async (url, a, b, onBytes) => {
+        const r = await fetch(url + "/" + a + "-" + (b - 1));
+        if (r.status !== 200) { const e = new Error(r.status === 509 ? "MEGA: исчерпан лимит скачивания, подождите" : "MEGA: ответ " + r.status); e.status = r.status; throw e; }
+        if (!r.body?.getReader) { const u = new Uint8Array(await r.arrayBuffer()); onBytes(u.length); return u; }
+        const out = new Uint8Array(b - a), rd = r.body.getReader(); let at = 0;
+        for (;;) { const { done, value } = await rd.read(); if (done) break; if (at + value.length > out.length) throw new Error("MEGA прислала лишнее"); out.set(value, at); at += value.length; onBytes(value.length); }
+        return at === out.length ? out : out.subarray(0, at);
+      };
+      try { return await megaDownload({ key: n.key, getUrl, get, onProgress }); }
+      catch (e) { if (/MAC/.test(e.message) || e.status === 509) throw e; console.warn("скачивание WebCrypto:", e.message, "— megajs"); }
+    }
     return new Promise((res, rej) => {
       const parts = []; let got = 0;
       const s = n.download({});

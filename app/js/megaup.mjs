@@ -32,19 +32,15 @@ const b64 = (u8) => btoa(String.fromCharCode(...u8));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export const enc64 = b64, dec64 = unb64;
 
-async function keys(k16) {
+export async function keys(k16) {
   return {
     ctr: await subtle().importKey("raw", k16, "AES-CTR", false, ["encrypt"]),
     cbc: await subtle().importKey("raw", k16, "AES-CBC", false, ["encrypt"]),
   };
 }
 
-// зашифровать кусок файла с позиции start (кратна 16): шифр и MAC каждого куска MEGA внутри
-export async function encryptPiece(ks, nonce, start, plain, chunks) {
-  const counter = new Uint8Array(16); counter.set(nonce, 0);
-  const blk = start / 16;   // до 2^53 — хватает с запасом
-  new DataView(counter.buffer).setUint32(8, Math.floor(blk / 2 ** 32)); new DataView(counter.buffer).setUint32(12, blk >>> 0);
-  const cipher = new Uint8Array(await subtle().encrypt({ name: "AES-CTR", counter, length: 64 }, ks.ctr, plain));
+// CBC-MAC каждого куска MEGA внутри открытого текста piece (с позиции start); для загрузки и для проверки скачанного
+export async function chunkMacs(ks, nonce, start, plain, chunks) {
   const iv = new Uint8Array(16); iv.set(nonce, 0); iv.set(nonce, 8);
   const macs = new Uint8Array(chunks.length * 16);
   await Promise.all(chunks.map(async ([a, b], j) => {
@@ -53,6 +49,18 @@ export async function encryptPiece(ks, nonce, start, plain, chunks) {
     const c = new Uint8Array(await subtle().encrypt({ name: "AES-CBC", iv }, ks.cbc, d));   // + блок дополнения в конце
     macs.set(c.subarray(d.length - 16, d.length), j * 16);
   }));
+  return macs;
+}
+// AES-CTR с позиции start (кратна 16): шифрует и расшифровывает одинаково
+export async function ctrAt(ks, nonce, start, data) {
+  const counter = new Uint8Array(16); counter.set(nonce, 0);
+  const blk = start / 16;   // до 2^53 — хватает с запасом
+  new DataView(counter.buffer).setUint32(8, Math.floor(blk / 2 ** 32)); new DataView(counter.buffer).setUint32(12, blk >>> 0);
+  return new Uint8Array(await subtle().encrypt({ name: "AES-CTR", counter, length: 64 }, ks.ctr, data));
+}
+// зашифровать кусок файла с позиции start (кратна 16): шифр и MAC каждого куска MEGA внутри
+export async function encryptPiece(ks, nonce, start, plain, chunks) {
+  const [cipher, macs] = await Promise.all([ctrAt(ks, nonce, start, plain), chunkMacs(ks, nonce, start, plain, chunks)]);
   return { cipher, macs };
 }
 
