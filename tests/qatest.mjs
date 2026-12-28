@@ -72,6 +72,14 @@ const br = await browser();
   await page.click('.sheet [aria-label="Закрыть"]'); await page.waitForTimeout(500);
   const eb = await page.locator(".exp-btn").textContent();
   ok(/Собирается|Готово/.test(eb), "окно «Экспорт» закрыто — на кнопке ход: «" + eb.trim() + "»");
+  // проекты: ⋯ на карточке — копия и переименовать
+  await page.keyboard.press("Escape"); await page.locator(".sheet [aria-label=\"Закрыть\"]").click({ timeout: 1000 }).catch(() => {}); await page.click("button.link >> text=Проекты"); await page.waitForSelector(".home .card:not(.new)");
+  const nP = await page.locator(".home .card:not(.new)").count();
+  await page.locator(".home .card:not(.new) .pmore").first().click(); await page.click('[data-pmore="copy"]'); await page.waitForTimeout(400);
+  ok((await page.locator(".home .card:not(.new)").count()) === nP + 1, "проекты: ⋯ → «Сделать копию»");
+  await page.locator(".home .card:not(.new) .pmore").first().click(); await page.click('[data-pmore="rename"]');
+  await page.locator(".sheet input").last().fill("Переименованный"); await page.keyboard.press("Enter"); await page.waitForTimeout(400);
+  ok(await page.locator(".home .card >> text=Переименованный").count() === 1, "проекты: ⋯ → «Переименовать»");
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 }

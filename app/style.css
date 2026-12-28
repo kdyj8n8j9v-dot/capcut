@@ -58,6 +58,7 @@ h1 { font-size: 34px; font-weight: 700; margin: 0; letter-spacing: -.5px; }
 .newtag { color: var(--accent); font-weight: 600; }
 .card.new .thumb { color: var(--accent); border: 1.5px dashed var(--s3); background: none; }
 .del { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; background: rgba(0,0,0,.55); color: #fff; }
+.pmore { position: absolute; top: 8px; left: 8px; width: 32px; height: 32px; background: rgba(0,0,0,.55); color: #fff; }
 
 /* ——— настройки */
 .settings section { padding: 14px 16px 16px; margin-bottom: 14px; border-radius: 16px; background: var(--s2); }

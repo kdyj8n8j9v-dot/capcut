@@ -1,5 +1,5 @@
 // Главный экран (проекты) и «Настройки».
-import { h, icon, sheet, toast, ask, fmtTime, hooks } from "./ui.js";
+import { h, icon, sheet, toast, ask, askText, fmtTime, hooks } from "./ui.js";
 import { db, settings, uid } from "./store.js";
 import { cloud } from "./cloud.js";
 import { github, REPO } from "./github.js";
@@ -24,6 +24,14 @@ async function home(pull = true) {
     e.stopPropagation();
     if (await ask("Удалить проект?", `«${p.name}» исчезнет из приложения. Видео в MEGA и версия в чате «Монтаж» останутся.`)) { await db.del("projects", p.id); removeProject(p.id); home(false); }
   };
+  // ⋯ на карточке (как в CapCut / Resolve Project Manager): переименовать, копия
+  const more = (p, e) => {
+    e.stopPropagation();
+    let s; const go = (fn) => async () => { s.close(); await fn(); home(false); };
+    s = sheet(p.name, h("div.find-list", {},
+      h("button.find-row", { "data-pmore": "rename", onclick: go(async () => { const n = await askText("Название проекта", p.name); if (n && n.trim()) { p.name = n.trim(); p.updated = Date.now(); await db.put("projects", p); } }) }, h("b", {}, "Переименовать")),
+      h("button.find-row", { "data-pmore": "copy", onclick: go(async () => { const c = JSON.parse(JSON.stringify(p)); Object.assign(c, { id: uid(), name: p.name + " (копия)", created: Date.now(), updated: Date.now() }); delete c.export; delete c.fresh; delete c.by; await db.put("projects", c); toast("Копия: «" + c.name + "»"); }) }, h("b", {}, "Сделать копию"), h("small", {}, "те же видео, отдельная правка"))));
+  };
   root.replaceChildren(h("div.home", {},
     h("header.home-head", {}, h("h1", {}, "Проекты"), h("button.round", { onclick: () => openSettings(), "aria-label": "Настройки" }, icon("gear", 22))),
     !ready && h("button.setup", { onclick: () => openSettings() },
@@ -32,7 +40,8 @@ async function home(pull = true) {
       h("button.card.new", { onclick: create }, h("div.thumb", {}, icon("plus", 34)), h("b", {}, "Новый проект")),
       projects.map((p) => h("div.card", { onclick: () => open(p), role: "button", tabIndex: 0 },
         h("div.thumb", { style: p.thumb ? { backgroundImage: `url(${p.thumb})` } : {} }, !p.thumb && icon("film", 30),
-          h("button.round.del", { onclick: (e) => del(p, e), "aria-label": "Удалить проект" }, icon("trash", 16))),
+          h("button.round.del", { onclick: (e) => del(p, e), "aria-label": "Удалить проект" }, icon("trash", 16)),
+          h("button.round.pmore", { onclick: (e) => more(p, e), "aria-label": "Переименовать или копия" }, icon("more", 16))),
         h("b", {}, p.name), h("small", {}, p.fresh ? h("span.newtag", {}, p.by === "claude" ? "новое из чата «Монтаж»" : "обновлён с другого устройства") : `${fmtTime(p.duration || (p.clips ? clipStarts(p.clips).total : 0) || 0)} · ${day(p.updated)}`))))));
   // проекты из облака: от чата «Монтаж» и с других устройств
   if (pull && !pulling && cloud.signedIn()) { pulling = true; pullProjects().then((n) => { pulling = false; if (n && document.querySelector(".home")) home(false); }).catch(() => { pulling = false; }); }
