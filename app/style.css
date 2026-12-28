@@ -275,8 +275,8 @@ textarea.txt { font-size: 17px; }
 .acts { display: flex; gap: 8px; margin-right: 8px; } .acts .round { width: 40px; height: 40px; background: var(--s2); } .acts .act-del:not(:disabled) { color: var(--danger); }
 .zoom { align-items: center; }
 .check span small { font-weight: 400; }
-.tools { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
-@media (min-width: 820px) { .tools { -webkit-mask-image: none; mask-image: none; } }
+/* строка не помещается — край тает: видно, что дальше есть ещё (класс .more ставит fit() по ширине) */
+.tools.more:not(.at-end) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
 /* выделение — только у того, что открыто в панели: остальные выбранные элементы выглядят обычно */
 .ed:not([data-panel=overlay]) .ov.sel, .ed:not([data-panel=text]) .tx.sel, .ed:not([data-panel=sound]) .sn.sel, .ed:not([data-panel=cloud]) .cl.sel, .ed:not([data-panel=fx]) .fx.sel { box-shadow: none; }
 .ed:not([data-panel=overlay]) .ov.sel .g, .ed:not([data-panel=text]) .tx.sel .g, .ed:not([data-panel=sound]) .sn.sel .g, .ed:not([data-panel=cloud]) .cl.sel .g, .ed:not([data-panel=fx]) .fx.sel .g { display: none; }
@@ -285,7 +285,7 @@ textarea.txt { font-size: 17px; }
 .tl-head { position: absolute; left: 50%; top: 12px; bottom: 4px; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff; pointer-events: none; box-shadow: 0 0 4px rgba(0,0,0,.8); z-index: 6; }
 
 .tools { flex: none; display: flex; justify-content: space-around; overflow-x: auto; scrollbar-width: none; padding: 4px 6px 6px; background: var(--s1); border-top: 1px solid var(--line); }
-.tool { flex: 1 0 auto; min-width: 46px; max-width: 110px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; border-radius: 10px; }
+.tool { flex: 1 0 auto; min-width: 46px; max-width: 110px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 5px; font-size: 11px; white-space: nowrap; border-radius: 10px; }
 .tool.on { color: var(--accent); } .tool[data-tool=delete]:not(:disabled) { color: var(--danger); }
 
 @media (max-width: 819px) { .ed.tall .panel { height: min(40vh, 380px); } }
@@ -304,7 +304,7 @@ textarea.txt { font-size: 17px; }
 @media (max-height: 520px) { .panel { height: 170px; } }
 /* строка действий выбранного клипа: «Назад» отделена, «Удалить» — красным */
 .clipbar, .ctxbar { background: var(--s2); }
-.clipbar .tool[data-tool=back], .ctxbar .tool[data-tool=back] { border-right: 1px solid var(--line); border-radius: 0; color: var(--muted); }
+.clipbar .tool[data-tool=back], .ctxbar .tool[data-tool=back] { border-right: 1px solid var(--line); border-radius: 0; color: var(--text, #fff); }
 .clipbar .tool[data-tool=c-delete] { color: var(--danger); }
 @media (max-width: 480px) { .clipbar .tool, .ctxbar .tool, .tools .tool { flex: 0 0 auto; padding: 0 7px; } }
 .speed-info { margin: 6px 0 8px; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; } .speed-info b { color: var(--text); }
@@ -599,3 +599,8 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
 .lut-grip { font-size: 22px; padding: 0 8px; cursor: grab; touch-action: none; user-select: none; color: var(--muted, #8e8e93); }
 .lut-row .icon-btn { min-width: 32px; min-height: 32px; font-size: 20px; border-radius: 16px; }
 .btn.dis { opacity: .5; }
+/* «Где что лежит» — поиск инструментов */
+.find { display: flex; flex-direction: column; gap: 8px; } .find-q { position: sticky; top: 0; z-index: 2; }
+.find-list { display: flex; flex-direction: column; gap: 2px; } .find-list .sl-top { margin-top: 10px; }
+.find-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 10px; background: var(--s2); min-height: 44px; }
+.find-row small { color: var(--muted); font-size: 13px; } .find-row:active { background: var(--s3); }

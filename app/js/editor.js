@@ -1,5 +1,5 @@
 // Редактор: превью, таймлайн (резка, обрезка краёв, перестановка), кадр, цвет, звук.
-import { h, icon, sheet, toast, ask, askText, fmtTime, clamp } from "./ui.js";
+import { h, icon, sheet, toast, ask, askText, fmtTime, clamp, hooks } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
 import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, copyFps, upgradeOld, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice } from "./media.js";
@@ -191,10 +191,11 @@ export async function openEditor(P, onExit) {
   const titleBtn = h("button.title", { onclick: rename }, P.name);
   const fmtBtn = h("button.chip", { onclick: pickFormat, "aria-label": "Формат" }, P.format);
   const keysBtn = h("button.round.keys-btn", { onclick: () => showKeys(), title: "Клавиши (?)", "aria-label": "Клавиши" }, "⌨");
+  const findBtn = h("button.round.find-btn", { onclick: () => openFind(), title: "Где что лежит: поиск инструментов (/)", "aria-label": "Поиск инструментов" }, icon("search", 20));
   const undoBtn = h("button.round", { onclick: () => restore(undo, redo), "aria-label": "Отменить", title: "Отменить (⌘Z)" }, icon("undo", 20));
   const redoBtn = h("button.round", { onclick: () => restore(redo, undo), "aria-label": "Вернуть" }, icon("redo", 20));
   const layoutBtn = h("button.round.layout-btn", { "aria-label": "Раскладка: картинка справа", title: "Раскладка: картинка справа, настройки и дорожка слева",
-    onclick: () => { settings.set("layout", ed.classList.contains("studio") ? "classic" : "studio"); applyLayout(); toast(ed.classList.contains("studio") ? "Картинка справа, настройки и дорожка слева" : "Обычная раскладка"); } }, icon("layout", 20));
+    onclick: () => { settings.set("layout", ed.classList.contains("studio") ? "classic" : "studio"); applyLayout(); toast(ed.classList.contains("studio") ? "Картинка справа, настройки и дорожка слева" : "Обычная раскладка"); } }, icon("panes", 20));
   const undoBtn2 = h("button.round.act", { "data-tool": "undo", onclick: () => restore(undo, redo), "aria-label": "Шаг назад", title: "Шаг назад (⌘Z)" }, icon("undo", 20));
   const redoBtn2 = h("button.round.act", { "data-tool": "redo", onclick: () => restore(redo, undo), "aria-label": "Шаг вперёд", title: "Шаг вперёд (⇧⌘Z)" }, icon("redo", 20));
   const tool = (id, ic, label, fn) => h("button.tool", { "data-tool": id, onclick: fn }, icon(ic), h("span", {}, label));
@@ -209,7 +210,8 @@ export async function openEditor(P, onExit) {
     tool("color", "color", "Цвет", () => { colorScope = 0; openPanel("color"); }));
   const clipBar = h("nav.tools.clipbar", { hidden: true },
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
-    tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("cvol", "sound", "Громкость", () => openPanel("cvol")), tool("extract", "sound", "Звук отдельно", extractAudio),
+    tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("freeze", "freeze", "Стоп-кадр", () => freezeHere()), tool("reverse", "reverse", "Наоборот", () => toggleReverse()),
+    tool("cvol", "sound", "Громкость", () => openPanel("cvol")), tool("extract", "unlink", "Звук отдельно", extractAudio),
     tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
     tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("baked", "magic", "Кусок", () => openPanel("baked")), tool("c-dup", "copy", "Копия", duplicate));
   // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
@@ -219,7 +221,7 @@ export async function openEditor(P, onExit) {
     overlay: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("o-view", "crop", "Вид", () => openOv(0)),
       tool("o-anim", "speed", "Анимация", () => openOv(1)), tool("o-mask", "mask", "Маска", () => openOv(2)), tool("o-up", "lup", "Выше", () => layerStep(1)), tool("o-down", "ldown", "Ниже", () => layerStep(-1)), tool("baked", "magic", "Кусок", () => openObj("overlay", "baked")), tool("dup", "copy", "Копия", copyObj)),
     sound: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("s-vol", "sound", "Громкость", () => openObj("sound")),
-      tool("s-duck", "sound", "Под голос", toggleDuck), tool("dup", "copy", "Копия", copyObj)),
+      tool("s-duck", "duck", "Под голос", toggleDuck), tool("dup", "copy", "Копия", copyObj)),
     fx: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("f-edit", "fx", "Эффект", () => openObj("fx")),
       tool("f-replace", "magic", "Заменить", () => { fxReplace = true; openObj("fx"); }),
       tool("f-all", "layout", "На весь ролик", () => { const f = P.effects.find((x) => x.id === fxSel); if (!f) return; begin(); f.start = 0; f.end = total(); layoutFx(); draw(); renderPanel(); save(); toast("Эффект — на весь ролик"); }),
@@ -244,12 +246,12 @@ export async function openEditor(P, onExit) {
   const ed = h("div.ed", {},
     h("header.bar", {},
       h("button.link", { onclick: exit }, icon("back", 20), "Проекты"), titleBtn,
-      h("div.bar-right", {}, keysBtn, layoutBtn, undoBtn, redoBtn, fmtBtn, h("button.btn.primary", { onclick: doExport }, icon("share", 18), "Экспорт"))),
+      h("div.bar-right", {}, findBtn, keysBtn, layoutBtn, undoBtn, redoBtn, fmtBtn, h("button.btn.primary", { onclick: doExport }, icon("share", 18), "Экспорт"))),
     h("div.stage", {}, view, side),
     h("div.transport", {}, h("div.times", {}, tNow, h("span.muted", {}, " / "), tAll), playBtn,
       h("div.zoom", {}, acts,
         h("button.round.magnet-btn" + (settings.get("magnet") !== false ? ".on" : ""), { "data-tool": "magnet", "aria-label": "Прилипание", title: "Прилипание к линии, склейкам и краям (Alt — без него)", onclick: (e) => { magnet = !magnet; settings.set("magnet", magnet); e.currentTarget.classList.toggle("on", magnet); toast(magnet ? "Прилипание включено" : "Прилипание выключено"); } }, icon("magnet", 18)),
-        h("button.round", { "data-tool": "tracks", "aria-label": "Дорожки", title: "Дорожки: скрыть, без звука, закрепить", onclick: () => openTracks() }, icon("layers", 18)),
+        h("button.round", { "data-tool": "tracks", "aria-label": "Дорожки", title: "Дорожки: скрыть, без звука, закрепить", onclick: () => openTracks() }, icon("tracks", 18)),
         h("button.round", { "data-tool": "marker", "aria-label": "Метка", title: "Метка здесь (M); ещё раз — убрать", onclick: () => toggleMarker() }, icon("flag", 18)),
         h("button.round", { onclick: () => zoom(1 / 1.5), "aria-label": "Мельче", title: "Мельче (⌘−, колесо с ⌘)" }, icon("zoomout", 18)),
         h("button.round", { onclick: () => zoom(1.5), "aria-label": "Крупнее", title: "Крупнее (⌘+, колесо с ⌘)" }, icon("zoomin", 18)))),
@@ -264,10 +266,12 @@ export async function openEditor(P, onExit) {
     fsPlay.replaceChildren(icon(playing ? "pause" : "play", 22)); fsUpd();
     if (full) { if (playing) fsHide(); else fsShow(true); }
     const ok = objKind(), clipMode = !ok && !!sel && (!panel || CLIP_PANELS.has(panel) || panel === "color");
+    clipBar.querySelector('[data-tool="reverse"]').classList.toggle("on", !!P.clips.find((c) => c.id === sel)?.reverse);
     tools.hidden = clipMode || !!ok; clipBar.hidden = !clipMode;
     for (const [k, b] of Object.entries(ctxBars)) b.hidden = k !== ok;
     const bk = bakedObj();   // «Кусок» — только у готового куска (клип или видео-наложение с baked)
     for (const b of document.querySelectorAll("[data-tool=baked]")) b.hidden = !bk;
+    requestAnimationFrame(moreTools);   // строка сменилась — пересчитать «есть ещё →»
     const bar = ok ? ctxBars[ok] : clipMode ? clipBar : tools;
     for (const b of [...bar.children, ...acts.children]) {
       const id = b.dataset.tool;
@@ -292,8 +296,10 @@ export async function openEditor(P, onExit) {
     const vw = Math.max(260, Math.min(want, innerWidth - 700, Math.round(innerWidth * 0.62)));   // слева нужно ≥700: ряд у ▶ и нижняя строка целиком (16:9 иначе обрезал «Экспорт»)
     ed.style.setProperty("--vcol", vw + "px");
   }
+  ed.addEventListener("scroll", (e) => { if (e.target.matches?.("nav.tools")) moreTools(); }, true);
+  function moreTools() { for (const n of ed.querySelectorAll("nav.tools:not([hidden])")) { n.classList.toggle("more", n.scrollWidth > n.clientWidth + 2); n.classList.toggle("at-end", n.scrollLeft + n.clientWidth >= n.scrollWidth - 4); } }
   function fit() {
-    studioCols();
+    studioCols(); requestAnimationFrame(moreTools);
     const o = out(), bw = view.clientWidth - 16, bh = view.clientHeight - 16;
     if (bw <= 0 || bh <= 0) return;
     const k = Math.min(bw / o.w, bh / o.h), cw = Math.round(o.w * k), ch = Math.round(o.h * k);
@@ -2446,6 +2452,12 @@ export async function openEditor(P, onExit) {
   const mediaFps = (k) => mfpsOf(P, motions, k);   // частота съёмки оригинала (копия всегда 30 к/с)
   const filmFps = () => ffpsOf(P, motions);       // частота ролика: задана или как у первого клипа
   // стоп-кадр: кадр под линией стоит 1 с (дальше клип продолжается), звука нет — как Frame Hold в Premiere
+  // «Наоборот» из строки клипа (как Reverse в CapCut): в превью — по кадрам без звука, в готовом — плавно
+  function toggleReverse() {
+    const c = P.clips.find((x) => x.id === sel); if (!c) return;
+    begin(); if (c.reverse) delete c.reverse; else c.reverse = true; layout(); draw(); if (panel === "speed") renderPanel(); syncBar(); save();
+    toast(c.reverse ? "Клип наоборот. В превью — по кадрам без звука, в готовом видео — плавно" : "Клип снова вперёд");
+  }
   function freezeHere() {
     const loc = locate(t); if (!loc) return;
     const c = loc.clip, ts = srcAt(c, loc.local);
@@ -3992,6 +4004,7 @@ export async function openEditor(P, onExit) {
   const onKey = (e) => {
     if (e.target.closest("input, textarea") || document.querySelector(".backdrop")) return;
     if (e.key === "?" || (e.key === "/" && e.shiftKey)) { e.preventDefault(); showKeys(); }
+    else if ((e.key === "/" && !e.shiftKey) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) { e.preventDefault(); openFind(); }
     else if (e.code === "Space") { e.preventDefault(); toggle(); }
     else if (e.key === "Backspace" || e.key === "Delete") remove();
     else if (e.key === "Escape" && msel.size) { msel.clear(); markSel(); syncBar(); }
@@ -4019,9 +4032,94 @@ export async function openEditor(P, onExit) {
   // окно «Клавиши» (как «Сочетания клавиш» в CapCut Pro): всё, что понимает onKey и мышь
   const KEYS_HELP = [
     ["Воспроизведение", [["Пробел", "Пуск / пауза"], ["J / K / L", "Назад на 1 с / стоп / пуск"], ["← →", "Кадр назад / вперёд"], ["Shift + ← →", "На секунду"], ["↑ ↓", "К предыдущей / следующей склейке"], ["Home / End", "В начало / в конец"]]],
-    ["Правка", [["⌘/Ctrl + B", "Разрезать в месте линии"], ["Delete", "Удалить выбранное"], ["⌘/Ctrl + Z", "Отменить"], ["⌘/Ctrl + Shift + Z", "Вернуть"], ["⌘/Ctrl + C / V", "Копировать / вставить в место линии"], ["⌘/Ctrl + D", "Копия рядом"], ["Esc", "Снять выбор"]]],
+    ["Правка", [["/ или ⌘/Ctrl + K", "Поиск инструментов: где что лежит"], ["⌘/Ctrl + B", "Разрезать в месте линии"], ["Delete", "Удалить выбранное"], ["⌘/Ctrl + Z", "Отменить"], ["⌘/Ctrl + Shift + Z", "Вернуть"], ["⌘/Ctrl + C / V", "Копировать / вставить в место линии"], ["⌘/Ctrl + D", "Копия рядом"], ["Esc", "Снять выбор"]]],
     ["Метки и дорожка", [["M", "Метка ⚑ в месте линии"], ["[ ]", "К предыдущей / следующей метке"], ["⌘/Ctrl + = / −", "Крупнее / мельче дорожка"], ["⌘/Ctrl + колесо", "Масштаб дорожки"], ["Shift / ⌘ + щелчок", "Выбрать несколько"]]],
     ["Цвет и вид", [["\\ (держать)", "До / после цвета"], ["?", "Это окно"]]]];
+  // ——— «Где что лежит»: поиск инструментов (как поиск команд в Resolve / поиск в CapCut). Каждая строка — что и где лежит;
+  // касание — сразу туда (клип под линией выбирается сам, если инструмент — клипа). Без запроса — вся карта по разделам.
+  function findTools() {
+    const show = (id) => () => { if (panel !== id) openPanel(id); };
+    const tab = (id, name) => () => { show(id)(); requestAnimationFrame(() => [...document.querySelectorAll(".panel button")].find((b) => b.textContent.trim().startsWith(name))?.click()); };
+    const clip = (fn) => () => { if (!P.clips.some((c) => c.id === sel)) { const c = locate(t)?.clip; if (!c) return toast("Поставьте линию на клип"); selectClip(c.id); } fn(); };
+    const C = "Клип → ";   // путь клипа: выбрать клип на дорожке (или «Клип» внизу) → кнопка в строке
+    return [
+      ["Добавить в ролик", [
+        ["Добавить видео", "медиа импорт файл видео клип фото", "Медиа (внизу)", addMedia],
+        ["Футажи из папок MEGA", "футаж стоковые папки mega", "Медиа → Футажи", addMedia],
+        ["Текст, титр", "текст надпись титр заголовок", "Текст (внизу)", addText],
+        ["Субтитры", "субтитры подписи речь караоке стиль шрифт", "Субтитры (внизу)", show("subs")],
+        ["Музыка и звуки", "музыка звук аудио песня эффект sfx", "Звук (внизу)", show("sound")],
+        ["Записать голос за кадром", "запись голос микрофон озвучка", "Звук → Записать голос", () => startVoice()],
+        ["Улучшить голос, шумодав", "голос шум чистка шумодав громкость речь", "Звук → Голос", show("sound")],
+        ["Ритм: метки по ударам музыки", "ритм бит удар такт", "Звук → выбрать музыку → Громкость → Ритм", show("sound")],
+        ["Картинка или видео поверх", "наложение картинка фото видео поверх стикер логотип pip", "Наложение (внизу)", pickOverlay],
+        ["Графика: приёмы, фигуры, стрелки", "графика приём шаблон фигура стрелка рамка плашка", "Графика (внизу)", () => { scSel = null; show("scene")(); }],
+        ["Эффекты", "эффект размытие глитч тряска свет зум", "Эффекты (внизу)", show("fx")],
+        ["Облако под текстом", "облако подложка затемнение под текст", "Эффекты → Облако", addCloud],
+        ["Маска на весь ролик", "маска виньетка круг форма", "Маска (внизу)", () => { maskSel = null; layoutMasks(); show("mask")(); }],
+        ["Быстрый монтаж", "быстро авто паузы тишина автомонтаж", "Быстро (внизу)", show("quick")],
+        ["Помощник (ИИ)", "помощник ии ai нейросеть gpt claude", "Помощник (внизу)", show("pilot")],
+      ]],
+      ["Цвет", [
+        ["Цвет всего ролика", "цвет коррекция фильтр пресет экспозиция контраст", "Цвет (внизу)", () => { colorScope = 0; show("color")(); }],
+        ["Цвет одного клипа", "цвет клипа свой цвет", C + "Цвет", clip(() => { colorScope = 1; show("color")(); })],
+        ["Колёса (тени, середина, света)", "колёса тени света баланс", "Цвет → Колёса", () => { colorScope = 0; tab("color", "Колёса")(); }],
+        ["Кривые", "кривые rgb яркость", "Цвет → Кривые", () => { colorScope = 0; tab("color", "Кривые")(); }],
+        ["LUT (.cube)", "lut cube лут", "Цвет → LUT", () => { colorScope = 0; tab("color", "LUT")(); }],
+        ["Сохранить кадр (снимок)", "снимок кадр фото скриншот png", "значок 🖼 под картинкой", () => snapshot()],
+      ]],
+      ["Клип (выберите клип на дорожке)", [
+        ["Разрезать", "разрезать разделить нарезать ножницы", "круглая ⟨|⟩ у ▶ (⌘B)", () => split()],
+        ["Удалить", "удалить стереть", "круглая 🗑 у ▶ (Delete)", () => remove()],
+        ["Скорость, замедление, ускорение", "скорость замедление ускорение слоумо", C + "Скорость", clip(show("speed"))],
+        ["Кривая скорости", "кривая скорости разгон монтаж скорости", C + "Скорость → Кривая", clip(tab("speed", "Кривая"))],
+        ["Стоп-кадр", "стоп кадр заморозить freeze пауза", C + "Стоп-кадр", clip(() => freezeHere())],
+        ["Наоборот (обратный ход)", "наоборот обратный ход реверс назад", C + "Наоборот", clip(() => toggleReverse())],
+        ["Громкость клипа, затухание", "громкость звук клипа затухание тише без звука", C + "Громкость", clip(show("cvol"))],
+        ["Отделить звук от видео", "звук отдельно отделить извлечь аудио", C + "Звук отдельно", clip(() => extractAudio())],
+        ["Кадр: место, размер, поворот, отражение", "кадр размер масштаб поворот отражение зеркало зум обрезка фон", C + "Кадр", clip(show("frame"))],
+        ["Ключевые кадры ◆", "ключ ключевые кадры анимация движение", "круглая ◆+ у ▶ или Клип → Кадр", clip(show("frame"))],
+        ["Стабилизация", "стабилизация тряска дрожание", C + "Стабилизация", clip(show("stab"))],
+        ["Слежение за точкой", "слежение точка трекинг следить", C + "Стабилизация → По точке", clip(show("stab"))],
+        ["Переход между клипами", "переход наплыв затемнение склейка", "значок на стыке клипов или Клип → Переход", clip(() => clipTransition())],
+        ["Маска клипа", "маска клипа форма", C + "Маска", clip(show("mask"))],
+        ["Заменить видео в клипе", "заменить подменить", C + "Заменить", clip(() => replaceClip())],
+        ["Копия клипа", "копия дублировать", C + "Копия (⌘D)", clip(() => duplicate())],
+      ]],
+      ["Ролик и программа", [
+        ["Экспорт (собрать видео)", "экспорт сборка сохранить готовое 4k", "Экспорт (вверху)", () => doExport()],
+        ["Формат кадра 9:16, 16:9…", "формат соотношение вертикальный горизонтальный", "кнопка формата вверху", () => pickFormat()],
+        ["Дорожки: скрыть, без звука, закрепить", "дорожки скрыть глаз заблокировать закрепить", "круглая у ▶ (значок дорожек)", () => openTracks()],
+        ["Метка на линейке", "метка маркер флаг", "круглая ⚑ у ▶ (M)", () => toggleMarker()],
+        ["Прилипание (магнит)", "прилипание магнит привязка", "круглая магнит у ▶", () => { const b = ed.querySelector(".magnet-btn"); if (b) b.click(); }],
+        ["Рамка: зоны соцсетей", "рамка зоны безопасные интерфейс tiktok reels", "«Рамка» под картинкой", () => guideBtn.click()],
+        ["На весь экран", "полный экран просмотр", "значок ⤢ под картинкой", () => setFull(true)],
+        ["Раскладка «картинка справа»", "раскладка студия картинка справа", "значок раскладки вверху", () => layoutBtn.click()],
+        ["Восстановить клип без файла", "восстановить нет файла пропал связать", "кнопка на клипе без файла", () => openRestore()],
+        ["Клавиши", "клавиши горячие сочетания", "⌨ вверху (?)", () => showKeys()],
+        ["Настройки (MEGA, GitHub)", "настройки токен mega github вход", "Проекты → ⚙", () => hooks.settings ? hooks.settings(() => {}) : toast("Настройки — на главном экране, ⚙")],
+      ]],
+    ];
+  }
+  function openFind() {
+    pause();
+    const all = findTools(), norm = (x) => x.toLowerCase().replace(/ё/g, "е");
+    const inp = h("input.field.find-q", { type: "search", placeholder: "Что ищете? Например: стоп-кадр, переход, LUT", autocomplete: "off" });
+    const list = h("div.find-list");
+    let s;
+    const row = ([n, kw, where, fn]) => h("button.find-row", { "data-find": n, onclick: () => { s.close(); setTimeout(fn, 60); } }, h("b", {}, n), h("small", {}, where));
+    const render = () => {
+      const q = norm(inp.value.trim()), words = q.split(/\s+/).filter(Boolean);
+      const hit = (r) => words.every((w) => norm(r[0] + " " + r[1] + " " + r[2]).includes(w));
+      const groups = all.map(([g, rows]) => [g, q ? rows.filter(hit) : rows]).filter(([, r]) => r.length);
+      list.replaceChildren(...(groups.length ? groups.flatMap(([g, r]) => [h("div.sl-top.strong", {}, g), ...r.map(row)]) : [h("p.hint", {}, "Ничего не найдено. Попробуйте другое слово.")]));
+    };
+    inp.addEventListener("input", render);
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { const b = list.querySelector(".find-row"); if (b) b.click(); } e.stopPropagation(); });
+    render();
+    s = sheet("Где что лежит", h("div.find", {}, inp, list));
+    setTimeout(() => inp.focus(), 50);
+  }
   function showKeys() {
     sheet("Клавиши", h("div.keys-help", {}, KEYS_HELP.map(([g, rows]) => h("div", {}, h("div.sl-top.strong", {}, g),
       h("table", {}, rows.map(([k, d]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, d))))))));

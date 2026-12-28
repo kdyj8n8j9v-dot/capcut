@@ -24,6 +24,17 @@ const br = await browser();
   await page.click("[data-tool=tracks]"); await page.click('[data-trk="tx:hide"]'); await page.waitForTimeout(200);
   ok(!(await tj("title")), "«Дорожки → Текст → Скрыть»: титра нет в задании");
   await page.click('[data-trk="tx:hide"]'); await page.click('.sheet [aria-label="Закрыть"]');
+  // «Где что лежит»: поиск инструментов — строка с путём, касание делает дело (клип под линией выбирается сам)
+  await page.click("nav.tools.clipbar [data-tool=back]").catch(() => {});
+  await page.click(".find-btn"); await page.fill(".find-q", "стоп кадр"); await page.waitForTimeout(150);
+  const fr = await page.locator(".find-row").first().textContent();
+  ok(/Стоп-кадр/.test(fr) && /Клип → Стоп-кадр/.test(fr), "поиск «стоп кадр» → «Стоп-кадр · Клип → Стоп-кадр»");
+  const nc = await ed(() => window.__ed.P.clips.length); await ed(() => window.__ed.seek(0.5));
+  await page.locator(".find-row").first().click(); await page.waitForTimeout(400);
+  ok((await ed(() => window.__ed.P.clips.some((c) => c.freeze != null))) && (await ed(() => window.__ed.P.clips.length)) > nc, "касание по строке — стоп-кадр вставлен в клип под линией");
+  await page.keyboard.press("/"); await page.fill(".find-q", "lut"); await page.locator(".find-row").first().click(); await page.waitForTimeout(400);
+  ok(await page.locator(".panel").isVisible() && /LUT/.test(await page.locator(".panel").textContent()), "поиск «lut» → панель «Цвет», вкладка LUT");
+  await page.click("[data-tool=reverse]").catch(() => {}); await page.click("nav.tools:not([hidden]) [data-tool=color]").catch(() => {});
   // поиск эффекта без результата — «Ничего не найдено»
   await page.click("nav.tools.clipbar [data-tool=back]").catch(() => {}); await page.click("nav.tools:not([hidden]) [data-tool=fx]"); await page.fill(".fx-search", "щщщ"); await page.waitForTimeout(200);
   ok(await page.locator(".fx-none").count() === 1, "эффекты: пустой поиск — «Ничего не найдено»");
