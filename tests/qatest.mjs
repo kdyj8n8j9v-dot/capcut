@@ -35,6 +35,13 @@ const br = await browser();
   await page.keyboard.press("/"); await page.fill(".find-q", "lut"); await page.locator(".find-row").first().click(); await page.waitForTimeout(400);
   ok(await page.locator(".panel").isVisible() && /LUT/.test(await page.locator(".panel").textContent()), "поиск «lut» → панель «Цвет», вкладка LUT");
   await page.click("[data-tool=reverse]").catch(() => {}); await page.click("nav.tools:not([hidden]) [data-tool=color]").catch(() => {});
+  // долгое нажатие на значок у ▶ — название, без действия
+  const mk0 = await ed(() => (window.__ed.P.markers || []).length);
+  const bb = await page.locator("[data-tool=marker]").boundingBox();
+  if (bb) { const cdp = await ctx.newCDPSession(page), tp = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts });
+    await tp("touchStart", [{ x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }]); await page.waitForTimeout(800);
+    const tipTxt = await page.locator(".lp-tip:not([hidden])").textContent().catch(() => ""); await tp("touchEnd", []); await page.waitForTimeout(200);
+    ok(/Метка/.test(tipTxt) && (await ed(() => (window.__ed.P.markers || []).length)) === mk0, "долгое нажатие на ⚑ — подпись «" + tipTxt + "», метка не ставится"); }
   // поиск эффекта без результата — «Ничего не найдено»
   await page.click("nav.tools.clipbar [data-tool=back]").catch(() => {}); await page.click("nav.tools:not([hidden]) [data-tool=fx]"); await page.fill(".fx-search", "щщщ"); await page.waitForTimeout(200);
   ok(await page.locator(".fx-none").count() === 1, "эффекты: пустой поиск — «Ничего не найдено»");

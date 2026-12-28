@@ -146,7 +146,7 @@ export async function openEditor(P, onExit) {
     h("div.muted", {}, "Возьмите его из MEGA или с этого устройства."),
     h("button.btn.primary.big", { onclick: addMedia }, icon("plus", 20), "Добавить видео"));
   const guides = h("div.guides", { hidden: true });
-  const guideBtn = h("button.chip.guide-btn", { onclick: () => { settings.set("guides", !settings.get("guides")); fit(); } }, "Рамка");
+  const guideBtn = h("button.chip.guide-btn", { title: "Рамка: где интерфейс соцсетей закроет кадр", "aria-label": "Рамка: зоны соцсетей", onclick: () => { settings.set("guides", !settings.get("guides")); fit(); } }, "Рамка");
   const fullBtn = h("button.chip.full-btn", { onclick: () => setFull(true), "aria-label": "На весь экран" }, icon("expand", 18));
   // «Сохранить кадр»: снимок того, что видно в превью (видео, слои смешивания, графика) — PNG в «Фото»/«Файлы»
   const snapBtn = h("button.chip.snap-btn", { onclick: () => snapshot(), "aria-label": "Сохранить кадр", "data-snap": "1" }, icon("photo", 18));
@@ -295,6 +295,20 @@ export async function openEditor(P, onExit) {
     const o = out(), hgt = Math.max(200, (ed.clientHeight || innerHeight) - 20), want = Math.round(hgt * o.w / o.h) + 20;
     const vw = Math.max(260, Math.min(want, innerWidth - 700, Math.round(innerWidth * 0.62)));   // слева нужно ≥700: ряд у ▶ и нижняя строка целиком (16:9 иначе обрезал «Экспорт»)
     ed.style.setProperty("--vcol", vw + "px");
+  }
+  // долгое нажатие на круглую кнопку-значок — её название (на iPad нет наведения мыши); само дело при этом не делается
+  { let lpT = 0, lpEat = false, lp0 = null;
+    const tip = h("div.lp-tip", { hidden: true });
+    ed.addEventListener("pointerdown", (e) => {
+      const b = e.target.closest?.("button.round, button.chip, .tool"); clearTimeout(lpT); if (!b || e.pointerType === "mouse") return;
+      const name = b.getAttribute("aria-label") || b.title; if (!name) return; lp0 = [e.clientX, e.clientY];
+      lpT = setTimeout(() => { const r = b.getBoundingClientRect(); tip.textContent = (b.title || name).split(" (")[0]; tip.hidden = false; if (!tip.isConnected) document.body.append(tip);
+        const w = tip.offsetWidth; tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + "px"; tip.style.top = Math.max(6, r.top - 40) + "px";
+        lpEat = true; setTimeout(() => { tip.hidden = true; }, 1800); }, 550);
+    }, true);
+    ed.addEventListener("pointermove", (e) => { if (lp0 && Math.hypot(e.clientX - lp0[0], e.clientY - lp0[1]) > 10) clearTimeout(lpT); }, true);
+    ed.addEventListener("pointerup", () => { clearTimeout(lpT); lp0 = null; }, true);
+    ed.addEventListener("click", (e) => { if (lpEat) { lpEat = false; e.preventDefault(); e.stopPropagation(); } }, true);
   }
   ed.addEventListener("scroll", (e) => { if (e.target.matches?.("nav.tools")) moreTools(); }, true);
   function moreTools() { for (const n of ed.querySelectorAll("nav.tools:not([hidden])")) { n.classList.toggle("more", n.scrollWidth > n.clientWidth + 2); n.classList.toggle("at-end", n.scrollLeft + n.clientWidth >= n.scrollWidth - 4); } }
