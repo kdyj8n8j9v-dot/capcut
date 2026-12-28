@@ -254,7 +254,9 @@ export async function openEditor(P, onExit) {
         h("button.round", { "data-tool": "tracks", "aria-label": "Дорожки", title: "Дорожки: скрыть, без звука, закрепить", onclick: () => openTracks() }, icon("tracks", 18)),
         h("button.round", { "data-tool": "marker", "aria-label": "Метка", title: "Метка здесь (M); ещё раз — убрать", onclick: () => toggleMarker() }, icon("flag", 18)),
         h("button.round", { onclick: () => zoom(1 / 1.5), "aria-label": "Мельче", title: "Мельче (⌘−, колесо с ⌘)" }, icon("zoomout", 18)),
-        h("button.round", { onclick: () => zoom(1.5), "aria-label": "Крупнее", title: "Крупнее (⌘+, колесо с ⌘)" }, icon("zoomin", 18)))),
+        h("button.round", { onclick: () => zoom(1.5), "aria-label": "Крупнее", title: "Крупнее (⌘+, колесо с ⌘)" }, icon("zoomin", 18)),
+        // iPhone: значкам выше нет места — те же дела списком с названиями
+        h("button.round.more-btn", { "data-tool": "more", "aria-label": "Ещё: прилипание, дорожки, метка, масштаб", onclick: () => moreSheet() }, icon("more", 18)))),
     h("div.tl", {}, h("div.tl-grab", { title: "Потяните, чтобы изменить высоту дорожек" }), scroll, h("div.tl-head")),
     tools, clipBar, ...Object.values(ctxBars));
   root.replaceChildren(ed);
@@ -2699,7 +2701,7 @@ export async function openEditor(P, onExit) {
       side.replaceChildren(head("Кадр", () => { begin(); c.frame = { ...FRAME_DEFAULT }; delete c.keys; layout(); renderPanel(); draw(); save(); }),
         h("p.hint", {}, "Двигайте видео пальцем прямо на экране, двумя пальцами — меняйте размер."),
         h("div.seg", {}, h("button", { onclick: () => setScale(1) }, "Заполнить кадр"), h("button", { onclick: () => setScale(fitScale) }, "Показать целиком")),
-        h("div.seg", {}, h("button" + (c.flipH ? ".on" : ""), { "data-flip": "h", title: "Отразить по горизонтали", onclick: () => { begin(); if (c.flipH) delete c.flipH; else c.flipH = true; layout(); renderPanel(); draw(); save(); } }, "⇋ Отразить"),
+        h("div.seg.wrap", {}, h("button" + (c.flipH ? ".on" : ""), { "data-flip": "h", title: "Отразить по горизонтали", onclick: () => { begin(); if (c.flipH) delete c.flipH; else c.flipH = true; layout(); renderPanel(); draw(); save(); } }, "⇋ Отразить"),
           h("button" + (c.flipV ? ".on" : ""), { "data-flip": "v", title: "Отразить по вертикали", onclick: () => { begin(); if (c.flipV) delete c.flipV; else c.flipV = true; layout(); renderPanel(); draw(); save(); } }, "⇵ Вверх ногами"),
           ...[[-90, "⟲ 90°"], [90, "⟳ 90°"]].map(([d, n]) => h("button", { "data-rot90": d, title: "Повернуть кадр на 90°", onclick: () => { begin(); const f = fr(); let r = Math.round(((now().rot || 0) + d) / 90) * 90; r = ((r + 540) % 360) - 180; f.rot = r; layout(); renderPanel(); draw(); save(); } }, n))),
         slider("Размер", () => now().scale, (v) => fr().scale = v, { min: 0.2, max: 4, def: 1 }),
@@ -4133,6 +4135,16 @@ export async function openEditor(P, onExit) {
     render();
     s = sheet("Где что лежит", h("div.find", {}, inp, list));
     setTimeout(() => inp.focus(), 50);
+  }
+  function moreSheet() {
+    let s; const go = (fn) => () => { s.close(); fn(); };
+    const row = (ic, n, fn, on) => h("button.find-row.more-row" + (on ? ".on" : ""), { onclick: go(fn) }, h("b", {}, icon(ic, 18), " ", n));
+    s = sheet("Ещё", h("div.find-list", {},
+      row("magnet", "Прилипание: " + (magnet ? "вкл" : "выкл"), () => ed.querySelector(".magnet-btn").click(), magnet),
+      row("tracks", "Дорожки: скрыть, без звука, закрепить", () => openTracks()),
+      row("flag", "Метка здесь (ещё раз — убрать)", () => toggleMarker()),
+      row("zoomin", "Дорожка крупнее", () => zoom(1.5)), row("zoomout", "Дорожка мельче", () => zoom(1 / 1.5)),
+      row("search", "Где что лежит — поиск инструментов", () => openFind())));
   }
   function showKeys() {
     sheet("Клавиши", h("div.keys-help", {}, KEYS_HELP.map(([g, rows]) => h("div", {}, h("div.sl-top.strong", {}, g),

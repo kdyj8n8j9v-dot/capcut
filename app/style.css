@@ -280,7 +280,7 @@ textarea.txt { font-size: 17px; }
 /* выделение — только у того, что открыто в панели: остальные выбранные элементы выглядят обычно */
 .ed:not([data-panel=overlay]) .ov.sel, .ed:not([data-panel=text]) .tx.sel, .ed:not([data-panel=sound]) .sn.sel, .ed:not([data-panel=cloud]) .cl.sel, .ed:not([data-panel=fx]) .fx.sel { box-shadow: none; }
 .ed:not([data-panel=overlay]) .ov.sel .g, .ed:not([data-panel=text]) .tx.sel .g, .ed:not([data-panel=sound]) .sn.sel .g, .ed:not([data-panel=cloud]) .cl.sel .g, .ed:not([data-panel=fx]) .fx.sel .g { display: none; }
-@media (max-width: 480px) { .zoom > .round { display: none; } .acts { margin-right: 0; gap: 5px; } .acts .round { width: 34px; height: 34px; } .acts .round .ic { width: 17px; height: 17px; } .transport { padding: 6px 10px; } }
+@media (max-width: 480px) { .zoom > .round { display: none; } .zoom > .round.more-btn { display: grid; } .acts { margin-right: 0; gap: 5px; } .acts .round { width: 34px; height: 34px; } .acts .round .ic { width: 17px; height: 17px; } .transport { padding: 6px 10px; } }
 .tl-add { flex: none; width: 56px; height: 56px; margin-left: 10px; border-radius: 10px; background: var(--s2); display: grid; place-items: center; color: var(--accent); }
 .tl-head { position: absolute; left: 50%; top: 12px; bottom: 4px; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff; pointer-events: none; box-shadow: 0 0 4px rgba(0,0,0,.8); z-index: 6; }
 
@@ -606,3 +606,7 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
 .find-row small { color: var(--muted); font-size: 13px; } .find-row:active { background: var(--s3); }
 .lp-tip { position: fixed; z-index: 1000; padding: 6px 10px; border-radius: 8px; background: #2c2c2e; color: #fff; font-size: 14px; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.5); pointer-events: none; white-space: nowrap; }
 .lp-tip[hidden] { display: none; }
+.more-btn { display: none; } .more-row b { display: flex; align-items: center; gap: 8px; } .more-row.on b { color: var(--sel); }
+.seg.wrap { flex-wrap: wrap; } .seg.wrap > button { flex: 1 0 40%; }   /* узкий экран: ряд переносится, а не уходит за край */
+@media (max-width: 480px) { .toast { bottom: auto; top: calc(env(safe-area-inset-top) + 58px); } }   /* iPhone: внизу тост закрывал кнопки у ▶ и дорожку */
+@media (max-height: 500px) and (orientation: landscape) { .ed:not(.studio) .stage > .panel { max-height: 100%; overflow-y: auto; } }   /* iPhone лёжа: панель не наезжает на ряд у ▶ */

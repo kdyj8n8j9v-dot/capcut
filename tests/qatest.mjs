@@ -57,5 +57,16 @@ const br = await browser();
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 }
+{
+  console.log("iphone");
+  const { ctx, page, errors, ed } = await openApp(br, { width: 390, height: 844 }, 1);
+  ok(await page.locator("[data-tool=more]").isVisible() && !(await page.locator("[data-tool=marker]").isVisible()), "iPhone: вместо значков, которым нет места, — «⋯»");
+  await page.click("[data-tool=more]"); await page.click(".more-row >> text=Метка"); await page.waitForTimeout(200);
+  ok((await ed(() => (window.__ed.P.markers || []).length)) === 1, "«⋯» → «Метка здесь» ставит метку");
+  await page.click(".find-btn"); ok(await page.locator(".find-q").isVisible(), "iPhone: поиск инструментов виден вверху");
+  await page.screenshot({ path: "tests/shots/qa-find-iphone.png" });
+  ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
+  await ctx.close();
+}
 await br.close();
 process.exit(failed ? 1 : 0);
