@@ -21,7 +21,7 @@ import { LOOKS, scaleLook } from "./looks.js";
 import { favStar, favSort, easePicker, mine, favList, recentList, useRecent } from "./fav.js";
 import { askPilot, pilotKey, setPilotKey, PANELS, PROVIDERS, pilotProvider, setPilotProvider } from "./pilot.mjs";
 import { curveTable, CURVE_CH, WHEELS, isIdentity } from "./curves.mjs";
-import { cubes } from "./cube.mjs";
+import { cubes, lutsOf, lutsOn, LUT_MAX } from "./cube.mjs";
 import { detectBeats } from "./beats.mjs";
 import { CURVES, clipLen, srcAt, outAt, rateAt, splitCurve, speedAt, VMIN, VMAX, overlapAfter, clipStarts } from "./speed.mjs";
 import { pushProject, remoteNewer } from "./sync.js";
@@ -70,7 +70,7 @@ export async function openEditor(P, onExit) {
   let gradeCompare = false;   // «До/после» в «Цвете»: пока держите — кадр без цветокоррекции
   // LUT цвета (grade.lut.path) — скачать и разобрать один раз; пока грузится, кадр без него
   const cubeWant = new Set();
-  const needCube = (g) => { const p = g && g.lut && g.lut.path; if (p && !cubes.has(p) && !cubeWant.has(p)) { cubeWant.add(p); ensureCube(p).then(() => draw()).catch((e) => toast("LUT не открылся: " + e.message, 4000)); } return g; };
+  const needCube = (g) => { for (const { path: p } of lutsOn(g)) if (!cubes.has(p) && !cubeWant.has(p)) { cubeWant.add(p); ensureCube(p).then(() => draw()).catch((e) => toast("LUT не открылся: " + e.message, 4000)); } return g; };
   const gradeOf = (c) => (gradeCompare ? {} : needCube((c && c.grade) || P.grade));
   // наплыв в момент time: { i — первый клип, b — второй, w — доля второго, localB — время от начала второго }
   function mixAt(time) {

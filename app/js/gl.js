@@ -1,6 +1,6 @@
 // Превью: кадр и цвет на WebGL. Те же шаги, порядок и числа, что в grade.py (сборщик): менять вместе.
 import { curveTable, wheelRGB, wheelsOn, curvesOn } from "./curves.mjs";
-import { cubes } from "./cube.mjs";
+import { cubes, lutsOn } from "./cube.mjs";
 export const HSL_BANDS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"];
 export const GRADE_DEFAULT = {
   exposure: 0, brightness: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0,
@@ -102,7 +102,7 @@ void main(){
 const FS_GRADE = `precision highp float; varying vec2 v; uniform sampler2D tex, blur;
 uniform float g[${KEYS.length}]; uniform vec3 hsl[8]; uniform float useHsl, aspect, sharpSigma; uniform vec2 px;
 uniform sampler2D crv; uniform float useCrv, useWh; uniform vec3 wL, wG, wK;
-uniform sampler2D lutT; uniform float useLut, lutN, lutK; uniform vec3 lutLo, lutHi;
+uniform sampler2D lutT0, lutT1, lutT2; uniform float useLut, lutN[3], lutK[3], lutPre[3]; uniform vec3 lutLo[3], lutHi[3];
 ${KEYS.map((k, i) => `#define ${k.toUpperCase()} g[${i}]`).join("\n")}
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 vec3 rgb2hsv(vec3 c){ float mx = max(c.r,max(c.g,c.b)), mn = min(c.r,min(c.g,c.b)), d = mx-mn, h = 0.;
@@ -115,16 +115,20 @@ float skinMask(vec3 q){ float d = abs(mod(q.x*360. - 25. + 180., 360.) - 180.);
 vec4 tv(float i){ vec4 hi = texture2D(crv, vec2((i+0.5)/256., 0.25)), lo = texture2D(crv, vec2((i+0.5)/256., 0.75)); return (floor(hi*255.+0.5)*256. + floor(lo*255.+0.5))/65535.; }
 float cv(float x, vec4 sel){ float f = clamp(x,0.,1.)*255., i = min(254., floor(f)); return dot(mix(tv(i), tv(i+1.), f-i), sel); }
 // LUT .cube: таблица (n·n) × 2n — x = r + b·n, y = g (верхний байт) и g + n (нижний); трилинейно (как grade.py lut_apply)
-vec3 lv(float r, float g, float b){ float n = lutN, x = (r + b*n + 0.5)/(n*n);
-  vec3 hi = texture2D(lutT, vec2(x, (g+0.5)/(2.*n))).rgb, lo = texture2D(lutT, vec2(x, (g+n+0.5)/(2.*n))).rgb;
+vec3 lv(sampler2D T, float n, float r, float g, float b){ float x = (r + b*n + 0.5)/(n*n);
+  vec3 hi = texture2D(T, vec2(x, (g+0.5)/(2.*n))).rgb, lo = texture2D(T, vec2(x, (g+n+0.5)/(2.*n))).rgb;
   return (floor(hi*255.+0.5)*256. + floor(lo*255.+0.5))/65535.; }
-vec3 lutAt(vec3 c){ vec3 f = clamp((c-lutLo)/(lutHi-lutLo), 0., 1.)*(lutN-1.), i = min(floor(f), vec3(lutN-2.)), u = f-i;
-  vec3 a = mix(mix(lv(i.r,i.g,i.b), lv(i.r+1.,i.g,i.b), u.r), mix(lv(i.r,i.g+1.,i.b), lv(i.r+1.,i.g+1.,i.b), u.r), u.g);
-  vec3 b = mix(mix(lv(i.r,i.g,i.b+1.), lv(i.r+1.,i.g,i.b+1.), u.r), mix(lv(i.r,i.g+1.,i.b+1.), lv(i.r+1.,i.g+1.,i.b+1.), u.r), u.g);
+vec3 lutAt(sampler2D T, float n, vec3 lo3, vec3 hi3, vec3 c){ vec3 f = clamp((c-lo3)/(hi3-lo3), 0., 1.)*(n-1.), i = min(floor(f), vec3(n-2.)), u = f-i;
+  vec3 a = mix(mix(lv(T,n,i.r,i.g,i.b), lv(T,n,i.r+1.,i.g,i.b), u.r), mix(lv(T,n,i.r,i.g+1.,i.b), lv(T,n,i.r+1.,i.g+1.,i.b), u.r), u.g);
+  vec3 b = mix(mix(lv(T,n,i.r,i.g,i.b+1.), lv(T,n,i.r+1.,i.g,i.b+1.), u.r), mix(lv(T,n,i.r,i.g+1.,i.b+1.), lv(T,n,i.r+1.,i.g+1.,i.b+1.), u.r), u.g);
   return mix(a, b, u.b); }
+// стопка LUT (cube.mjs lutsOn = grade.py luts_apply): включённые по порядку; pre = 1 — до основной коррекции, 0 — после кривых
+#define LUT1(T, I) if (useLut > float(I)+0.5 && abs(lutPre[I]-pre) < 0.5) { c = clamp(c, 0., 1.); c += (lutAt(T, lutN[I], lutLo[I], lutHi[I], c) - c)*lutK[I]; }
+vec3 luts(vec3 c, float pre){ LUT1(lutT0, 0) LUT1(lutT1, 1) LUT1(lutT2, 2) return c; }
 float centre(int i){ return i==0?0.: i==1?30.: i==2?60.: i==3?120.: i==4?180.: i==5?220.: i==6?270.: 320.; }
 vec3 color(vec3 c){
   c = clamp(c, 0., 1.);
+  if (useLut > 0.5) c = luts(c, 1.);   // LUT «до коррекции»
   vec3 lin = pow(c, vec3(2.2));
   vec3 gain = vec3(1.+0.3*TEMP, 1.-0.2*TINT, 1.-0.3*TEMP); gain /= dot(gain, LUMA);
   c = pow(lin*gain*exp2(EXPOSURE), vec3(1./2.2));
@@ -151,7 +155,7 @@ vec3 color(vec3 c){
   c = clamp(c, 0., 1.);
   if (useWh > 0.5) { c *= 1. + 0.5*wK; vec3 lf = 0.2*wL; c = lf + c*(1.-lf); c = pow(clamp(c,0.,1.), exp2(-0.8*wG)); }   // колёса (curves.mjs WHEEL_K)
   if (useCrv > 0.5) { vec4 A = vec4(0.,0.,0.,1.); c = vec3(cv(c.r,A), cv(c.g,A), cv(c.b,A)); c = vec3(cv(c.r,vec4(1.,0.,0.,0.)), cv(c.g,vec4(0.,1.,0.,0.)), cv(c.b,vec4(0.,0.,1.,0.))); }
-  if (useLut > 0.5) { c = clamp(c, 0., 1.); c += (lutAt(c) - c)*lutK; }   // LUT .cube (cube.mjs)
+  if (useLut > 0.5) c = luts(c, 0.);   // LUT .cube после кривых (cube.mjs)
   return clamp(c, 0., 1.);
 }
 void main(){
@@ -202,11 +206,12 @@ export function createRenderer(canvas) {
   const target = () => ({ t: tex(), f: gl.createFramebuffer(), w: 0, h: 0 });
   // таблица кривых: 256 × 2 RGBA (r, g, b, яркость; строка 0 — старший байт, 1 — младший), без сглаживания
   // LUT: (n·n) × 2n RGB (старший и младший байт), без сглаживания; больше предела видеокарты — без LUT
-  let lutT0 = null, lutKey = "";
+  const lutTs = new Map();   // путь → текстура; не больше 6 (стопка до 3 у ролика и у клипа)
   const lutTex = (key, L) => {
-    if (lutT0 && key === lutKey) return lutT0;
+    const had = lutTs.get(key); if (had && had.L === L) { lutTs.delete(key); lutTs.set(key, had); return had.t; }
     if (L.n * L.n > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return null;
-    lutT0 ||= tex(); lutKey = key; gl.bindTexture(gl.TEXTURE_2D, lutT0);
+    if (lutTs.size >= 6) { const [k0, v0] = lutTs.entries().next().value; lutTs.delete(k0); gl.deleteTexture(v0.t); }
+    const t0 = had ? had.t : tex(); lutTs.delete(key); lutTs.set(key, { t: t0, L }); gl.bindTexture(gl.TEXTURE_2D, t0);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     const n = L.n, W = n * n, d = new Uint8Array(W * 2 * n * 4);
     for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) for (let k = 0; k < 3; k++) {
@@ -214,7 +219,7 @@ export function createRenderer(canvas) {
       d[(g * W + x) * 4 + k] = v >> 8; d[((g + n) * W + x) * 4 + k] = v & 255; d[(g * W + x) * 4 + 3] = d[((g + n) * W + x) * 4 + 3] = 255;
     }
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, 2 * n, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
-    return lutT0;
+    return t0;
   };
   let crvT = null, crvKey = "";
   const curveTex = (cv) => {
@@ -352,9 +357,13 @@ export function createRenderer(canvas) {
         if (wh) for (const [k, u] of [["lift", "wL"], ["gamma", "wG"], ["gain", "wK"]]) gl.uniform3fv(p.u(u), wheelRGB(g.wheels[k]));
         const cu = curvesOn(g); gl.uniform1f(p.u("useCrv"), cu ? 1 : 0);
         if (cu) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, curveTex(g.curves)); gl.uniform1i(p.u("crv"), 2); gl.activeTexture(gl.TEXTURE0); }
-        const L = g.lut && (g.lut.k ?? 1) > 0 && cubes.get(g.lut.path), lt = L && lutTex(g.lut.path, L); gl.uniform1f(p.u("useLut"), lt ? 1 : 0);
-        if (lt) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, lt); gl.uniform1i(p.u("lutT"), 3); gl.activeTexture(gl.TEXTURE0);
-          gl.uniform1f(p.u("lutN"), L.n); gl.uniform1f(p.u("lutK"), g.lut.k ?? 1); gl.uniform3fv(p.u("lutLo"), L.lo); gl.uniform3fv(p.u("lutHi"), L.hi); }
+        const ls = []; for (const l of lutsOn(g)) { const L = cubes.get(l.path), t = L && lutTex(l.path, L); if (t) ls.push({ l, L, t }); }   // не загружен — пропуск
+        gl.uniform1f(p.u("useLut"), ls.length);
+        if (ls.length) { const z = [0, 1, 2], at = (i) => ls[Math.min(i, ls.length - 1)];
+          z.forEach((i) => { gl.activeTexture(gl.TEXTURE3 + i); gl.bindTexture(gl.TEXTURE_2D, at(i).t); gl.uniform1i(p.u("lutT" + i), 3 + i); });
+          gl.activeTexture(gl.TEXTURE0);
+          gl.uniform1fv(p.u("lutN[0]"), z.map((i) => at(i).L.n)); gl.uniform1fv(p.u("lutK[0]"), z.map((i) => at(i).l.k ?? 1)); gl.uniform1fv(p.u("lutPre[0]"), z.map((i) => (at(i).l.pre ? 1 : 0)));
+          gl.uniform3fv(p.u("lutLo[0]"), z.flatMap((i) => at(i).L.lo)); gl.uniform3fv(p.u("lutHi[0]"), z.flatMap((i) => at(i).L.hi)); }
       });
       if (!fx) return;
       let cur = F;

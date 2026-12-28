@@ -42,6 +42,11 @@ bad += m > 1.5; print(f"{'✗' if m > 1.5 else '✓'} кривые и колёс
 m = np.abs(G.color(src, G.settings({"lut": {"file": str(Path(__file__).parent / "warm.cube"), "k": 0.8}})) - rd("gl_lut.png")).mean() * 255
 moved = np.abs(rd("gl_lut.png") - G.color(src, G.settings({}))).mean() * 255   # LUT правда меняет цвет (сверка не пустая)
 bad += m > 1.5 or moved < 3; print(f"{'✗' if m > 1.5 or moved < 3 else '✓'} LUT .cube {m:.2f}/255 (сдвиг цвета {moved:.1f})")
+T = Path(__file__).parent
+LS = {"saturation": 0.3, "contrast": 0.2, "luts": [{"file": str(T / "cool.cube"), "k": 0.6, "pre": True}, {"file": str(T / "warm.cube"), "k": 0.8}, {"file": str(T / "cool.cube"), "off": True}, {"file": str(T / "cool.cube"), "k": 0.5}]}
+m = np.abs(G.color(src, G.settings(LS)) - rd("gl_luts.png")).mean() * 255
+moved = np.abs(rd("gl_luts.png") - G.color(src, G.settings({"saturation": 0.3, "contrast": 0.2}))).mean() * 255
+bad += m > 1.5 or moved < 3; print(f"{'✗' if m > 1.5 or moved < 3 else '✓'} стопка LUT (до и после коррекции) {m:.2f}/255 (сдвиг цвета {moved:.1f})")
 worst = {}
 for k, t, s, x, y, r, rate in json.load(open(d / "motion.json")):
     p = render.fx_frame([{"kind": k, "start": 0.1, "end": 3.1, "amount": 1.2, "rate": rate}], t)

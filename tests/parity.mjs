@@ -28,6 +28,8 @@ const res = await pg.evaluate(async () => {
   R.draw(src, 270, 480, { w: 270, h: 480 }, null, CG, null, null, null); out.curves = grab();   // кривые и колёса цвета
   const { parseCube, cubes } = await import("./js/cube.mjs"); cubes.set("warm", parseCube(await (await fetch("/tests/warm.cube")).text()));
   R.draw(src, 270, 480, { w: 270, h: 480 }, null, { lut: { path: "warm", k: 0.8 } }, null, null, null); out.lut = grab();   // LUT .cube
+  cubes.set("cool", parseCube(await (await fetch("/tests/cool.cube")).text()));   // стопка: холодный до коррекции, тёплый 0,8 и выключенный после, с насыщенностью
+  R.draw(src, 270, 480, { w: 270, h: 480 }, null, { saturation: 0.3, contrast: 0.2, luts: [{ path: "cool", k: 0.6, pre: true }, { path: "warm", k: 0.8 }, { path: "cool", off: true }, { path: "cool", k: 0.5 }] }, null, null, null); out.luts = grab();
   return out;
 });
 for (const [k, d] of Object.entries(res)) fs.writeFileSync(`${dir}/gl_${k}.png`, Buffer.from(d.split(",")[1], "base64"));
