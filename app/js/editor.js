@@ -289,7 +289,7 @@ export async function openEditor(P, onExit) {
   function studioCols() {
     if (!ed.classList.contains("studio") || ed.classList.contains("full")) { ed.style.removeProperty("--vcol"); return; }
     const o = out(), hgt = Math.max(200, (ed.clientHeight || innerHeight) - 20), want = Math.round(hgt * o.w / o.h) + 20;
-    const vw = Math.max(260, Math.min(want, innerWidth - 440, Math.round(innerWidth * 0.62)));
+    const vw = Math.max(260, Math.min(want, innerWidth - 700, Math.round(innerWidth * 0.62)));   // слева нужно ≥700: ряд у ▶ и нижняя строка целиком (16:9 иначе обрезал «Экспорт»)
     ed.style.setProperty("--vcol", vw + "px");
   }
   function fit() {
