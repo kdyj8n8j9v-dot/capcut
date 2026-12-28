@@ -2032,8 +2032,9 @@ export async function openEditor(P, onExit) {
     ruler.replaceChildren(...marks); ruler.style.width = tot * pps + "px"; layoutMarkers();
     // значки переходов на стыках клипов
     let at = 0;
-    const si = P.clips.findIndex((c) => c.id === sel);   // у выделенного клипа края тянутся — значки рядом прячем
-    P.clips.forEach((c, i) => { at = startOf(i + 1) + ovl(i) / 2; if (i < P.clips.length - 1 && i !== si && i !== si - 1) track.append(h("button.trb" + (c.tr && c.tr.kind !== "none" ? ".on" : "") + (trSel === c.id ? ".sel" : ""), { "data-id": c.id, "aria-label": "Переход", style: { left: at * pps + "px" } }, c.tr && c.tr.kind !== "none" ? "◆" : "◇")); });
+    const si = P.clips.findIndex((c) => c.id === sel);   // у выделенного клипа края тянутся — значки его стыков опускаем под полоску (не прячем)
+    P.clips.forEach((c, i) => { at = startOf(i + 1) + ovl(i) / 2; if (i < P.clips.length - 1) { const on = c.tr && c.tr.kind !== "none";
+      track.append(h("button.trb" + (on ? ".on" : "") + (trSel === c.id ? ".sel" : "") + (i === si || i === si - 1 ? ".low" : ""), { "data-id": c.id, "aria-label": "Переход", title: on ? "Переход между клипами — изменить" : "Добавить переход между клипами", style: { left: at * pps + "px" } }, icon("transition", 14))); } });
     relines(); layoutClouds(); layoutMasks(); layoutFx(); layoutOvs(); layoutSnds(); layoutTexts(); layoutScene(); layoutBusy(); syncBar();
   }
   function layoutBusy() {
@@ -2879,13 +2880,13 @@ export async function openEditor(P, onExit) {
         h("p.hint", {}, "Только этот клип. Громче 100 % слышно в готовом видео. Общая громкость видео, музыка и голос — во вкладке «Звук»."));
     } else if (panel === "transition") {
       const i = P.clips.findIndex((c) => c.id === trSel), c = P.clips[i];
-      if (!c || i >= P.clips.length - 1) return side.replaceChildren(head("Переход"), h("p.hint", {}, "Нажмите на значок ◇ между клипами на дорожке."));
+      if (!c || i >= P.clips.length - 1) return side.replaceChildren(head("Переход"), h("p.hint", {}, "Нажмите на значок перехода на стыке двух клипов на дорожке."));
       const tr = c.tr || { kind: "none", dur: 0.6 };
       const ch = (fn) => { begin(); fn(); layout(); renderPanel(); save(); preview(); };
       const preview = () => { const s0 = startOf(i + 1); pause(); seek(Math.max(0, s0 - (c.tr?.dur || 0.6) / 2 - 0.4)); stopAt = Math.min(total(), s0 + (c.tr?.dur || 0.6) / 2 + 0.4); play(); };
       side.replaceChildren(head("Переход"),
         h("p.hint", {}, tr.kind === "dissolve" ? `Между клипами ${i + 1} и ${i + 2}. Наплыв — клипы накладываются и плавно перетекают, как в CapCut; ролик короче на длину наплыва.` : `Между клипами ${i + 1} и ${i + 2}. Переход закрывает кадр и открывает следующий; текст и субтитры остаются поверх.`),
-        h("div.tiles", {}, favSort("transition", TRANSITIONS).map(([k, n]) => h("button" + (tr.kind === k ? ".on" : ""), { onclick: () => ch(() => { useRecent("transition", k); if (k === "none") delete c.tr; else c.tr = { ...tr, kind: k }; }) }, n, k !== "none" && favStar("transition", k, renderPanel)))),
+        h("div.tiles", {}, [...TRANSITIONS.filter(([k]) => k === "none"), ...favSort("transition", TRANSITIONS.filter(([k]) => k !== "none"))].map(([k, n]) => h("button" + (tr.kind === k ? ".on" : ""), { onclick: () => ch(() => { useRecent("transition", k); if (k === "none") delete c.tr; else c.tr = { ...tr, kind: k }; }) }, n, k !== "none" && favStar("transition", k, renderPanel)))),
         tr.kind !== "none" ? slider("Длительность", () => c.tr.dur || 0.6, (v) => { c.tr.dur = v; draw(); }, { min: 0.2, max: 2, def: 0.6, show: (v) => v.toFixed(1).replace(".", ",") + " с" }) : null,
         tr.kind !== "none" ? h("div.row-btns", {}, h("button.btn.sm", { onclick: preview }, "Показать"),
           h("button.btn.sm", { onclick: () => ch(() => { P.clips.forEach((x, k) => { if (k < P.clips.length - 1) x.tr = { ...c.tr }; }); }) }, "Применить ко всем стыкам")) : null);
