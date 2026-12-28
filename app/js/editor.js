@@ -319,6 +319,11 @@ export async function openEditor(P, onExit) {
   function moreTools() { for (const n of ed.querySelectorAll("nav.tools:not([hidden])")) { n.classList.toggle("more", n.scrollWidth > n.clientWidth + 2); n.classList.toggle("at-end", n.scrollLeft + n.clientWidth >= n.scrollWidth - 4); } }
   function fit() {
     studioCols(); requestAnimationFrame(moreTools);
+    requestAnimationFrame(() => {   // панель открылась и дорожки стали ниже — выбранный объект (эффект, звук…) остаётся на виду
+      const o = scroll.querySelector(".sel:not(.clip)"); if (!o) return;
+      const r = o.getBoundingClientRect(), b = scroll.getBoundingClientRect();
+      if (r.top < b.top + 24 || r.bottom > b.bottom) scroll.scrollTop += r.top - b.top - Math.max(24, (b.height - r.height) / 2);
+    });
     const o = out(), bw = view.clientWidth - 16, bh = view.clientHeight - 16;
     if (bw <= 0 || bh <= 0) return;
     const k = Math.min(bw / o.w, bh / o.h), cw = Math.round(o.w * k), ch = Math.round(o.h * k);
