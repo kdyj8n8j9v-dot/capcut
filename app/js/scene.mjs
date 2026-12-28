@@ -1043,6 +1043,26 @@ export function rippleScene(sc, at, delta) {
   for (const el of sc.elements || []) if (el.life) el.life = { ...el.life, from: mv(el.life.from), to: mv(el.life.to) };
   for (const a of sc.anims || []) if (a.at) a.at = mv(a.at);
 }
+// дорожка элемента для окна «Дорожки» (👁 скрыть): текст/титр — «Текст», маска видео — «Маски», облако — «Облака»,
+// картинка/видео/фигура без приёма — «Наложения», остальное — «Графика» (её 👁 скрывает всю сцену). По корню группы.
+export function sceneTrack(sc, el) {
+  const byId = new Map((sc.elements || []).map((e) => [e.id, e]));
+  let r = el; for (let n = 0; r.parent && byId.has(r.parent) && n < 50; n++) r = byId.get(r.parent);
+  if (r.comp?.id === "cloud") return "cl";
+  if (r.kind === "title" || (r.kind === "text" && !r.comp)) return "tx";
+  if (r.kind === "vmask") return "mk";
+  if (!r.comp && (r.kind === "image" || r.kind === "video" || r.kind === "shape")) return "ov";
+  return "sc";
+}
+// проект без скрытых дорожек сцены (тот же объект, если скрывать нечего) — для превью и сборщика одинаково
+export function hideTracks(P, hid) {
+  const sc = P.scene; if (!sc?.elements?.length) return P;
+  if (hid("sc")) return { ...P, scene: { ...sc, elements: [], anims: [] } };
+  if (!["tx", "ov", "mk", "cl"].some(hid)) return P;   // каждый кадр превью: без скрытого — без работы
+  const off = new Set(sc.elements.filter((e) => hid(sceneTrack(sc, e))).map((e) => e.id));
+  if (!off.size) return P;
+  return { ...P, scene: { ...sc, elements: sc.elements.filter((e) => !off.has(e.id)), anims: (sc.anims || []).filter((a) => !off.has(a.target)) } };
+}
 // клип удаляют: опоры «от клипа» (c без слова) становятся опорами «от начала ролика» на том же месте —
 // иначе графика на удалённом клипе пропала бы молча; дальше её сдвигает rippleScene (как текст дорожки). Звать ДО удаления.
 export function detachClip(P, id) {

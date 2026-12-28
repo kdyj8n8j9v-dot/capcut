@@ -8,7 +8,7 @@ import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransit
 import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
-import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp, migrateOverlays, migrateTexts, migrateMasks as migrateTrackMasks, clipXf, addKeys, delKeys, keysAt, keyTimes, editProp, keyAnim, valueAt, ovComp, rippleScene, detachClip } from "./scene.mjs";
+import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp, migrateOverlays, migrateTexts, migrateMasks as migrateTrackMasks, clipXf, addKeys, delKeys, keysAt, keyTimes, editProp, keyAnim, valueAt, ovComp, rippleScene, detachClip, hideTracks } from "./scene.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -642,36 +642,37 @@ export async function openEditor(P, onExit) {
     { const ms = masksAt(hiddenT("mk") ? [] : P.masks, t, maskXf), io = (m) => (m.fillImg ? ovImgs.get(m.fillImg)?.img || (loadMaskImg(m.fillImg), null) : null);
       if (ms.length) for (const m of ms) drawMaskCached(c2, over.width, over.height, m, newCv, io); else drawMaskCached(c2, over.width, over.height, loc && loc.clip.mask, newCv); }   // все маски в этот миг: видно только там, где видно в каждой   // маска ролика: своя дорожка, ключи
     poolN = 0;
+    const PS = hideTracks(P, hiddenT);   // скрытые «глазом» дорожки сцены (текст, наложения, облака) — как у сборщика
     // смешивание: свой холст на режим (залит нейтральным цветом), CSS mix-blend-mode — как ffmpeg blend у сборщика
-    const scB = P.scene?.elements?.length && !hiddenT("sc") ? sceneBlends(P, sceneEnv().res, total()) : [];   // графика со смешиванием — в тех же слоях
+    const scB = PS.scene?.elements?.length ? sceneBlends(PS, sceneEnv().res, total()) : [];   // графика со смешиванием — в тех же слоях
     const groups = blendGroups(t, [...P.overlays, ...scB], P.effects);
     for (const [m, b] of blendCvs) if (!groups.has(m)) b.hidden = true;
     for (const [m, g] of groups) {
       const b = blendCv(m), bx = b.getContext("2d"); b.hidden = false;
       drawBlend(bx, b.width, b.height, t, m, g, (list) => { drawOverlays(bx, b.width, b.height, t, list.filter((o) => !o.scene), ovSource, makeCv, newCv);
-        const only = new Set(list.filter((o) => o.scene).map((o) => o.scene)); if (only.size) drawScene(bx, b.width, b.height, t, P, { ...sceneEnv(), only }); });
+        const only = new Set(list.filter((o) => o.scene).map((o) => o.scene)); if (only.size) drawScene(bx, b.width, b.height, t, PS, { ...sceneEnv(), only }); });
     }
     const plain = (hiddenT("ov") ? [] : P.overlays).filter((o) => !blendOf(o.blend)).map((o) => (!playing && o.id === ovSel ? { ...o, in: "none", out: "none" } : o)), behind = plain.filter((o) => o.behind && t >= o.start && t < o.end);
-    const scBh = P.scene?.elements?.length && !hiddenT("sc") ? sceneBehinds(P, sceneEnv().res, total()).filter((o) => t >= o.start && t < o.end) : [];
+    const scBh = PS.scene?.elements?.length ? sceneBehinds(PS, sceneEnv().res, total()).filter((o) => t >= o.start && t < o.end) : [];
     if (behind.length || scBh.length) {   // «за человеком»: наложения и графика — в слой под человеком
       drawOverlays(c2, over.width, over.height, t, behind, ovSource, makeCv, newCv);
-      if (scBh.length) drawScene(c2, over.width, over.height, t, P, { ...sceneEnv(), only: new Set(scBh.map((o) => o.scene)) });
+      if (scBh.length) drawScene(c2, over.width, over.height, t, PS, { ...sceneEnv(), only: new Set(scBh.map((o) => o.scene)) });
       personCut(c2, loc, rec, fr);
     }
     drawOverlays(c2, over.width, over.height, t, plain.filter((o) => !o.top && !(behind.length && o.behind)), ovSource, makeCv, newCv);
-    const sc = P.scene?.elements?.length && !hiddenT("sc") ? sceneEnv() : null;   // графика сцены: слой «с видео» (under) — здесь, как наложения
-    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, under: true });
+    const sc = PS.scene?.elements?.length ? sceneEnv() : null;   // графика сцены: слой «с видео» (under) — здесь, как наложения
+    if (sc) drawScene(c2, over.width, over.height, t, PS, { ...sc, under: true });
     drawTransitions(c2, over.width, over.height, t, trList());
     if (P.effects.length && !hiddenT("fx")) drawEffects(c2, over.width, over.height, t, P.effects, newCv, true);
     if (!hiddenT("cl")) drawClouds(c2, over.width, over.height, t, P.clouds);
-    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, under: false, top: false });   // текстовый слой: над облаками, под субтитрами
+    if (sc) drawScene(c2, over.width, over.height, t, PS, { ...sc, under: false, top: false });   // текстовый слой: над облаками, под субтитрами
     const a2 = q();
     if (P.subs?.on && lines.length && !hiddenT("sub")) drawSubs(c2, over.width, over.height, t, lines, subStyle());
     const a3 = q();
     if (P.texts.length && !hiddenT("tx")) drawSubs(c2, over.width, over.height, t, tlines(), {});
     const tops = plain.filter((o) => o.top && !o.behind);   // «Поверх текста»: наложение выше субтитров и титров
     if (tops.length) drawOverlays(c2, over.width, over.height, t, tops, ovSource, makeCv, newCv);
-    if (sc) drawScene(c2, over.width, over.height, t, P, { ...sc, under: false, top: true });
+    if (sc) drawScene(c2, over.width, over.height, t, PS, { ...sc, under: false, top: true });
     if (P.effects.length && !hiddenT("fx")) drawEffects(c2, over.width, over.height, t, P.effects, newCv, false);
     if (!playing && ovSel && (panel !== "overlay" || ovTab !== 2)) {   // рамка выбранного наложения (как в CapCut Pro)
       const o = P.overlays.find((x) => x.id === ovSel && t >= x.start && t < x.end), sz = o && ovSize(o);

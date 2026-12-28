@@ -18,7 +18,7 @@ import { buildLines, normStyle, textLines, FONTS } from "./subs.mjs";
 import { clipLen, curveMap, clipStarts, overlapAfter } from "./speed.mjs";
 import { keysForJob, easeTail, frameAt, withCam } from "./keys.mjs";
 import { packFont } from "./fonts.js";
-import { bakeScene, sceneVideos } from "./scene.mjs";
+import { bakeScene, sceneVideos, hideTracks } from "./scene.mjs";
 import { speechSpans } from "./duck.mjs";
 
 const safe = (n) => (n || "Ролик").replace(/[\/\\:*?"<>|]/g, "-").trim() || "Ролик";
@@ -27,6 +27,7 @@ const r5 = (x) => Math.round(x * 1e5) / 1e5;
 export function buildJob(P, out, req) {
   const { starts, total: dur } = clipStarts(P.clips);   // с учётом наплывов
   const TR = P.tracks || {}, hid = (k) => !!(TR[k] && TR[k].hide);   // дорожки, выключенные «глазом», в видео не идут
+  P = hideTracks(P, hid);   // элементы сцены скрытых дорожек (текст, наложения, маски, облака) — тоже
   const ovs = hid("ov") ? [] : (P.overlays || []).filter((o) => o.start < dur);
   const scV = hid("sc") ? [] : sceneVideos(P, null, dur);   // видео в графике сцены: исходники — как у видео-наложений
   const used = [...new Set([...P.clips.map((c) => c.media), ...ovs.filter((o) => o.kind === "video").map((o) => o.media), ...scV.map((v) => v.media), ...(TR.sn && TR.sn.mute ? [] : (P.sounds || []).filter((x) => x.media).map((x) => x.media))])];

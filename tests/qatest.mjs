@@ -18,6 +18,12 @@ const br = await browser();
   await page.keyboard.press("Control+d"); ok((await ed(() => window.__ed.P.clips.length)) === n0 + 1, "Ctrl+D — копия клипа");
   await page.keyboard.press("Control+c"); await ed(() => window.__ed.seek(0)); await page.keyboard.press("Control+v");
   const cl = await ed(() => window.__ed.P.clips.map((c) => c.id)); ok(cl.length === n0 + 2, "Ctrl+C, Ctrl+V — клип вставлен на стык у линии");
+  // «Дорожки → Текст → Скрыть»: титр сцены не виден и не идёт в задание сборщику
+  const tj = (q) => ed((q) => { const j = window.__ed.job(); return JSON.stringify(j.scene?.elements?.filter((e) => e.kind === q) || []).length > 2; }, q);
+  ok(await tj("title"), "титр есть в задании");
+  await page.click("[data-tool=tracks]"); await page.click('[data-trk="tx:hide"]'); await page.waitForTimeout(200);
+  ok(!(await tj("title")), "«Дорожки → Текст → Скрыть»: титра нет в задании");
+  await page.click('[data-trk="tx:hide"]'); await page.click('.sheet [aria-label="Закрыть"]');
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 }
