@@ -4012,14 +4012,14 @@ export async function openEditor(P, onExit) {
     const f = freeTap; if (!f || f.id !== e.pointerId) return;
     freeTap = null;
     if (f.pan) { e.stopImmediatePropagation(); return; }
-    if (e.type === "pointercancel" || f.full) return;
+    if (e.type === "pointercancel" || f.full || !view.contains(e.target) || Math.hypot(e.clientX - f.x, e.clientY - f.y) > 12) return;   // увели палец — не касание
     if (vz.k > 1) {   // увеличено: двойное касание — во весь экран, одно — пуск/пауза (чуть позже, чтобы отличить)
       const now = performance.now();
       if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) { clearTimeout(tapT); lastTap = null; zoomReset(); return; }
       lastTap = { t: now, x: e.clientX, y: e.clientY }; clearTimeout(tapT); tapT = setTimeout(() => { lastTap = null; toggle(); }, 320);
     } else toggle();
   };
-  view.addEventListener("pointerup", zEnd, true); view.addEventListener("pointercancel", zEnd, true);
+  addEventListener("pointerup", zEnd, true); addEventListener("pointercancel", zEnd, true);   // отпустили и за пределами картинки — касание забыто
   view.addEventListener("wheel", (e) => {
     if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomAt(vz.k * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 16 : 1), -100, 100) * 0.006), e.clientX, e.clientY); }
     else if (vz.k > 1) { e.preventDefault(); zoomFrom({ k: vz.k, x: vz.x, y: vz.y, cx: 0, cy: 0 }, vz.k, -e.deltaX, -e.deltaY); }
