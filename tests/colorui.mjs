@@ -57,7 +57,7 @@ async function run(label, viewport) {
   L = await ed(() => window.__ed.P.grade);
   ok(!L.lut && L.luts?.length === 1 && L.luts[0].k === 0.5 && L.luts[0].off, "правка старого переписывает в luts");
   await page.click('.panel [data-lut-off]');
-  await page.click("[data-snap]"); await page.waitForTimeout(400);
+  await page.click("[data-snap]"); await page.waitForFunction(() => window.__lastSnap, null, { timeout: 8000 }).catch(() => {});   // PNG 1080 кодируется дольше 0,4 с
   const sn = await ed(() => window.__lastSnap);
   ok(sn && sn.w > 100 && sn.size > 2000, "«Сохранить кадр»: PNG того, что в превью " + JSON.stringify(sn));
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
