@@ -271,6 +271,7 @@ export async function openEditor(P, onExit) {
     if (full) { if (playing) fsHide(); else fsShow(true); }
     const ok = objKind(), clipMode = !ok && !!sel && (!panel || CLIP_PANELS.has(panel) || panel === "color");
     clipBar.querySelector('[data-tool="reverse"]').classList.toggle("on", !!P.clips.find((c) => c.id === sel)?.reverse);
+    ctxBars.sound.querySelector('[data-tool="s-duck"]').classList.toggle("on", !!P.sounds.find((x) => x.id === sndSel)?.duck);   // «Под голос» включён — видно
     tools.hidden = clipMode || !!ok; clipBar.hidden = !clipMode;
     for (const [k, b] of Object.entries(ctxBars)) b.hidden = k !== ok;
     const bk = bakedObj();   // «Кусок» — только у готового куска (клип или видео-наложение с baked)
@@ -1398,6 +1399,7 @@ export async function openEditor(P, onExit) {
     clearObjSel("sound"); objView = "s-vol"; P.sounds.push(x); sndSel = x.id; loadSnd(x);
     if (panel !== "sound") { panel = "sound"; requestAnimationFrame(fit); }
     layoutSnds(); renderPanel(); syncBar(); save();
+    toast(music ? "Музыка: тише (35 %), плавные края, приглушается, когда говорят" : "Звук эффекта: громкость как есть; приглушать под голос — «Под голос» внизу", 3500);
   }
   // «Звук отдельно» (как «Извлечь звук» в CapCut): звук клипа — свой отрезок на дорожке звуков (тот же кусок исходника,
   // та же скорость), клип — без звука. Дальше звук живёт сам: сдвиг, обрезка, разрезать, громкость, ключи, удалить.
@@ -2222,7 +2224,7 @@ export async function openEditor(P, onExit) {
   function openTitle(i) { openSubsTab(i); openObj("scene", ["t-style", , "t-font", "t-color", "t-anim"][i]); }
   function openText(i) { openSubsTab(i); openObj("text", ["t-style", , "t-font", "t-color", "t-anim"][i]); }
   function openOv(i) { ovTab = i; openObj("overlay", ["o-view", "o-anim", "o-mask"][i]); }
-  function toggleDuck() { const x = P.sounds.find((y) => y.id === sndSel); if (!x) return; begin(); x.duck = !x.duck; layoutSnds(); syncSnd(); renderPanel(); save(); toast(x.duck ? "Приглушается, когда говорят" : "Не приглушается"); }
+  function toggleDuck() { const x = P.sounds.find((y) => y.id === sndSel); if (!x) return; begin(); x.duck = !x.duck; layoutSnds(); syncSnd(); renderPanel(); syncBar(); save(); toast(x.duck ? "Приглушается, когда говорят" : "Не приглушается"); }
   function unselect() {
     sel = null; trSel = null;
     if (CLIP_PANELS.has(panel)) panel = null;
@@ -3145,18 +3147,21 @@ export async function openEditor(P, onExit) {
           x.audio ? h("button.btn.wide" + (P.audios[x.audio]?.beats ? ".on" : ""), { "data-beats": "1", onclick: () => markBeats(x) }, P.audios[x.audio]?.beats ? `Ритм ${P.audios[x.audio].bpm || ""} уд/мин — убрать удары` : "Ритм: отметить удары") : null,
           h("button.check" + (x.asVoice ? ".on" : ""), { "data-asvoice": "1", onclick: () => ch(() => { if (x.asVoice) delete x.asVoice; else x.asVoice = true; }) }, h("i", {}, x.asVoice ? icon("check", 14) : null), "Обработка как у голоса"),
           x.duck ? slider("Тише под голосом", () => x.duckDb ?? DUCK.db, (v) => { x.duckDb = Math.round(v); syncSnd(); }, { min: -30, max: 0, step: 1, def: DUCK.db, show: (v) => Math.round(v) + " дБ" }) : null,
-          h("div.sl-top.strong", {}, "Весь ролик")] : [];
-      side.replaceChildren(head(x ? (x.media ? sndName(x) : "Звук · " + sndName(x)) : "Звук"), ...own,
-        h("div.sl-top.strong", {}, "Голос и звук видео"),
+          ] : [];
+      // общий звук ролика: голос, громкость видео, запись. Выбран звук — свёрнут (как Inspector: сверху только выбранное)
+      const general = [h("div.sl-top.strong", {}, "Голос и звук видео"),
         slider("Громкость видео", () => P.volume, (v) => { P.volume = v; setVolume(); }, { min: 0, max: 2, def: 1, show: pct }),
         ...voiceBox(),
         h("div.sl-top.strong", {}, "Голос за кадром"),
         h("button.btn.wide" + (rec0 ? ".rec-on" : ""), { "data-voice-rec": "1", onclick: () => (rec0 ? stopVoice() : startVoice()) }, rec0 ? "■ Остановить запись" : "● Записать голос с места линии"),
-        h("p.hint", {}, rec0 ? "Идёт запись — ролик играет без звука, говорите. Нажмите ещё раз, чтобы закончить." : "Ролик играет без звука, вы говорите — запись встанет на дорожку звука с этого места. Лучше в наушниках."),
-        h("div.sl-top.strong", {}, "Музыка и звуки"),
+        h("p.hint", {}, rec0 ? "Идёт запись — ролик играет без звука, говорите. Нажмите ещё раз, чтобы закончить." : "Ролик играет без звука, вы говорите — запись встанет на дорожку звука с этого места. Лучше в наушниках.")];
+      side.replaceChildren(head(x ? (x.media ? sndName(x) : "Звук · " + sndName(x)) : "Звук"), ...own,
+        h("div.sl-top.strong", {}, x ? "Ещё музыка или звук" : "Музыка и звуки"),
         add,
         ...(x ? [h("p.hint", {}, "Тяните звук на дорожке, за жёлтые края — обрезайте. Ключи громкости — ◆+ у ▶.")]
-          : [P.sounds.length ? h("p.hint", {}, "Чтобы изменить звук, нажмите на него на дорожке внизу.") : h("p.hint", {}, "Фоновая музыка или звуковой эффект из «Для монтажа ПАК» или с устройства. Музыка сама встанет тише и будет приглушаться под голос.")]));
+          : [P.sounds.length ? h("p.hint", {}, "Чтобы изменить звук, нажмите на него на дорожке внизу.") : h("p.hint", {}, "Фоновая музыка или звуковой эффект из «Для монтажа ПАК» или с устройства. Музыка сама встанет тише и будет приглушаться под голос.")]),
+        x ? h("details.adv.snd-all", { open: !!settings.get("sndAll"), ontoggle: (e) => settings.set("sndAll", e.target.open) }, h("summary", {}, "Весь ролик: голос, громкость видео, запись голоса"), ...general) : null,
+        ...(x ? [] : general));
     }
   }
   // ——— колёса цвета (как в Resolve): тени / середина / света — шайба (оттенок и сила) и яркость; формулы — app/js/curves.mjs
