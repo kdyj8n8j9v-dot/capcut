@@ -612,3 +612,11 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
 @media (max-height: 500px) and (orientation: landscape) { .ed:not(.studio) .stage > .panel { max-height: 100%; overflow-y: auto; } }   /* iPhone лёжа: панель не наезжает на ряд у ▶ */
 .exp-btn.busy { background: #2c2c2e; color: var(--accent); } .exp-btn.busy .ic { animation: expPulse 1.4s ease-in-out infinite; } .exp-btn.ready { background: var(--ok); }
 @keyframes expPulse { 50% { opacity: .35; } }
+/* увеличение превью (только просмотр): 🔍 рядом с кнопками картинки, «200 %» вверху — касание возвращает во весь экран */
+.view { touch-action: none; }
+.zoom-btn { position: absolute; right: 170px; bottom: 8px; z-index: 4; min-height: 30px; padding: 0 8px; background: rgba(44,44,46,.85); }
+.zoom-btn.on { background: rgba(10,132,255,.9); }
+.zoom-tag { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); z-index: 5; min-height: 30px; padding: 0 12px; background: rgba(10,132,255,.92); color: #fff; font: 600 13px/1 -apple-system, system-ui, sans-serif; }
+.zoom-tag[hidden] { display: none; }
+.view.zoomed canvas { border-radius: 0; box-shadow: none; }
+.ed.pickfull .zoom-btn, .ed.full .zoom-btn { display: none !important; }

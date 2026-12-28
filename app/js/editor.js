@@ -132,11 +132,12 @@ export async function openEditor(P, onExit) {
 
   // ——— экран
   const canvas = h("canvas"), over = h("canvas.over");
+  const vz = { k: 1, x: 0, y: 0, ks: 1 };   // увеличение превью (только просмотр): масштаб, сдвиг; ks — под какой масштаб холст в разрешении
   const blendCvs = new Map();   // режим смешивания → холст между видео и обычным слоем
   function blendCv(m) {
     let b = blendCvs.get(m);
     if (b) return b;
-    b = h("canvas.blend", { style: { mixBlendMode: blendOf(m)[2], width: canvas.style.width, height: canvas.style.height } });
+    b = h("canvas.blend", { style: { mixBlendMode: blendOf(m)[2], width: canvas.style.width, height: canvas.style.height, transform: canvas.style.transform } });
     b.width = canvas.width; b.height = canvas.height; canvas.after(b); blendCvs.set(m, b);
     return b;
   }
@@ -321,7 +322,8 @@ export async function openEditor(P, onExit) {
     if (bw <= 0 || bh <= 0) return;
     const k = Math.min(bw / o.w, bh / o.h), cw = Math.round(o.w * k), ch = Math.round(o.h * k);
     canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
-    const dpr = Math.min(2, devicePixelRatio || 1), q = snapRes ? 1080 / (Math.min(cw, ch) * dpr) : Math.min(1, 1080 / (Math.min(cw, ch) * dpr));   // снимок кадра — в 1080 по короткой стороне
+    // снимок кадра — в 1080 по короткой стороне; увеличенное превью — точнее, до 2160 (детали чёткие)
+    const dpr = Math.min(2, devicePixelRatio || 1), zk = vz.ks, q = snapRes ? 1080 / (Math.min(cw, ch) * dpr) : Math.min(zk, 1080 * Math.min(2, zk) / (Math.min(cw, ch) * dpr));
     canvas.width = Math.max(2, Math.round(cw * dpr * q)); canvas.height = Math.max(2, Math.round(ch * dpr * q));
     over.style.width = cw + "px"; over.style.height = ch + "px";
     sizeVids(cw, ch); over.width = canvas.width; over.height = canvas.height;
@@ -338,6 +340,7 @@ export async function openEditor(P, onExit) {
     const pad = scroll.clientWidth / 2;
     inner.style.padding = `0 ${pad}px`;
     tlSettle();
+    if (vz.k > 1 && typeof zoomApply === "function") zoomApply();
     draw();
   }
   const grab = ed.querySelector(".tl-grab"), tl = ed.querySelector(".tl");
@@ -654,7 +657,9 @@ export async function openEditor(P, onExit) {
     else if (rec && rec.ok) {
       // замедление: кадры исходника реже, чем экран, — новый кадр плавно проявляется поверх прошлого (смешивание)
       const cf = (rec.cf?.fps || 30) * rateAt(loc.clip, loc.local), blend = playing && rec.rvfc && cf < 45 && !loc.clip.reverse && loc.clip.freeze == null ? 1000 / cf : 0;
-      R.draw(rec.v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), playing && rec.rvfc ? rec.v.__f : null, mix, px, blend);
+      // на паузе тот же кадр не грузится в видеокарту заново (правка текста, ползунков — только перерисовка): ключ — время, кадр, размер
+      const v = rec.v, fk = playing && rec.rvfc ? v.__f : !v.seeking && v.readyState >= 2 ? `p${v.currentTime}|${v.__f}|${canvas.width}x${canvas.height}|${fr?.scale ?? 1}` : null;
+      R.draw(v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fk, mix, px, blend);
       lastBlend = blend;
     }
     else R.draw(null);
@@ -3826,7 +3831,7 @@ export async function openEditor(P, onExit) {
     const clipFree = !panel && !ok && !!sel && !target()?.keys?.length;   // (с ключами кадр правится в «Кадре»)   // выбран клип, панели нет — его кадр двигается пальцем, касание без движения — пуск
     const om = ov && panel === "overlay" && ovTab === 2 && ov.mask && ov.mask.shape && ov.mask.shape !== "none";   // вкладка «Маска» наложения: тянем маску, а не наложение
     const mode = panel === "frame" || clipFree ? "frame" : tx ? "txt" : om ? "omask" : ov ? "ov" : mk ? (mkObj.clip ? "omask" : "mask") : cl ? "cloud" : panel === "subs" && P.subs?.on && lines.length ? "subs" : null;
-    if (!mode) { if (ptrs.size === 0) toggle(); return; }
+    if (!mode) { if (ptrs.size === 0) freeTap = { id: e.pointerId, x: e.clientX, y: e.clientY }; return; }   // пуск/пауза — когда палец поднят (два пальца — увеличение)
     const c = mode === "frame" ? target() : null; if (mode === "frame" && !c) return;
     canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e);
     if (mode === "frame" && ptrs.size === 1) begin();
@@ -3915,6 +3920,95 @@ export async function openEditor(P, onExit) {
     syncPick(); draw(); renderPanel(); return true;
   };
   canvas.addEventListener("pointerup", (e) => { if (!pickUp(e)) up(e); }); canvas.addEventListener("pointercancel", (e) => { if (!pickUp(e)) up(e); });
+
+  // ——— увеличение превью — только просмотр, проект не меняется (docs/SPEED-PLAN.md): два пальца по видео, когда жест не занят
+  // объектом (выбранный объект — как раньше, два пальца меняют его размер); при увеличении один палец двигает вид; двойное касание
+  // или значок «200 %» — обратно во весь экран; 🔍 — сразу 200 %. Мышь — Ctrl/⌘+колесо (колесо при увеличении — сдвиг), трекпад — щипок.
+  // Холст остаётся на своём месте в раскладке, масштаб и сдвиг — transform (касания считают по getBoundingClientRect — всё сходится);
+  // после жеста холст перерисовывается в большем разрешении.
+  let freeTap = null, lastTap = null, tapT = 0, zg = null, sharpT = 0, touchN = 0;
+  const zoomTag = h("button.chip.zoom-tag", { hidden: true, "data-zoom": "1", "aria-label": "Во весь экран", title: "Во весь экран", onclick: (e) => { e.stopPropagation(); zoomReset(); } });
+  const zoomBtn = h("button.chip.zoom-btn", { "data-zoom-in": "1", "aria-label": "Увеличить картинку", title: "Увеличить (два пальца или Ctrl+колесо)", onclick: (e) => { e.stopPropagation(); if (vz.k > 1) zoomReset(); else { const r = view.getBoundingClientRect(); zoomAt(2, r.left + r.width / 2, r.top + r.height / 2); } } }, icon("zoom", 18));
+  view.append(zoomTag, zoomBtn);
+  const zoomOrigin = () => { const r = view.getBoundingClientRect(); return [r.left + canvas.offsetLeft + canvas.offsetWidth / 2, r.top + canvas.offsetTop + canvas.offsetHeight / 2]; };
+  function zoomApply() {
+    const k = vz.k, mx = Math.max(0, (canvas.offsetWidth * k - view.clientWidth) / 2 + 8), my = Math.max(0, (canvas.offsetHeight * k - view.clientHeight) / 2 + 8);
+    vz.x = clamp(vz.x, -mx, mx); vz.y = clamp(vz.y, -my, my);
+    const tr = k === 1 ? "" : `translate(${vz.x.toFixed(1)}px, ${vz.y.toFixed(1)}px) scale(${k.toFixed(4)})`;
+    for (const el of [canvas, over, guides, ...blendCvs.values()]) el.style.transform = tr;
+    zoomTag.hidden = k === 1; zoomTag.textContent = Math.round(k * 100) + " %"; zoomBtn.classList.toggle("on", k > 1);
+    view.classList.toggle("zoomed", k > 1);
+    try { syncGizmo(); syncScGizmo(); } catch {}
+  }
+  // s — начало жеста { k, x, y, cx, cy }: точка картинки под (cx, cy) уходит под (mx, my) при масштабе k1
+  function zoomFrom(s, k1, mx, my) {
+    k1 = clamp(k1, 1, 8); const [ox, oy] = zoomOrigin(), ux = (s.cx - ox - s.x) / s.k, uy = (s.cy - oy - s.y) / s.k;
+    if (k1 < 1.03) { vz.k = 1; vz.x = vz.y = 0; } else { vz.k = k1; vz.x = mx - ox - ux * k1; vz.y = my - oy - uy * k1; }
+    zoomApply();
+  }
+  const zoomAt = (k1, px, py) => { zoomFrom({ k: vz.k, x: vz.x, y: vz.y, cx: px, cy: py }, k1, px, py); zoomSharp(); };
+  function zoomReset() { vz.k = 1; vz.x = vz.y = 0; zoomApply(); zoomSharp(); }
+  function zoomSharp() { clearTimeout(sharpT); sharpT = setTimeout(() => { const ks = vz.k > 1 ? Math.min(4, vz.k) : 1; if (ks !== vz.ks) { vz.ks = ks; fit(); } }, 200); }
+  const onPic = (e) => e.target === canvas || e.target === view;
+  const claimed = () => !!g0 || scTouch.size > 0 || !!pickDrag;
+  const zp = new Map();
+  view.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || !onPic(e)) return;
+    if (e.isPrimary) { zp.clear(); zg = null; }   // новое касание — прошлые пальцы забыты (если отпускание потерялось)
+    zp.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (zp.size === 1 && full && vz.k > 1) freeTap = { id: e.pointerId, x: e.clientX, y: e.clientY, full: true };   // полный экран: палец — сдвиг увеличенного
+    if (zp.size === 2 && (zg || !claimed())) {   // второй палец, а жест не занят объектом — увеличение
+      e.stopImmediatePropagation(); e.preventDefault(); freeTap = null; clearTimeout(tapT); lastTap = null;
+      const [a, b] = [...zp.values()];
+      zg = { d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), k: vz.k, x: vz.x, y: vz.y, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+    }
+  }, true);
+  view.addEventListener("pointermove", (e) => {
+    if (zp.has(e.pointerId)) zp.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (zg && zp.has(e.pointerId)) {
+      e.stopImmediatePropagation();
+      const ps = [...zp.values()];
+      if (ps.length >= 2) { const [a, b] = ps; zoomFrom(zg, zg.k * Math.hypot(a.x - b.x, a.y - b.y) / zg.d, (a.x + b.x) / 2, (a.y + b.y) / 2); }
+      else zoomFrom(zg, zg.k, ps[0].x, ps[0].y);   // остался один палец — сдвиг
+      return;
+    }
+    const f = freeTap;
+    if (f && f.id === e.pointerId && vz.k > 1) {   // один палец по увеличенному — сдвиг вида
+      if (!f.pan && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 6) return;
+      f.pan ||= { k: vz.k, x: vz.x, y: vz.y, cx: f.x, cy: f.y };
+      e.stopImmediatePropagation(); zoomFrom(f.pan, f.pan.k, e.clientX, e.clientY);
+    }
+  }, true);
+  const zEnd = (e) => {
+    const had = zp.delete(e.pointerId);
+    if (zg && had) {
+      e.stopImmediatePropagation();
+      if (zp.size === 1) { const [a] = [...zp.values()]; zg = { d: 20, k: vz.k, x: vz.x, y: vz.y, cx: a.x, cy: a.y }; }
+      else if (!zp.size) { zg = null; zoomSharp(); }
+      return;
+    }
+    const f = freeTap; if (!f || f.id !== e.pointerId) return;
+    freeTap = null;
+    if (f.pan) { e.stopImmediatePropagation(); return; }
+    if (e.type === "pointercancel" || f.full) return;
+    if (vz.k > 1) {   // увеличено: двойное касание — во весь экран, одно — пуск/пауза (чуть позже, чтобы отличить)
+      const now = performance.now();
+      if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) { clearTimeout(tapT); lastTap = null; zoomReset(); return; }
+      lastTap = { t: now, x: e.clientX, y: e.clientY }; clearTimeout(tapT); tapT = setTimeout(() => { lastTap = null; toggle(); }, 320);
+    } else toggle();
+  };
+  view.addEventListener("pointerup", zEnd, true); view.addEventListener("pointercancel", zEnd, true);
+  view.addEventListener("wheel", (e) => {
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomAt(vz.k * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 16 : 1), -100, 100) * 0.006), e.clientX, e.clientY); }
+    else if (vz.k > 1) { e.preventDefault(); zoomFrom({ k: vz.k, x: vz.x, y: vz.y, cx: 0, cy: 0 }, vz.k, -e.deltaX, -e.deltaY); }
+  }, { passive: false });
+  // трекпад Safari (Mac, iPad с клавиатурой): щипок приходит жестом; пальцы по экрану — касаниями (выше), жест тогда не считаем
+  view.addEventListener("touchstart", (e) => { touchN = e.touches.length; }, { passive: true });
+  for (const ev of ["touchend", "touchcancel"]) view.addEventListener(ev, (e) => { touchN = e.touches.length; }, { passive: true });
+  let gz = null;
+  view.addEventListener("gesturestart", (e) => { e.preventDefault(); gz = touchN ? null : { k: vz.k, x: vz.x, y: vz.y, cx: e.clientX, cy: e.clientY }; }, { passive: false });
+  view.addEventListener("gesturechange", (e) => { e.preventDefault(); if (gz) zoomFrom(gz, gz.k * e.scale, gz.cx, gz.cy); }, { passive: false });
+  view.addEventListener("gestureend", (e) => { e.preventDefault(); if (gz) { gz = null; zoomSharp(); } }, { passive: false });
 
   // ——— выделение рамкой (мышь: компьютер, iPad с мышью или трекпадом). Протянуть по пустому месту дорожки — выделяется всё,
   // чего коснулась рамка: клипы, наложения, титры, звуки, эффекты, облака, субтитры. Shift/⌘ + щелчок — добавить или убрать
@@ -4233,5 +4327,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { get blend() { return lastBlend; }, addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { get blend() { return lastBlend; }, addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, get vz() { return vz; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }
