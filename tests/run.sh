@@ -36,5 +36,6 @@ NODE_PATH=$(npm root -g) node tests/uploadresume.mjs || r=1   # загрузка
 NODE_PATH=$(npm root -g) node tests/restore.mjs || r=1   # клип без файла — «Восстановить»; одно 4K-видео в памяти
 NODE_PATH=$(npm root -g) node tests/fpstest.mjs || r=1   # частота превью, обновление старых копий, смешивание кадров при замедлении
 NODE_PATH=$(npm root -g) node tests/qatest.mjs || r=1   # исправления общей проверки (docs/QA-PLAN.md)
+NODE_PATH=$(npm root -g) node tests/luttest.mjs || r=1   # LUT надёжно: с устройства, «Сила», перезапуск, битый кэш, без MEGA, диагностика (предел 4096)
 NODE_PATH=$(npm root -g) node tests/zoomtest.mjs || r=1   # увеличение превью пальцами, мышью; объект — по-прежнему
 exit $r

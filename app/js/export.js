@@ -3,7 +3,7 @@ import { h, icon, sheet, toast, fmtTime, fmtSize, fill, hooks } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { cloud, PATHS } from "./cloud.js";
 import { github, waitRun } from "./github.js";
-import { isUploaded, busyOf, motions, motionOf, tracks, trackOf } from "./media.js";
+import { isUploaded, busyOf, motions, motionOf, tracks, trackOf, lutPaths, lutUploadsLeft, resumeLutUploads } from "./media.js";
 import { stabCorr, stabForJob, trackMotion, stabOpt } from "./stab.mjs";
 import { interpFor, autoInterp, mediaFps } from "./retime.mjs";
 // откуда стабилизация: след выбранной точки или движение камеры (как в editor.js stabSrc)
@@ -125,6 +125,9 @@ export function openExport(P, out, opt = {}) {   // opt.restore — окно «�
           throw need(`Клип «${P.media[k]?.name || "без имени"}» без файла: оригинала нет ни в MEGA, ни на устройстве. Нажмите «Восстановить» и выберите тот же файл.`, "restore");
         }
       }
+      { const left = new Set(lutUploadsLeft()); if (lutPaths(P).some((p) => left.has(p))) {   // LUT с устройства ещё не в MEGA — догрузить (он маленький)
+        await Promise.race([resumeLutUploads(), new Promise((r) => setTimeout(r, 60e3))]);
+        const l2 = new Set(lutUploadsLeft()); if (lutPaths(P).some((p) => l2.has(p))) throw new Error("LUT с устройства ещё не загрузился в MEGA (нужен сборщику). Проверьте сеть и попробуйте снова."); } }
       for (const c of P.clips) if (c.stab && c.stab !== "off") await (c.track ? trackOf(c.track.req) : motionOf(c.media, P.media[c.media]?.name)).catch(() => null);   // стабилизация
       const req = "e" + uid(), job = { ...buildJob(P, out, req), deliver };
       await cloud.putText(PATHS.jobs, req + ".json", JSON.stringify(job));

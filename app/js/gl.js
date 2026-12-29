@@ -260,6 +260,9 @@ export function createRenderer(canvas) {
     // для 4K это самое дорогое место превью
     // mix — наплыв: { video, sw, sh, fr, frame, w } второго клипа, w — доля второго (0…1)
     canvas, lutFail,
+    // заранее в видеокарту (при открытии проекта), чтобы первый кадр с LUT не ждал; свой блок текстур — не мешает кадру
+    warmLut(key, L) { gl.activeTexture(gl.TEXTURE7); const t = lutTex(key, L); gl.activeTexture(gl.TEXTURE0); return !!t; },
+    lutLimit: () => gl.getParameter(gl.MAX_TEXTURE_SIZE),
     // pfx — эффекты по точкам кадра в этот момент (effects.mjs pfxAt): [{ k, a, d?, bands? }]
     // blend — замедление в превью: мс между кадрами исходника при этой скорости; новый кадр плавно проявляется поверх
     // прошлого за это время (как «смешивание кадров» в Resolve), без рывков на 0,25×. 0 — выкл.

@@ -195,7 +195,7 @@ export async function ensure(m) {
 
 // Продолжить загрузки оригиналов и подготовки, начатые до перезапуска приложения.
 export async function resumePending() {
-  resumeUploads().catch(() => {});
+  resumeUploads().catch(() => {}); resumeLutUploads();
   const p = settings.get("prep") || {};
   if (!Object.keys(p).length || !cloud.signedIn() || !github.has()) return;
   const lib = await library().catch(() => []);
@@ -279,7 +279,7 @@ export async function resumeUploads() {
   }
 }
 if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { resumeUploads().catch(() => {}); wake(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { resumeUploads().catch(() => {}); resumeLutUploads(); wake(); } });
   addEventListener("online", () => resumeUploads().catch(() => {}));
 }
 
@@ -640,7 +640,7 @@ export async function addBuiltinAudio(f) {
 export async function packCubes() {
   return (await cloud.find(PATHS.pack, /\.cube$/i)).map((f) => ({ name: f.name, path: f.path })).sort((a, b) => (a.path + a.name).localeCompare(b.path + b.name, "ru"));
 }
-// разбор — в Worker (cubework.mjs), разобранный хранится на устройстве ("lut:<путь>" → {n, d, lo, hi}): повторно — без скачивания и разбора
+// разбор — в Worker (cubework.mjs); хранение — ниже (ensureCube)
 let cubeW = null, cubeN = 0; const cubeCb = new Map(), cubeLoad = new Map();
 async function parseCubeOff(blob) {
   const buf = await blob.arrayBuffer();
@@ -656,28 +656,90 @@ async function parseCubeOff(blob) {
   } catch (e) { if (e.parse) throw e; }
   const { parseCube } = await import("./cube.mjs"); return parseCube(await blob.text());   // Worker не запустился — здесь
 }
+// Хранение LUT на устройстве (одно): ключ — содержимое (sha-256 файла .cube), путь в MEGA → sha — "lutmap:<путь>";
+// исходник — "lutsrc:<sha>" (Blob), разобранный — "lut:<sha>" ({n, d, lo, hi, tex, pv, tv}). Битый/старый/неполный разбор
+// удаляется и делается заново из исходника на устройстве, нет исходника — из MEGA. Ход и ошибки — lutInfo (диагностика).
+export const lutInfo = new Map();   // путь → { where: "память"|"устройство"|"MEGA", size, err, sha, up }
+const lutNote = (path, o) => lutInfo.set(path, { ...(lutInfo.get(path) || {}), ...o });
+export const lutSha = (v) => (typeof v === "string" ? v : v && typeof v.sha === "string" ? v.sha : null);   // "lutmap:<путь>" → { sha, name }
+const sha256 = async (blob) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))].map((x) => x.toString(16).padStart(2, "0")).join("");
+function lutOk(L, CUBE_V, LUT_TEX_V, G) {
+  if (!L || typeof L !== "object" || L.pv !== CUBE_V || !(L.n >= 2 && L.n <= 129) || !L.d || L.d.length !== L.n ** 3 * 3) return false;
+  if (!Array.isArray(L.lo) || !Array.isArray(L.hi) || L.lo.length !== 3 || L.hi.length !== 3) return false;
+  if (L.tex && (L.tv !== LUT_TEX_V || L.tex.length !== G.W * G.H * 4)) { delete L.tex; delete L.tv; }   // байты текстуры старой раскладки — пересоберёт превью
+  return true;
+}
+async function lutFromSrc(blob, sha) {
+  const L = await parseCubeOff(blob);
+  await db.put("blobs", L, "lut:" + sha).catch(() => {});
+  return L;
+}
 export function ensureCube(path) {
   if (cubeLoad.has(path)) return cubeLoad.get(path);
   const run = (async () => {
-    const { cubes, CUBE_V } = await import("./cube.mjs");
+    const { cubes, CUBE_V, LUT_TEX_V, lutGrid } = await import("./cube.mjs");
     if (cubes.has(path)) return cubes.get(path);
-    let v = await db.get("blobs", "lut:" + path).catch(() => null), L = v && v.d && v.n && v.pv === CUBE_V ? v : null;   // старый разбор — заново
-    if (!L) {
-      if (!(v instanceof Blob)) { const i = path.lastIndexOf("/"); v = await cloud.download(path.slice(0, i), path.slice(i + 1)); }
-      L = await parseCubeOff(v);
-      db.put("blobs", L, "lut:" + path).catch(() => {});
+    let sha = lutSha(await db.get("blobs", "lutmap:" + path).catch(() => null)), L = null, where = "устройство";
+    if (sha) {
+      L = await db.get("blobs", "lut:" + sha).catch(() => null);
+      if (L && !lutOk(L, CUBE_V, LUT_TEX_V, lutGrid(L.n))) { L = null; await db.del("blobs", "lut:" + sha).catch(() => {}); }   // испорчен/старый — заново
+      if (!L) { const src = await db.get("blobs", "lutsrc:" + sha).catch(() => null);
+        if (src instanceof Blob && src.size) { try { L = await lutFromSrc(src, sha); } catch (e) { await db.del("blobs", "lutsrc:" + sha).catch(() => {}); } } }
     }
-    cubes.set(path, L); return L;
+    if (!L) {   // старое хранение по пути ("lut:<путь>": Blob или разобранный) — переносим; иначе — из MEGA
+      const old = await db.get("blobs", "lut:" + path).catch(() => null);
+      let src = old instanceof Blob && old.size ? old : null;
+      if (!src) { where = "MEGA"; const i = path.lastIndexOf("/"); src = await cloud.download(path.slice(0, i), path.slice(i + 1)); }
+      sha = await sha256(src);
+      L = await lutFromSrc(src, sha);
+      await db.put("blobs", src, "lutsrc:" + sha).catch(() => {}); await db.put("blobs", { sha, name: path.split("/").pop() }, "lutmap:" + path).catch(() => {});
+      if (old) db.del("blobs", "lut:" + path).catch(() => {});
+    }
+    cubes.set(path, L); lutNote(path, { where, sha, size: L.d.length * 4 + (L.tex?.length || 0), err: null }); return L;
   })();
-  cubeLoad.set(path, run); run.catch(() => {}).finally(() => cubeLoad.delete(path));
+  cubeLoad.set(path, run); run.catch((e) => lutNote(path, { err: e.message || String(e) })).finally(() => cubeLoad.delete(path));
   return run;
 }
+// все LUT проекта — сразу в память (и в видеокарту — editor), чтобы кадр после открытия был сразу с ними
+export function lutPaths(P) {
+  const out = new Set(), add = (g) => { const L = g && (Array.isArray(g.luts) ? g.luts : g.lut ? [g.lut] : []); for (const l of L || []) if (l && l.path) out.add(l.path); };
+  add(P.grade); for (const c of P.clips || []) add(c.grade);
+  return [...out];
+}
+// LUT с устройства: сразу на устройстве (исходник + разбор) и в проекте; копия в MEGA (сборщику) — в фоне, с повтором после перезапуска
+const LUT_UP = "lutUploads";   // [{ path, sha, name }] — ещё не в MEGA
 export async function addCubeFromDevice(file) {
-  if (!cloud.signedIn()) throw new Error("Сначала войдите в MEGA в «Настройках»: LUT нужен сборщику");
   const { cubes } = await import("./cube.mjs");
-  const L = await parseCubeOff(file);
-  const name = (await nameKey(file.name + ":" + file.size)) + ".cube", path = PATHS.media + "/" + name;
-  await db.put("blobs", L, "lut:" + path); cubes.set(path, L);
-  await cloud.upload(PATHS.media, name, file);
+  const L = await parseCubeOff(file);   // не .cube / не 3D — ошибка сразу, ничего не сохраняем
+  const sha = await sha256(file), name = "lut-" + sha.slice(0, 16) + ".cube", path = PATHS.media + "/" + name;
+  await db.put("blobs", new Blob([await file.arrayBuffer()]), "lutsrc:" + sha); await db.put("blobs", L, "lut:" + sha); await db.put("blobs", { sha, name: file.name }, "lutmap:" + path);
+  cubes.set(path, L); lutNote(path, { where: "устройство", sha, size: L.d.length * 4 + (L.tex?.length || 0), err: null, up: "ждёт MEGA" });
+  const q = (settings.get(LUT_UP) || []).filter((x) => x.path !== path); q.push({ path, sha, name }); settings.set(LUT_UP, q);
+  resumeLutUploads();
   return path;
+}
+let lutUping = null;
+export function resumeLutUploads() {
+  if (lutUping) return lutUping;
+  lutUping = (async () => {
+    for (const it of [...(settings.get(LUT_UP) || [])]) {
+      if (!cloud.signedIn()) break;
+      try {
+        const src = await db.get("blobs", "lutsrc:" + it.sha);
+        if (!(src instanceof Blob)) throw new Error("нет исходника на устройстве");
+        const there = ((await cloud.list(PATHS.media).catch(() => [])) || []).some((x) => x.name === it.name && x.size === src.size);
+        if (!there) { lutNote(it.path, { up: "загружается в MEGA" }); await cloud.upload(PATHS.media, it.name, src); }
+        settings.set(LUT_UP, (settings.get(LUT_UP) || []).filter((x) => x.path !== it.path)); lutNote(it.path, { up: null });
+      } catch (e) { lutNote(it.path, { up: "MEGA: " + (e.message || e) + " — повторю" }); }
+    }
+  })().finally(() => { lutUping = null; if ((settings.get(LUT_UP) || []).length) setTimeout(resumeLutUploads, 60e3); });
+  return lutUping;
+}
+export const lutUploadsLeft = () => (settings.get(LUT_UP) || []).map((x) => x.path);
+// «Очистить кэш LUT»: разобранные и сопоставления (исходники ещё не загруженных в MEGA — остаются)
+export async function clearLutCache() {
+  const { cubes } = await import("./cube.mjs"), keep = new Set((settings.get(LUT_UP) || []).map((x) => x.sha));
+  for (const k of await db.keys("blobs")) { const s = String(k);
+    if (s.startsWith("lut:") || (s.startsWith("lutmap:") && !keep.has(lutSha(await db.get("blobs", k).catch(() => null)))) || (s.startsWith("lutsrc:") && !keep.has(s.slice(7)))) await db.del("blobs", k).catch(() => {}); }
+  cubes.clear(); lutInfo.clear();
 }

@@ -2,7 +2,7 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp, hooks } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, copyFps, upgradeOld, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice } from "./media.js";
+import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, copyFps, upgradeOld, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice, lutPaths, lutInfo } from "./media.js";
 import { CHROMA_DEFAULT, drawOverlays, ovAt, ovPose, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt, masksAt } from "./subs.mjs";
 import { useFont, packFonts, fontReady } from "./fonts.js";
@@ -639,7 +639,11 @@ export async function openEditor(P, onExit) {
 
   // гистограмма (как «Гистограмма» в Resolve): R, G, B по кадру превью — видно пересвет справа и провалы слева
   const histo = h("canvas.histo", { width: 256, height: 72, "aria-label": "Гистограмма" }), hsmall = document.createElement("canvas");
-  let histT = 0;
+  let histT = 0, histTO = 0, slideT = 0, drawReq = 0;
+  function histSoon() { const n = performance.now(); clearTimeout(histTO);
+    if (n - slideT > 300 && n - histT > 250) { histT = n; updHisto(); }
+    else histTO = setTimeout(() => { if (histo.isConnected) { histT = performance.now(); updHisto(); } }, Math.max(320 - (n - slideT), 260)); }
+  const drawRaf = () => { slideT = performance.now(); if (!drawReq) drawReq = requestAnimationFrame(() => { drawReq = 0; draw(); }); };   // ползунок: одна перерисовка на кадр экрана
   function updHisto() {
     const W0 = 120, H0 = Math.max(2, Math.round(W0 * canvas.height / Math.max(1, canvas.width)));
     hsmall.width = W0; hsmall.height = H0; const sg = hsmall.getContext("2d", { willReadFrequently: true });
@@ -689,7 +693,8 @@ export async function openEditor(P, onExit) {
     }
     else R.draw(null);
     if ((R.lutFail?.size || 0) !== lutFails) { lutFails = R.lutFail.size; if (lutFails) toast("LUT не применён: " + [...R.lutFail.values()][0], 6000); lutRe(); }   // видеокарта отказала — сказать, не молчать
-    if (panel === "color" && histo.isConnected) { const n = performance.now(); if (!playing || n - histT > 250) { histT = n; updHisto(); } }
+    // гистограмма читает кадр с видеокарты (дорого на iPad): пока тянут ползунок — нет, через 0,3 с после; не чаще 4 раз/с
+    if (panel === "color" && histo.isConnected) histSoon();
     const a1 = q();
     const c2 = over.getContext("2d");
     c2.clearRect(0, 0, over.width, over.height);
@@ -2642,7 +2647,7 @@ export async function openEditor(P, onExit) {
     } }, show(get()));
     inp = h("input", { type: "range", min, max, step, value: get(), "aria-label": label,
       onpointerdown: begin, onkeydown: begin,
-      oninput: () => { set(+inp.value); val.textContent = show(+inp.value); rs.hidden = Math.abs(+inp.value - def) < 1e-9; draw(); save(); } });
+      oninput: () => { set(+inp.value); val.textContent = show(+inp.value); rs.hidden = Math.abs(+inp.value - def) < 1e-9; drawRaf(); save(); } });
     inp.addEventListener("wheel", (e) => {   // колесо или трекпад над ползунком — шаг за шагом
       if (Math.abs(e.deltaY) < 1 && Math.abs(e.deltaX) < 1) return;
       e.preventDefault(); begin(); apply(+inp.value + (e.deltaY < 0 || e.deltaX > 0 ? 1 : -1) * +step, false);
@@ -2810,7 +2815,7 @@ export async function openEditor(P, onExit) {
           onpointerdown: (e) => { e.preventDefault(); gradeCompare = true; draw(); }, onpointerup: () => { gradeCompare = false; draw(); }, onpointerleave: () => { if (gradeCompare) { gradeCompare = false; draw(); } } }, "◐ Держите — до / отпустите — после"),
         h("div.sliders", {}, body), h("p.hint", {}, own ? (cc.grade ? "У этого клипа свой цвет; остальные — по цвету ролика. «Сбросить» вернёт ему цвет ролика." : "Сейчас клип в цвете ролика. Любая правка здесь даст ему свой цвет.")
           : "Цвет всего ролика. У клипов со своим цветом (значок ◐ на дорожке) — их цвет. Нажмите на число, чтобы вернуть ноль."));
-      requestAnimationFrame(() => { if (histo.isConnected) updHisto(); });
+      requestAnimationFrame(() => { if (histo.isConnected) histSoon(); });
     } else if (panel === "subs") {
       if (!P.subs) {
         return side.replaceChildren(head("Субтитры"),
@@ -3232,7 +3237,7 @@ export async function openEditor(P, onExit) {
   let lutList = null;
   function lutUI(g, cur) {
     const stack = () => lutsOf(cur()).map((l) => ({ ...l }));
-    const put = (arr) => { if (cur().lut) g.lut = undefined; g.luts = arr.length ? arr : undefined; draw(); };   // g — Proxy: без delete
+    const put = (arr, quiet) => { if (cur().lut) g.lut = undefined; g.luts = arr.length ? arr : undefined; if (!quiet) draw(); };   // g — Proxy: без delete
     const set = (arr) => { begin(); put(arr); renderPanel(); save(); };
     const S0 = stack(), out = []; needCube({ luts: S0 });   // состояние строки — не ждать перерисовки кадра
     const add = (l) => { const a = stack(); if (a.length >= LUT_MAX) return toast(`Не больше ${LUT_MAX} LUT — уберите один`, 3000); set([...a, l]); };
@@ -3242,11 +3247,14 @@ export async function openEditor(P, onExit) {
       const card = h("div.lut-card" + (L.off ? ".off" : ""), { "data-lut-i": i },
         h("div.lut-row", {}, handle, h("b.lut-n", {}, `${i + 1}. ` + (L.name || L.path.split("/").pop().replace(/\.cube$/i, ""))),
           ((st) => h("span.lut-st" + (st.err ? ".err" : st.ok ? ".ok" : ""), { "data-lut-st": st.err ? "err" : st.ok ? "ok" : "loading", title: st.err || "" }, L.off ? "выкл" : st.err ? "⚠ ошибка" : st.ok ? "✓ применён" : "загружается…"))(lutState(L.path)),
-          h("button.chip" + (L.off ? "" : ".on"), { "data-lut-on": i, title: "Включить / выключить", onclick: () => { const a = stack(); a[i].off = !a[i].off || undefined; set(a); } }, L.off ? "Выкл" : "Вкл"),
+          h("button.chip" + (L.off ? "" : ".on"), { "data-lut-on": i, title: "Включить / выключить", onclick: (e) => {   // мгновенно: только кадр и эта кнопка, панель не перестраивается
+            const a = stack(); a[i].off = !a[i].off || undefined; begin(); put(a); save(); const b = e.currentTarget, off = !!a[i].off;
+            b.classList.toggle("on", !off); b.textContent = off ? "Выкл" : "Вкл"; card.classList.toggle("off", off);
+            const st = card.querySelector(".lut-st"), q = lutState(L.path); if (st) st.textContent = off ? "выкл" : q.err ? "⚠ ошибка" : q.ok ? "✓ применён" : "загружается…"; } }, L.off ? "Выкл" : "Вкл"),
           h("button.chip" + (L.pre ? ".on" : ""), { "data-lut-pre": i, title: "До основной коррекции (перевод из Log) или после кривых (вид)", onclick: () => { const a = stack(); a[i].pre = !a[i].pre || undefined; set(a); } }, L.pre ? "До коррекции" : "После"),
           h("button.icon-btn", { "data-lut-del": i, "aria-label": "Убрать", onclick: () => { const a = stack(); a.splice(i, 1); set(a); } }, "×")),
         lutState(L.path).err ? h("p.hint.lut-err", {}, "⚠ " + lutState(L.path).err + ". ", h("button.link", { "data-lut-retry": i, onclick: () => { cubeErr.delete(L.path); R.lutFail?.delete(L.path); draw(); renderPanel(); } }, "Повторить")) : null,
-        slider("Сила", () => lutsOf(cur())[i]?.k ?? 1, (v) => { const a = stack(); if (a[i]) { a[i].k = v; put(a); } }, { min: 0, max: 1, def: 1, show: (v) => Math.round(v * 100) + " %" }));
+        slider("Сила", () => lutsOf(cur())[i]?.k ?? 1, (v) => { const a = stack(); if (a[i]) { a[i].k = v; put(a, true); } }, { min: 0, max: 1, def: 1, show: (v) => Math.round(v * 100) + " %" }));
       // перетаскивание за ≡: карточка едет между соседями, на отпускании — новый порядок
       handle.addEventListener("pointerdown", (e) => {
         e.preventDefault(); card.classList.add("drag");
@@ -4375,6 +4383,8 @@ export async function openEditor(P, onExit) {
   // для автопроверок
   for (const c of P.clips) if (c.stab) motionOf(c.media, P.media[c.media]?.name).then(() => alive && draw()).catch(() => {});   // стабилизация после перезапуска
   for (const c of P.clips) if (c.track) trackOf(c.track.req).then(() => alive && draw()).catch(() => {});
+  // все LUT проекта (у ролика и у клипов) — сразу в память и в видеокарту: кадр сразу с ними, «Сила» — без ожидания
+  for (const p of lutPaths(P)) ensureCube(p).then((L) => { R.warmLut?.(p, L); draw(); lutRe(); }).catch((e) => { cubeErr.set(p, e.message || String(e)); lutRe(); });
   resumeJobs((k) => P.media[k]?.name).catch(() => {});   // задачи, начатые до перезапуска, продолжают ждать
   // фоновая задача закончилась (даже если панель закрыта или открыта другая) — сообщить и обновить
   const onJob = (e) => {

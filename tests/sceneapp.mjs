@@ -8,7 +8,7 @@ export async function openApp(br, viewport, scale, opt = {}) {
   const ctx = await br.newContext({ viewport, deviceScaleFactor: scale, hasTouch: opt.touch ?? true, locale: "ru-RU" });
   const page = await ctx.newPage(), errors = [];
   page.on("pageerror", (e) => errors.push(e.message + (process.env.DBG ? " @ " + (e.stack || "").split("\n").slice(1, 3).join(" ") : "")));
-  await page.addInitScript(fake);
+  await page.addInitScript(fake); if (opt.init) await page.addInitScript(opt.init);
   await page.goto("http://127.0.0.1:8765/app/");
   await page.waitForSelector(".home");
   await page.click(".setup");

@@ -641,3 +641,5 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
   .lut-row .chip:first-of-type { margin-left: 26px; }
   .lut-row .icon-btn { margin-left: auto; }
 }
+.lut-diag .diag-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line, #333); }
+.lut-diag .diag-row small { word-break: break-all; }

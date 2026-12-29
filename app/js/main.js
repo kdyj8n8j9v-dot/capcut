@@ -1,12 +1,12 @@
 // Главный экран (проекты) и «Настройки».
 import { startVersion, verText, freshVer, check, update, boot } from "./version.js";
-import { h, icon, sheet, toast, ask, askText, fmtTime, hooks } from "./ui.js";
+import { h, icon, sheet, toast, ask, askText, fmtTime, fmtSize, hooks } from "./ui.js";
 import { db, settings, uid } from "./store.js";
 import { cloud } from "./cloud.js";
 import { github, REPO } from "./github.js";
 import { openEditor } from "./editor.js";
 import { clipStarts } from "./speed.mjs";
-import { resumePending, resumeJobs, onMedia, uploadsState } from "./media.js";
+import { resumePending, resumeJobs, onMedia, uploadsState, lutInfo, clearLutCache, lutUploadsLeft, lutSha } from "./media.js";
 import { pullProjects, removeProject } from "./sync.js";
 
 const root = document.getElementById("app");
@@ -97,12 +97,40 @@ function openSettings(onclose = home) {
             h("i", {}, settings.get(k) ? icon("check", 14) : null), h("span", {}, label, h("small.muted", {}, " " + hint))))),
       h("section", {}, h("h3", {}, icon("device", 20), "Приложение на экране «Домой»"),
         h("p.muted", {}, "В Safari нажмите «Поделиться» → «На экран Домой». Приложение будет открываться как обычная программа.")),
+      h("section", {}, h("h3", {}, icon("color", 20), "LUT"), h("button.btn.wide", { "data-lut-diag": "1", onclick: () => lutDiag() }, "Диагностика LUT")),
       h("section", {}, h("h3", {}, icon("check", 20), "Версия"),
         h("p.muted", { "data-ver": "1" }, "Сейчас: " + verText() + (freshVer() ? " · есть новая: " + verText(freshVer()) : "")),
         h("button.btn.wide", { onclick: async () => { await check(); if (freshVer()) update(); else toast(boot ? "Это последняя версия" : "Своя сборка — проверять нечего"); } }, freshVer() ? "Обновить сейчас" : "Проверить обновление")),
       h("p.muted.small", {}, "Пароль не сохраняется. Ключ входа MEGA и токен хранятся только на этом устройстве и никуда, кроме MEGA и GitHub, не отправляются."));
   };
   render();
+}
+
+// «Диагностика LUT»: предел видеокарты, раскладка, каждый LUT на устройстве — где, размер, состояние, ошибка; «Очистить кэш LUT»
+async function lutDiag() {
+  const body = h("div.lut-diag"), s = sheet("Диагностика LUT", body);
+  const render = async () => {
+    const { cubes, lutGrid, CUBE_V, LUT_TEX_V } = await import("./cube.mjs");
+    let mx = 0; try { const c = document.createElement("canvas").getContext("webgl2") || document.createElement("canvas").getContext("webgl"); mx = c ? c.getParameter(c.MAX_TEXTURE_SIZE) : 0; } catch {}
+    const G = lutGrid(65), keys = (await db.keys("blobs")).map(String), maps = keys.filter((k) => k.startsWith("lutmap:")), left = new Set(lutUploadsLeft());
+    const paths = [...new Set([...maps.map((k) => k.slice(7)), ...lutInfo.keys(), ...cubes.keys()])];
+    const rows = await Promise.all(paths.map(async (p) => {
+      const m = await db.get("blobs", "lutmap:" + p).catch(() => null), sha = lutSha(m), i = lutInfo.get(p) || {}, L = cubes.get(p);
+      const onDev = sha && keys.includes("lut:" + sha), src = sha && keys.includes("lutsrc:" + sha);
+      const where = L ? "в памяти" : onDev ? "на устройстве" : src ? "исходник на устройстве" : "в MEGA";
+      const st = i.err ? "⚠ " + i.err : L ? (L.n ? `✓ ${L.n}³` : "✓") : "не открыт";
+      return h("div.diag-row", { "data-diag": p }, h("b", {}, (m && m.name) || p.split("/").pop()), h("small.muted", {}, p),
+        h("span", {}, `${where} · ${L ? fmtSize(L.d.length * 4 + (L.tex?.length || 0)) : i.size ? fmtSize(i.size) : "—"} · ${st}` + (left.has(p) ? " · ещё не в MEGA" : "") + (i.up ? " · " + i.up : "")));
+    }));
+    body.replaceChildren(
+      h("p", {}, `Предел текстуры видеокарты: ${mx || "нет WebGL"} · LUT 65³ — плитка ${G.cols}×${G.rows}, ${G.W}×${G.H}` + (mx && (G.W > mx || G.H > mx) ? " — НЕ помещается" : " — помещается")),
+      h("p.muted.small", {}, `Версии: разбор ${CUBE_V}, раскладка ${LUT_TEX_V} · ${navigator.userAgent.match(/(iPad|iPhone|Mac OS X|Windows|Android|Linux)[^;)]*/)?.[0] || ""}`),
+      ...(rows.length ? rows : [h("p.muted", {}, "На устройстве LUT нет.")]),
+      h("button.btn.wide", { "data-lut-clear": "1", onclick: async () => { await clearLutCache(); toast("Кэш LUT очищен — LUT возьмутся заново при открытии проекта"); render(); } }, "Очистить кэш LUT"),
+      h("p.muted.small", {}, "Если LUT не применяется — сделайте снимок экрана этого окна и пришлите."));
+  };
+  render();
+  return s;
 }
 
 // Значок загрузки с устройства (на любом экране): сколько загружено; касание — как это устроено и что делать
