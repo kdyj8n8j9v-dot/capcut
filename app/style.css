@@ -629,3 +629,15 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
 .lut-err { color: var(--danger); }
 .upd { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 90; display: flex; align-items: center; gap: 10px;
   background: var(--panel, #222); border: 1px solid var(--line, #444); border-radius: 12px; padding: 8px 8px 8px 14px; box-shadow: 0 6px 24px #0008; font-size: 14px; white-space: nowrap; }
+/* «Цвет» на iPhone: вкладки сверху (не уезжают за край), гистограмма и «до/после» — ниже, компактно */
+@media (max-width: 600px) {
+  .histo-box canvas.histo { height: 44px; }
+  .histo-box small { display: none; }
+  .cmp-hold { padding: 6px 10px; min-height: 34px; font-size: 13px; }
+}
+@media (max-width: 600px) {   /* iPhone: имя LUT и состояние — первой строкой, кнопки — второй */
+  .lut-row { flex-wrap: wrap; row-gap: 4px; }
+  .lut-row .lut-n { flex: 1 1 calc(100% - 120px); }
+  .lut-row .chip:first-of-type { margin-left: 26px; }
+  .lut-row .icon-btn { margin-left: auto; }
+}

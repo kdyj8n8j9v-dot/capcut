@@ -2803,11 +2803,11 @@ export async function openEditor(P, onExit) {
       }
       // «Сбросить»: у ролика — без цвета; у клипа — снова как у ролика
       side.replaceChildren(head(own ? "Цвет · этот клип" : "Цвет", () => { begin(); if (own) { delete cc.grade; delete cc.look; layout(); } else { P.grade = {}; delete P.look; } renderPanel(); draw(); save(); }),
+        h("div.seg.scroll.ctabs", {}, tabs.map((n, i) => h("button" + (i === colorTab ? ".on" : ""), { onclick: () => { colorTab = i; renderPanel(); } }, n))),
         ...(scope ? [scope] : []),
         h("div.histo-box", {}, histo, h("small.muted", {}, "Тени · Середина · Света — красная черта у края: обрезано")),
         h("button.btn.wide.cmp-hold", { "data-grade-compare": "1", title: "Держите — видно без цвета; отпустите — с цветом (\\)",
           onpointerdown: (e) => { e.preventDefault(); gradeCompare = true; draw(); }, onpointerup: () => { gradeCompare = false; draw(); }, onpointerleave: () => { if (gradeCompare) { gradeCompare = false; draw(); } } }, "◐ Держите — до / отпустите — после"),
-        h("div.seg.scroll", {}, tabs.map((n, i) => h("button" + (i === colorTab ? ".on" : ""), { onclick: () => { colorTab = i; renderPanel(); } }, n))),
         h("div.sliders", {}, body), h("p.hint", {}, own ? (cc.grade ? "У этого клипа свой цвет; остальные — по цвету ролика. «Сбросить» вернёт ему цвет ролика." : "Сейчас клип в цвете ролика. Любая правка здесь даст ему свой цвет.")
           : "Цвет всего ролика. У клипов со своим цветом (значок ◐ на дорожке) — их цвет. Нажмите на число, чтобы вернуть ноль."));
       requestAnimationFrame(() => { if (histo.isConnected) updHisto(); });
