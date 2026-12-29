@@ -96,5 +96,20 @@ const br = await browser();
   ok(!errors.length, "без ошибок" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 }
+{ // версия: в «Настройках», новая — плашка «Обновить» (сохранить → перезагрузить), ленивые модули — сразу той же версии
+  const ctx = await br.newContext({ viewport: { width: 1180, height: 820 }, locale: "ru-RU" }), page = await ctx.newPage();
+  let sha = "aaaaaaa1111"; await page.route("**/version.json*", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ sha, date: "2026-12-29T10:00:00Z" }) }));
+  await page.goto("http://127.0.0.1:8765/app/"); await page.waitForSelector(".home"); await page.waitForTimeout(3600);
+  const lazy = await page.evaluate(() => performance.getEntriesByType("resource").some((e) => /cube\.mjs/.test(e.name)));
+  await page.click('.home-head [aria-label="Настройки"]');
+  const vt = await page.locator("[data-ver]").textContent().catch(() => "");
+  ok(/aaaaaaa/.test(vt) && lazy, `версия в «Настройках» (${vt.trim()}), модули по ходу работы — загружены сразу`);
+  sha = "bbbbbbb2222"; await page.evaluate(() => import("/app/js/version.js").then((m) => m.check()));
+  const bar = await page.locator(".upd [data-upd]").isVisible().catch(() => false);
+  let reloaded = false; page.once("load", () => (reloaded = true));
+  if (bar) { await page.click(".upd [data-upd]"); await page.waitForTimeout(1500); }
+  ok(bar && reloaded, "новая версия — «Есть новая версия · Обновить», касание перезагружает");
+  await ctx.close();
+}
 await br.close();
 process.exit(failed ? 1 : 0);

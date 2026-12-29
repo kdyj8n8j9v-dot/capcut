@@ -98,6 +98,9 @@ export async function openEditor(P, onExit) {
     saveT = setTimeout(() => { P.updated = Date.now(); P.duration = total(); db.put("projects", P).catch(() => {}); }, 300);
     dirty = true; clearTimeout(pushT); pushT = setTimeout(push, 4000);
   }
+  // перед обновлением приложения (version.js): проект — на устройство сразу и в MEGA, если есть несохранённое
+  hooks.flush = async () => { if (!alive) return; clearTimeout(saveT); P.updated = Date.now(); P.duration = total(); await db.put("projects", P).catch(() => {});
+    if (dirty) { clearTimeout(pushT); await Promise.race([push(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {}); } };
   // облако: проект уходит в MEGA через несколько секунд после правки; новые версии из чата «Монтаж» подтягиваются сами
   let dirty = false, pushT, pushing = false;
   async function push() {

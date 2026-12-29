@@ -12,6 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Версия (app/js/version.js сверяет её и предлагает «Обновить»)
+        run: echo "{\"sha\":\"${GITHUB_SHA}\",\"date\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > app/version.json && cat app/version.json
       - uses: actions/upload-pages-artifact@v3
         with: { path: app }
       - id: d

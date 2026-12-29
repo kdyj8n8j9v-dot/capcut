@@ -1,4 +1,5 @@
 // Главный экран (проекты) и «Настройки».
+import { startVersion, verText, freshVer, check, update, boot } from "./version.js";
 import { h, icon, sheet, toast, ask, askText, fmtTime, hooks } from "./ui.js";
 import { db, settings, uid } from "./store.js";
 import { cloud } from "./cloud.js";
@@ -96,6 +97,9 @@ function openSettings(onclose = home) {
             h("i", {}, settings.get(k) ? icon("check", 14) : null), h("span", {}, label, h("small.muted", {}, " " + hint))))),
       h("section", {}, h("h3", {}, icon("device", 20), "Приложение на экране «Домой»"),
         h("p.muted", {}, "В Safari нажмите «Поделиться» → «На экран Домой». Приложение будет открываться как обычная программа.")),
+      h("section", {}, h("h3", {}, icon("check", 20), "Версия"),
+        h("p.muted", { "data-ver": "1" }, "Сейчас: " + verText() + (freshVer() ? " · есть новая: " + verText(freshVer()) : "")),
+        h("button.btn.wide", { onclick: async () => { await check(); if (freshVer()) update(); else toast(boot ? "Это последняя версия" : "Своя сборка — проверять нечего"); } }, freshVer() ? "Обновить сейчас" : "Проверить обновление")),
       h("p.muted.small", {}, "Пароль не сохраняется. Ключ входа MEGA и токен хранятся только на этом устройстве и никуда, кроме MEGA и GitHub, не отправляются."));
   };
   render();
@@ -115,6 +119,7 @@ function uploadBadge() {
 
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
+startVersion();
 home();
 resumePending().catch(() => {});
 uploadBadge();
