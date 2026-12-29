@@ -171,7 +171,7 @@ await page.waitForTimeout(700); await page.screenshot({ path: "tests/shots/mouse
 // фигуры: стрелка с прорисовкой — наложение, видна на видео, уходит сборщику
 await page.keyboard.press("Escape").catch(() => {});
 await page.click(".sheet [aria-label=Закрыть]").catch(() => {});
-await page.click("nav.tools:not([hidden]) [data-tool=overlay]").catch(() => {});
+await page.click("nav.tools:not([hidden]) [data-tool=scene]").catch(() => {}); await page.click(".panel [data-sc-overlay]").catch(() => {});   // «Наложение» — внутри «Графики»
 await page.waitForSelector("[data-shape=arrow]", { timeout: 5000 }).catch(() => {});
 await page.click("[data-shape=arrow]").catch(() => {});
 await page.waitForTimeout(1200);

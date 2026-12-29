@@ -625,3 +625,5 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
 .ctx-menu button { display: flex; justify-content: space-between; gap: 16px; padding: 7px 10px; border-radius: 6px; text-align: left; font-size: 14px; }
 .ctx-menu button:hover { background: var(--accent); } .ctx-menu button.danger { color: var(--danger); } .ctx-menu button.danger:hover { color: #fff; background: var(--danger); }
 .ctx-menu kbd { color: var(--muted); font: inherit; font-size: 12px; } .ctx-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.lut-st { font-size: 12px; color: var(--muted); white-space: nowrap; } .lut-st.ok { color: var(--ok); } .lut-st.err { color: var(--danger); font-weight: 600; }
+.lut-err { color: var(--danger); }

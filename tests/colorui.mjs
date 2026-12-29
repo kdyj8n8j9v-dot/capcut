@@ -29,12 +29,15 @@ async function run(label, viewport) {
   await page.click('[data-tool="undo"]');
   ok(!(await ed(() => window.__ed.P.grade.wheels?.gain?.[1])), "отмена шайбы одним шагом");
   // LUT из «Для монтажа ПАК»: выбран — кадр теплее, в задании путь и сила
+  const px = () => ed(() => { const c = document.querySelector("canvas.gl, .stage canvas"); const d = document.createElement("canvas"); d.width = 32; d.height = 32; d.getContext("2d").drawImage(c, 0, 0, 32, 32); return [...d.getContext("2d").getImageData(0, 0, 32, 32).data].reduce((a, v) => a + v, 0); });
   await page.click(".panel .seg.scroll >> text=LUT"); await page.waitForSelector('.panel [data-lut="Тёплый.cube"]');
+  const p0 = await px();
   await page.click('.panel [data-lut="Тёплый.cube"]'); await page.waitForTimeout(500);
+  const pA = await px(), st = await page.locator('.panel [data-lut-st]').first().getAttribute("data-lut-st").catch(() => "");
+  ok(pA !== p0 && st === "ok", `ПЕРВЫЙ LUT меняет кадр и на строке «применён» (${p0} → ${pA}, ${st})`);
   const lj = await ed(async () => { const { cubes } = await import("/app/js/cube.mjs"); return { luts: window.__ed.job().grade.luts, loaded: cubes.has("Для монтажа ПАК/LUT/Тёплый.cube") }; });
   ok(lj.luts?.length === 1 && lj.luts[0].path === "Для монтажа ПАК/LUT/Тёплый.cube" && lj.luts[0].k === 1 && lj.loaded, "LUT .cube из ПАК: в задании стопка из одного, превью его загрузило");
   // стопка (M24): второй, «До коррекции», выключить, перетащить ≡ — порядок; кадр меняется от каждого
-  const px = () => ed(() => { const c = document.querySelector("canvas.gl, .stage canvas"); const d = document.createElement("canvas"); d.width = 32; d.height = 32; d.getContext("2d").drawImage(c, 0, 0, 32, 32); return [...d.getContext("2d").getImageData(0, 0, 32, 32).data].reduce((a, v) => a + v, 0); });
   const p1 = await px();
   await page.click('.panel [data-lut="Холодный.cube"]'); await page.waitForTimeout(500);
   const p2 = await px();
@@ -49,6 +52,11 @@ async function run(label, viewport) {
   await page.screenshot({ path: `tests/shots/lut-${label}.png` });
   await page.click('.panel [data-lut-off]');
   ok(!(await ed(() => window.__ed.P.grade.luts || window.__ed.P.grade.lut)), "«Убрать все LUT»");
+  // LUT, который не открылся (нет файла / не 3D) — не молча: ⚠ на строке стопки и причина
+  await ed(() => { window.__ed.P.grade.luts = [{ path: "Для монтажа ПАК/LUT/нет-такого.cube", name: "нет", k: 1 }]; });
+  await page.click(".panel .seg.scroll >> text=Кривые"); await page.click(".panel .seg.scroll >> text=LUT"); await page.waitForTimeout(1500);
+  ok((await page.locator('.panel [data-lut-st="err"]').count()) === 1 && (await page.locator(".panel .lut-err").count()) === 1, "LUT не открылся — ⚠ на строке и причина, «Повторить»");
+  await page.click('.panel [data-lut-off]');
   // старый проект: grade.lut — открывается стопкой из одного
   await ed(() => { window.__ed.P.grade.lut = { path: "Для монтажа ПАК/LUT/Тёплый.cube", name: "Тёплый", k: 0.5 }; });
   await page.click(".panel .seg.scroll >> text=Кривые"); await page.click(".panel .seg.scroll >> text=LUT"); await page.waitForTimeout(300);

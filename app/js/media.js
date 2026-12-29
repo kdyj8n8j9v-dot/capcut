@@ -659,9 +659,9 @@ async function parseCubeOff(blob) {
 export function ensureCube(path) {
   if (cubeLoad.has(path)) return cubeLoad.get(path);
   const run = (async () => {
-    const { cubes } = await import("./cube.mjs");
+    const { cubes, CUBE_V } = await import("./cube.mjs");
     if (cubes.has(path)) return cubes.get(path);
-    let v = await db.get("blobs", "lut:" + path).catch(() => null), L = v && v.d && v.n ? v : null;
+    let v = await db.get("blobs", "lut:" + path).catch(() => null), L = v && v.d && v.n && v.pv === CUBE_V ? v : null;   // старый разбор — заново
     if (!L) {
       if (!(v instanceof Blob)) { const i = path.lastIndexOf("/"); v = await cloud.download(path.slice(0, i), path.slice(i + 1)); }
       L = await parseCubeOff(v);

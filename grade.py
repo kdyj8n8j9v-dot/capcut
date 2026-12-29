@@ -202,24 +202,63 @@ _CUBES = {}
 
 
 def load_cube(path):
+    """как app/js/cube.mjs parseCube: BOM, табы, LUT_3D_INPUT_RANGE, шейпер LUT_1D перед 3D — запекается в 3D той же сетки"""
     if path in _CUBES:
         return _CUBES[path]
-    n, lo, hi, v = 0, [0.0] * 3, [1.0] * 3, []
-    for raw in open(path, encoding="utf-8", errors="replace"):
+    n, n1, lo, hi, lo1, hi1, v, sh = 0, 0, [0.0] * 3, [1.0] * 3, [0.0] * 3, [1.0] * 3, [], []
+    for raw in open(path, encoding="utf-8-sig", errors="replace"):
         w = raw.split()
         if not w or w[0].startswith("#"):
             continue
-        if w[0] == "LUT_3D_SIZE":
+        if w[0][0] in "-+.0123456789":
+            if len(w) >= 3:
+                x = [float(w[0]), float(w[1]), float(w[2])]
+                if n1 and n and len(sh) < n1 * 3:
+                    sh += x
+                else:
+                    if n1 and not n:
+                        raise ValueError("1D LUT — нужен 3D LUT .cube")
+                    v += x
+        elif w[0] == "LUT_3D_SIZE":
             n = int(w[1])
+        elif w[0] == "LUT_1D_SIZE":
+            n1 = int(w[1])
         elif w[0] == "DOMAIN_MIN":
             lo = [float(x) for x in w[1:4]]
         elif w[0] == "DOMAIN_MAX":
             hi = [float(x) for x in w[1:4]]
-        elif w[0][0] in "-+.0123456789" and len(w) >= 3:
-            v += [float(w[0]), float(w[1]), float(w[2])]
-    t = np.round(np.clip(np.array(v[: n ** 3 * 3], np.float64), 0, 1) * 65535) / 65535
-    _CUBES[path] = (n, t.reshape(n, n, n, 3).astype(np.float32), np.array(lo, np.float32), np.array(hi, np.float32))   # [b][g][r]
+        elif w[0] == "LUT_3D_INPUT_RANGE":
+            lo, hi = [float(w[1])] * 3, [float(w[2])] * 3
+        elif w[0] == "LUT_1D_INPUT_RANGE":
+            lo1, hi1 = [float(w[1])] * 3, [float(w[2])] * 3
+    if not (2 <= n <= 129) or len(v) < n ** 3 * 3:
+        raise ValueError("не 3D LUT .cube")
+    t = (np.round(np.clip(np.array(v[: n ** 3 * 3], np.float64), 0, 1) * 65535) / 65535).astype(np.float32).reshape(n, n, n, 3)   # [b][g][r]
+    if n1 and len(sh) == n1 * 3:   # шейпер: узел (во входе 1D) → 1D → 3D трилинейно, округление до 1/65535
+        S, l1, h1 = np.array(sh, np.float64).reshape(n1, 3), np.array(lo1), np.array(hi1)
+        q = np.arange(n) / (n - 1)
+        B, G, R = np.meshgrid(q, q, q, indexing="ij")
+        x = l1 + np.stack([R, G, B], -1) * (h1 - l1)
+        f = np.clip((x - l1) / (h1 - l1), 0, 1) * (n1 - 1)
+        i = np.minimum(n1 - 2, np.floor(f)).astype(np.int32)
+        ch = np.arange(3)
+        y = S[i, ch] + (S[i + 1, ch] - S[i, ch]) * (f - i)
+        out = _tri(n, t.astype(np.float64), np.array(lo, np.float64), np.array(hi, np.float64), y)
+        t = (np.round(np.clip(out, 0, 1) * 65535) / 65535).astype(np.float32)
+        lo, hi = lo1, hi1
+    _CUBES[path] = (n, t, np.array(lo, np.float32), np.array(hi, np.float32))
     return _CUBES[path]
+
+
+def _tri(n, t, lo, hi, c):
+    f = np.clip((c - lo) / (hi - lo), 0, 1) * (n - 1)
+    i = np.minimum(n - 2, np.floor(f)).astype(np.int32)
+    u = f - i
+    r, g, b = i[..., 0], i[..., 1], i[..., 2]
+    ur, ug, ub = u[..., 0:1], u[..., 1:2], u[..., 2:3]
+    L = lambda dr, dg, db: t[b + db, g + dg, r + dr]
+    m = lambda a, b2, k: a + (b2 - a) * k
+    return m(m(m(L(0, 0, 0), L(1, 0, 0), ur), m(L(0, 1, 0), L(1, 1, 0), ur), ug), m(m(L(0, 0, 1), L(1, 0, 1), ur), m(L(0, 1, 1), L(1, 1, 1), ur), ug), ub)
 
 
 def lut_apply(c, path):

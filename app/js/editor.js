@@ -69,8 +69,13 @@ export async function openEditor(P, onExit) {
   // цвет клипа: свой (clip.grade) или общий цвет ролика
   let gradeCompare = false;   // «До/после» в «Цвете»: пока держите — кадр без цветокоррекции
   // LUT цвета (grade.lut.path) — скачать и разобрать один раз; пока грузится, кадр без него
-  const cubeWant = new Set();
-  const needCube = (g) => { for (const { path: p } of lutsOn(g)) if (!cubes.has(p) && !cubeWant.has(p)) { cubeWant.add(p); ensureCube(p).then(() => draw()).catch((e) => toast("LUT не открылся: " + e.message, 4000)); } return g; };
+  // LUT никогда не пропускается молча: «загружается / применён / ошибка» — на строке стопки в «Цвете» (lutState)
+  const cubeWant = new Set(), cubeErr = new Map();
+  const lutRe = () => { if (panel === "color") renderPanel(); };
+  const needCube = (g) => { for (const { path: p } of lutsOn(g)) if (!cubes.has(p) && !cubeWant.has(p) && !cubeErr.has(p)) { cubeWant.add(p);
+    ensureCube(p).then(() => { cubeWant.delete(p); draw(); lutRe(); }).catch((e) => { cubeWant.delete(p); cubeErr.set(p, e.message || String(e)); toast("LUT не применён: " + (e.message || e), 5000); lutRe(); }); } return g; };
+  const lutState = (p) => { const e = cubeErr.get(p) || R.lutFail?.get(p); return e ? { err: e } : cubes.has(p) ? { ok: true } : { loading: true }; };
+  let lutFails = 0;   // видеокарта отказала новому LUT — перерисовать панель, чтобы появилось ⚠
   const gradeOf = (c) => (gradeCompare ? {} : needCube((c && c.grade) || P.grade));
   // наплыв в момент time: { i — первый клип, b — второй, w — доля второго, localB — время от начала второго }
   function mixAt(time) {
@@ -203,13 +208,16 @@ export async function openEditor(P, onExit) {
   const tool = (id, ic, label, fn) => h("button.tool", { "data-tool": id, onclick: fn }, icon(ic), h("span", {}, label));
   // нижняя строка как в CapCut: без выбора — что добавить в ролик; выбран клип — всё, что можно сделать с ним
   const tools = h("nav.tools", {},
-    // группы: сделать за меня | добавить в ролик | обработать
-    tool("pilot", "spark", "Помощник", () => openPanel("pilot")), tool("quick", "magic", "Быстро", () => openPanel("quick")), h("i.tsep"), tool("media", "plus", "Медиа", addMedia), tool("clip", "crop", "Клип", pickClip),
-    // одно касание — сразу дело: «Текст» ставит текст здесь, «Наложение» — выбор файла; править старое — нажать на него на дорожке
-    tool("text", "type", "Текст", addText), tool("subs", "text", "Субтитры", () => openPanel("subs")), tool("sound", "sound", "Звук", () => openPanel("sound")),
-    tool("overlay", "layers", "Наложение", pickOverlay), tool("scene", "layout", "Графика", () => { scSel = null; openPanel("scene"); }), h("i.tsep"), tool("fx", "fx", "Эффекты", () => { const back = panel === "fx" && fxSel; fxSel = null; layoutFx(); if (back) { renderPanel(); syncBar(); } else openPanel("fx"); }),
+    // порядок как в CapCut Pro (решение владельца 12-28): добавить в ролик | обработать | сделать за меня.
+    // «Наложение» (картинка, видео поверх) — внутри «Графики»; «Текст» — один (титр), и в «Графике» тоже он
+    tool("media", "plus", "Медиа", addMedia), tool("clip", "crop", "Клип", pickClip), tool("sound", "sound", "Звук", () => openPanel("sound")),
+    // одно касание — сразу дело: «Текст» ставит текст здесь; править старое — нажать на него на дорожке
+    tool("text", "type", "Текст", addText), tool("subs", "text", "Субтитры", () => openPanel("subs")),
+    tool("scene", "layout", "Графика", () => { scSel = null; openPanel("scene"); }), h("i.tsep"),
+    tool("fx", "fx", "Эффекты", () => { const back = panel === "fx" && fxSel; fxSel = null; layoutFx(); if (back) { renderPanel(); syncBar(); } else openPanel("fx"); }),
     tool("mask", "mask", "Маска", () => { maskSel = null; layoutMasks(); openPanel("mask"); }),
-    tool("color", "color", "Цвет", () => { colorScope = 0; openPanel("color"); }));
+    tool("color", "color", "Цвет", () => { colorScope = 0; openPanel("color"); }), h("i.tsep"),
+    tool("quick", "magic", "Быстро", () => openPanel("quick")), tool("pilot", "spark", "Помощник", () => openPanel("pilot")));
   const clipBar = h("nav.tools.clipbar", { hidden: true },
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
     tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("freeze", "freeze", "Стоп-кадр", () => freezeHere()), tool("reverse", "reverse", "Наоборот", () => toggleReverse()),
@@ -677,6 +685,7 @@ export async function openEditor(P, onExit) {
       lastBlend = blend;
     }
     else R.draw(null);
+    if ((R.lutFail?.size || 0) !== lutFails) { lutFails = R.lutFail.size; if (lutFails) toast("LUT не применён: " + [...R.lutFail.values()][0], 6000); lutRe(); }   // видеокарта отказала — сказать, не молчать
     if (panel === "color" && histo.isConnected) { const n = performance.now(); if (!playing || n - histT > 250) { histT = n; updHisto(); } }
     const a1 = q();
     const c2 = over.getContext("2d");
@@ -3222,16 +3231,18 @@ export async function openEditor(P, onExit) {
     const stack = () => lutsOf(cur()).map((l) => ({ ...l }));
     const put = (arr) => { if (cur().lut) g.lut = undefined; g.luts = arr.length ? arr : undefined; draw(); };   // g — Proxy: без delete
     const set = (arr) => { begin(); put(arr); renderPanel(); save(); };
-    const S0 = stack(), out = [];
+    const S0 = stack(), out = []; needCube({ luts: S0 });   // состояние строки — не ждать перерисовки кадра
     const add = (l) => { const a = stack(); if (a.length >= LUT_MAX) return toast(`Не больше ${LUT_MAX} LUT — уберите один`, 3000); set([...a, l]); };
     const box = h("div.lut-stack", {});
     S0.forEach((L, i) => {
       const handle = h("span.lut-grip", { "data-lut-grip": i, "aria-label": "Перетащить" }, "≡");
       const card = h("div.lut-card" + (L.off ? ".off" : ""), { "data-lut-i": i },
         h("div.lut-row", {}, handle, h("b.lut-n", {}, `${i + 1}. ` + (L.name || L.path.split("/").pop().replace(/\.cube$/i, ""))),
+          ((st) => h("span.lut-st" + (st.err ? ".err" : st.ok ? ".ok" : ""), { "data-lut-st": st.err ? "err" : st.ok ? "ok" : "loading", title: st.err || "" }, L.off ? "выкл" : st.err ? "⚠ ошибка" : st.ok ? "✓ применён" : "загружается…"))(lutState(L.path)),
           h("button.chip" + (L.off ? "" : ".on"), { "data-lut-on": i, title: "Включить / выключить", onclick: () => { const a = stack(); a[i].off = !a[i].off || undefined; set(a); } }, L.off ? "Выкл" : "Вкл"),
           h("button.chip" + (L.pre ? ".on" : ""), { "data-lut-pre": i, title: "До основной коррекции (перевод из Log) или после кривых (вид)", onclick: () => { const a = stack(); a[i].pre = !a[i].pre || undefined; set(a); } }, L.pre ? "До коррекции" : "После"),
           h("button.icon-btn", { "data-lut-del": i, "aria-label": "Убрать", onclick: () => { const a = stack(); a.splice(i, 1); set(a); } }, "×")),
+        lutState(L.path).err ? h("p.hint.lut-err", {}, "⚠ " + lutState(L.path).err + ". ", h("button.link", { "data-lut-retry": i, onclick: () => { cubeErr.delete(L.path); R.lutFail?.delete(L.path); draw(); renderPanel(); } }, "Повторить")) : null,
         slider("Сила", () => lutsOf(cur())[i]?.k ?? 1, (v) => { const a = stack(); if (a[i]) { a[i].k = v; put(a); } }, { min: 0, max: 1, def: 1, show: (v) => Math.round(v * 100) + " %" }));
       // перетаскивание за ≡: карточка едет между соседями, на отпускании — новый порядок
       handle.addEventListener("pointerdown", (e) => {
@@ -3248,8 +3259,11 @@ export async function openEditor(P, onExit) {
     if (S0.length) out.push(h("div.sl-top.strong", {}, `Стопка LUT · ${S0.length} из ${LUT_MAX}`), box,
       h("button.link.danger-link", { "data-lut-off": "1", onclick: () => set([]) }, S0.length > 1 ? "Убрать все LUT" : "Убрать LUT"));
     const full = S0.length >= LUT_MAX;
-    const file = h("input", { type: "file", accept: ".cube", hidden: true, onchange: async () => { const f = file.files[0]; file.value = ""; if (!f) return;
-      try { const path = await addCubeFromDevice(f); add({ path, name: f.name.replace(/\.cube$/i, ""), k: 1 }); } catch (e) { toast(e.message, 5000); } } });
+    // без accept: на iPad «.cube» — неизвестный тип, и «Файлы» могли не дать его выбрать; проверяем сами
+    const file = h("input", { type: "file", hidden: true, onchange: async () => { const f = file.files[0]; file.value = ""; if (!f) return;
+      if (/\.(3dl|look|mga|csp|icc|xmp)$/i.test(f.name)) return toast("Это не .cube. Нужен 3D LUT в формате .cube — в Resolve: правой кнопкой по ноде → Generate LUT → 33 Point Cube", 7000);
+      toast("LUT загружается…", 1500);
+      try { const path = await addCubeFromDevice(f); add({ path, name: f.name.replace(/\.cube$/i, ""), k: 1 }); } catch (e) { toast("LUT не применён: " + e.message, 6000); } } });
     out.push(h("div.sl-top.strong", {}, S0.length ? (full ? "Стопка полная" : "+ Ещё LUT") : "Выбрать LUT"), file,
       h("button.btn.wide" + (full ? ".dis" : ""), { onclick: () => (full ? add() : file.click()) }, icon("device", 16), "Файл .cube с устройства"));
     if (!lutList) { lutList = []; packCubes().then((l) => { lutList = l; if (panel === "color") renderPanel(); }).catch(() => {}); }
@@ -3743,8 +3757,10 @@ export async function openEditor(P, onExit) {
     return [h("p.hint", {}, "Графика рисуется поверх видео и едет за словом под линией. Нажмите на неё на видео: первое касание — группа, второе — то, что внутри."),
       ...libGroups(lib).flatMap((g) => [h("div.sl-top.strong", {}, g), h("div.tiles.anim.sc-lib", {}, lib.filter((c) => (c.group || "Мои") === g).map((c) => h("button", { "data-comp": c.id, "aria-label": c.name, onclick: () => sceneInsert(c, "«" + c.name + "» — в месте линии. Поля приёма — в «Свойствах»" + (c.warn?.length ? ". ⚠ " + c.warn[0] : ""), true) }, libTile(c), h("span", {}, (c.warn?.length ? "⚠ " : "") + c.name))))]),
       h("div.sl-top.strong", {}, "Добавить в месте линии"),
-      h("div.seg.sc-presets", {}, [["text", "Текст"], ["rect", "Плашка"], ["ellipse", "Обводка"], ["check", "Галочка"], ["arrow", "Стрелка"]].map(([k, n]) => h("button", { "data-sc-new": k, onclick: () => scNew(k) }, n)),
-        h("button", { "data-sc-new": "image", onclick: scNewImage }, "Картинка")),
+      // поверх видео — то, что раньше было вкладкой «Наложение»: фото/видео с устройства, из MEGA, футажи, фигуры
+      h("button.btn.primary.wide", { "data-sc-overlay": "1", onclick: pickOverlay }, icon("layers", 18), "Картинка или видео поверх"),
+      h("div.seg.sc-presets", {}, h("button", { "data-sc-new": "text", onclick: () => addText() }, "Текст"),
+        [["rect", "Плашка"], ["ellipse", "Обводка"], ["check", "Галочка"], ["arrow", "Стрелка"]].map(([k, n]) => h("button", { "data-sc-new": k, onclick: () => scNew(k) }, n))),
       ...(mine.length ? [h("div.sl-top.strong", {}, "Мои"), h("div.seg.sc-presets", {}, mine.map((m) => h("button", { "data-sc-mine-use": m.id, onclick: () => sceneInsert(m.pack, "Вставлено из «Моих»") }, m.name,
         h("i.sc-x", { title: "Убрать из «Моих»", onclick: (e) => { e.stopPropagation(); settings.set("myScene", myScene().filter((x) => x.id !== m.id)); renderPanel(); } }, " ×"))))] : [])];
   }
@@ -4204,7 +4220,7 @@ export async function openEditor(P, onExit) {
         ["Записать голос за кадром", "запись голос микрофон озвучка", "Звук → Записать голос", () => startVoice()],
         ["Улучшить голос, шумодав", "голос шум чистка шумодав громкость речь", "Звук → Голос", show("sound")],
         ["Ритм: метки по ударам музыки", "ритм бит удар такт", "Звук → выбрать музыку → Громкость → Ритм", show("sound")],
-        ["Картинка или видео поверх", "наложение картинка фото видео поверх стикер логотип pip", "Наложение (внизу)", pickOverlay],
+        ["Картинка или видео поверх", "наложение картинка фото видео поверх стикер логотип pip", "Графика → Картинка или видео поверх", pickOverlay],
         ["Графика: приёмы, фигуры, стрелки", "графика приём шаблон фигура стрелка рамка плашка", "Графика (внизу)", () => { scSel = null; show("scene")(); }],
         ["Эффекты", "эффект размытие глитч тряска свет зум", "Эффекты (внизу)", show("fx")],
         ["Облако под текстом", "облако подложка затемнение под текст", "Эффекты → Облако", addCloud],
@@ -4366,5 +4382,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { get blend() { return lastBlend; }, addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, get vz() { return vz; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { get blend() { return lastBlend; }, scNew: (k) => scNew(k), addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, get vz() { return vz; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }

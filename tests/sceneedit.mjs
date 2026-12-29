@@ -111,9 +111,15 @@ async function run(label, viewport, scale) {
   await page.locator("nav.ctxbar:not([hidden]) [data-tool=back]").click(); await page.waitForTimeout(150);
   await page.locator("nav.tools:not([hidden]) [data-tool=scene]").click(); await page.waitForTimeout(200);
   ok(await page.locator(".panel [data-sc-mine-use]").count() === 1, "«Мои»: сохранённое видно в «Графике»");
+  // один «Текст» (решение владельца 12-28): «Графика → Текст» ставит тот же титр, что вкладка «Текст»
   await page.locator('.panel [data-sc-new="text"]').click(); await page.waitForTimeout(200);
+  const tt = await ed(() => window.__ed.P.scene.elements.at(-1));
+  ok(tt.kind === "title" && await ed(() => window.__ed.scSel) === tt.id, "«Текст» из «Графики» — тот же титр, что вкладка «Текст»");
+  await page.locator(".panel textarea").first().evaluate((e) => e.blur()); await page.keyboard.press("Delete"); await page.waitForTimeout(150);
+  // текст-элемент сцены (так пишет чат) по-прежнему правится
+  await ed(() => window.__ed.scNew("text")); await page.waitForTimeout(200);
   const nt = await ed(() => window.__ed.P.scene.elements.at(-1));
-  ok(nt.kind === "text" && await ed(() => window.__ed.scSel) === nt.id, "«Текст» из «Графики»: добавлен и выбран");
+  ok(nt.kind === "text" && await ed(() => window.__ed.scSel) === nt.id, "текст-элемент сцены (от чата): добавлен и выбран");
   await page.locator(".panel textarea.sc-text").fill("Привет"); await page.waitForTimeout(150);
   ok(await ed(() => window.__ed.P.scene.elements.at(-1).style.text) === "Привет", "текст правится в панели");
   await page.screenshot({ path: `tests/shots/scene-add-${label}.png` });

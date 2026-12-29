@@ -155,7 +155,7 @@ export function openOverlayPicker({ onImage, onVideo, onShape, shapes, onClip })
     onShape ? [h("div.sec", {}, h("span", {}, "Линии и стрелки")), h("div.seg.shapes", {}, (shapes || []).map(([k, n]) => h("button", { "data-shape": k, onclick: () => { s.close(); onShape(k); } }, n)))] : null,
     h("div.sec", {}, h("span", {}, "Для монтажа ПАК · картинки и стикеры"), h("button.link", { onclick: () => load(true) }, "Обновить")),
     list);
-  const s = sheet("Наложение", body, { wide: true, onclose: () => off() });
+  const s = sheet("Поверх видео", body, { wide: true, onclose: () => off() });
   const off = onMedia(render);
   async function load(refresh) {
     error = null; if (refresh) { items = null; render(); }
@@ -334,7 +334,7 @@ export function openFootage({ onClip, onOverlay, onImage, overlay }) {
       h("b", {}, f.name), h("small.muted", {}, f.path + (f.size ? " · " + fmtSize(f.size) : "") + (b ? " · " + b : "")),
       h("div.row", {}, watch,
         video ? h("button.btn.primary", { "data-foot-clip": "1", onclick: () => take(f, "clip") }, icon("plus", 16), "В ролик") : null,
-        h("button.btn" + (overlay || !video ? ".primary" : ""), { "data-foot-ov": "1", onclick: () => take(f, "overlay") }, icon("layers", 16), "Наложение"),
+        h("button.btn" + (overlay || !video ? ".primary" : ""), { "data-foot-ov": "1", onclick: () => take(f, "overlay") }, icon("layers", 16), "Поверх видео"),
         h("button.btn", { "data-foot-star": "1", onclick: () => { settings.set("footFav", starred ? fav().filter((x) => idOf(x) !== idOf(f)) : [{ name: f.name, path: f.path, size: f.size, th: f.th }, ...fav()]); render(); } }, icon("star", 16), starred ? "Из избранного" : "В избранное")));
     if (!keep) { const img = box.querySelector("img.pv"); footThumb(f).then((u) => { if (u) img.src = u; else img.remove(); });
       cloud.thumb && f.th !== undefined && cloud.thumb(f.path, f.name, 1).then((bl) => { if (bl && img.isConnected) img.src = URL.createObjectURL(bl); }).catch(() => {}); }

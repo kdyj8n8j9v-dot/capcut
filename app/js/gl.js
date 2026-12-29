@@ -1,6 +1,6 @@
 // Превью: кадр и цвет на WebGL. Те же шаги, порядок и числа, что в grade.py (сборщик): менять вместе.
 import { curveTable, wheelRGB, wheelsOn, curvesOn } from "./curves.mjs";
-import { cubes, lutsOn, lutBytes } from "./cube.mjs";
+import { cubes, lutsOn, lutBytes, lutGrid, LUT_TEX_V } from "./cube.mjs";
 export const HSL_BANDS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"];
 export const GRADE_DEFAULT = {
   exposure: 0, brightness: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0,
@@ -102,7 +102,7 @@ void main(){
 const FS_GRADE = `precision highp float; varying vec2 v; uniform sampler2D tex, blur;
 uniform float g[${KEYS.length}]; uniform vec3 hsl[8]; uniform float useHsl, aspect, sharpSigma; uniform vec2 px;
 uniform sampler2D crv; uniform float useCrv, useWh; uniform vec3 wL, wG, wK;
-uniform sampler2D lutT0, lutT1, lutT2; uniform float useLut, lutN[3], lutK[3], lutPre[3]; uniform vec3 lutLo[3], lutHi[3];
+uniform sampler2D lutT0, lutT1, lutT2; uniform float useLut, lutN[3], lutK[3], lutPre[3]; uniform vec3 lutLo[3], lutHi[3]; uniform vec2 lutGs[3];
 ${KEYS.map((k, i) => `#define ${k.toUpperCase()} g[${i}]`).join("\n")}
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 vec3 rgb2hsv(vec3 c){ float mx = max(c.r,max(c.g,c.b)), mn = min(c.r,min(c.g,c.b)), d = mx-mn, h = 0.;
@@ -114,16 +114,19 @@ float skinMask(vec3 q){ float d = abs(mod(q.x*360. - 25. + 180., 360.) - 180.);
 // кривые: таблица 256 × 2 (верхний и нижний байт; r, g, b, яркость), между точками — линейно (как grade.py curve_table)
 vec4 tv(float i){ vec4 hi = texture2D(crv, vec2((i+0.5)/256., 0.25)), lo = texture2D(crv, vec2((i+0.5)/256., 0.75)); return (floor(hi*255.+0.5)*256. + floor(lo*255.+0.5))/65535.; }
 float cv(float x, vec4 sel){ float f = clamp(x,0.,1.)*255., i = min(254., floor(f)); return dot(mix(tv(i), tv(i+1.), f-i), sel); }
-// LUT .cube: таблица (n·n) × 2n — x = r + b·n, y = g (верхний байт) и g + n (нижний); трилинейно (как grade.py lut_apply)
-vec3 lv(sampler2D T, float n, float r, float g, float b){ float x = (r + b*n + 0.5)/(n*n);
-  vec3 hi = texture2D(T, vec2(x, (g+0.5)/(2.*n))).rgb, lo = texture2D(T, vec2(x, (g+n+0.5)/(2.*n))).rgb;
+// LUT .cube: срезы синего плиткой cols × rows (cube.mjs lutBytes); в плитке x = r, y = g; верх — старший байт, низ — младший;
+// трилинейно (как grade.py lut_apply). G = (cols, rows)
+vec2 lutG;
+vec3 lv(sampler2D T, float n, float r, float g, float b){ float by = floor((b + 0.5)/lutG.x), bx = b - by*lutG.x, W = lutG.x*n, H = lutG.y*n;
+  float x = (bx*n + r + 0.5)/W, y = by*n + g + 0.5;
+  vec3 hi = texture2D(T, vec2(x, y/(2.*H))).rgb, lo = texture2D(T, vec2(x, (y + H)/(2.*H))).rgb;
   return (floor(hi*255.+0.5)*256. + floor(lo*255.+0.5))/65535.; }
 vec3 lutAt(sampler2D T, float n, vec3 lo3, vec3 hi3, vec3 c){ vec3 f = clamp((c-lo3)/(hi3-lo3), 0., 1.)*(n-1.), i = min(floor(f), vec3(n-2.)), u = f-i;
   vec3 a = mix(mix(lv(T,n,i.r,i.g,i.b), lv(T,n,i.r+1.,i.g,i.b), u.r), mix(lv(T,n,i.r,i.g+1.,i.b), lv(T,n,i.r+1.,i.g+1.,i.b), u.r), u.g);
   vec3 b = mix(mix(lv(T,n,i.r,i.g,i.b+1.), lv(T,n,i.r+1.,i.g,i.b+1.), u.r), mix(lv(T,n,i.r,i.g+1.,i.b+1.), lv(T,n,i.r+1.,i.g+1.,i.b+1.), u.r), u.g);
   return mix(a, b, u.b); }
 // стопка LUT (cube.mjs lutsOn = grade.py luts_apply): включённые по порядку; pre = 1 — до основной коррекции, 0 — после кривых
-#define LUT1(T, I) if (useLut > float(I)+0.5 && abs(lutPre[I]-pre) < 0.5) { c = clamp(c, 0., 1.); c += (lutAt(T, lutN[I], lutLo[I], lutHi[I], c) - c)*lutK[I]; }
+#define LUT1(T, I) if (useLut > float(I)+0.5 && abs(lutPre[I]-pre) < 0.5) { lutG = lutGs[I]; c = clamp(c, 0., 1.); c += (lutAt(T, lutN[I], lutLo[I], lutHi[I], c) - c)*lutK[I]; }
 vec3 luts(vec3 c, float pre){ LUT1(lutT0, 0) LUT1(lutT1, 1) LUT1(lutT2, 2) return c; }
 float centre(int i){ return i==0?0.: i==1?30.: i==2?60.: i==3?120.: i==4?180.: i==5?220.: i==6?270.: 320.; }
 vec3 color(vec3 c){
@@ -207,15 +210,18 @@ export function createRenderer(canvas) {
   // таблица кривых: 256 × 2 RGBA (r, g, b, яркость; строка 0 — старший байт, 1 — младший), без сглаживания
   // LUT: (n·n) × 2n RGB (старший и младший байт), без сглаживания; больше предела видеокарты — без LUT
   const lutTs = new Map();   // путь → текстура; не больше 6 (стопка до 3 у ролика и у клипа)
+  const lutFail = new Map();   // путь → почему превью не может показать этот LUT (никогда не пропускаем молча: редактор пишет ⚠ на строке)
   const lutTex = (key, L) => {
     const had = lutTs.get(key); if (had && had.L === L) { lutTs.delete(key); lutTs.set(key, had); return had.t; }
-    if (L.n * L.n > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return null;
+    const G = lutGrid(L.n), mx = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if (G.W > mx || G.H > mx) { lutFail.set(key, `LUT ${L.n}³ не помещается в видеокарту устройства (${G.W}×${G.H} > ${mx})`); return null; }
     if (lutTs.size >= 6) { const [k0, v0] = lutTs.entries().next().value; lutTs.delete(k0); gl.deleteTexture(v0.t); }
     const t0 = had ? had.t : tex(); lutTs.delete(key); lutTs.set(key, { t: t0, L }); gl.bindTexture(gl.TEXTURE_2D, t0);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    const n = L.n, W = n * n, d = L.tex || lutBytes(L);   // байты текстуры готовит Worker разбора (media.js), иначе — здесь
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, 2 * n, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
-    return t0;
+    const d = L.tex && L.tv === LUT_TEX_V ? L.tex : lutBytes(L);   // байты текстуры готовит Worker разбора (media.js), иначе (или старая раскладка) — здесь
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, G.W, G.H, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
+    const er = gl.getError(); if (er) { lutFail.set(key, "Видеокарта не приняла таблицу LUT (ошибка " + er + ")"); lutTs.delete(key); gl.deleteTexture(t0); return null; }
+    lutFail.delete(key); return t0;
   };
   let crvT = null, crvKey = "";
   const curveTex = (cv) => {
@@ -253,7 +259,7 @@ export function createRenderer(canvas) {
     // frame — номер кадра видео (если браузер его сообщает): тот же кадр второй раз в видеокарту не грузим —
     // для 4K это самое дорогое место превью
     // mix — наплыв: { video, sw, sh, fr, frame, w } второго клипа, w — доля второго (0…1)
-    canvas,
+    canvas, lutFail,
     // pfx — эффекты по точкам кадра в этот момент (effects.mjs pfxAt): [{ k, a, d?, bands? }]
     // blend — замедление в превью: мс между кадрами исходника при этой скорости; новый кадр плавно проявляется поверх
     // прошлого за это время (как «смешивание кадров» в Resolve), без рывков на 0,25×. 0 — выкл.
@@ -359,7 +365,8 @@ export function createRenderer(canvas) {
           z.forEach((i) => { gl.activeTexture(gl.TEXTURE3 + i); gl.bindTexture(gl.TEXTURE_2D, at(i).t); gl.uniform1i(p.u("lutT" + i), 3 + i); });
           gl.activeTexture(gl.TEXTURE0);
           gl.uniform1fv(p.u("lutN[0]"), z.map((i) => at(i).L.n)); gl.uniform1fv(p.u("lutK[0]"), z.map((i) => at(i).l.k ?? 1)); gl.uniform1fv(p.u("lutPre[0]"), z.map((i) => (at(i).l.pre ? 1 : 0)));
-          gl.uniform3fv(p.u("lutLo[0]"), z.flatMap((i) => at(i).L.lo)); gl.uniform3fv(p.u("lutHi[0]"), z.flatMap((i) => at(i).L.hi)); }
+          gl.uniform3fv(p.u("lutLo[0]"), z.flatMap((i) => at(i).L.lo)); gl.uniform3fv(p.u("lutHi[0]"), z.flatMap((i) => at(i).L.hi));
+          gl.uniform2fv(p.u("lutGs[0]"), z.flatMap((i) => { const G = lutGrid(at(i).L.n); return [G.cols, G.rows]; })); }
       });
       if (!fx) return;
       let cur = F;
