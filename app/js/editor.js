@@ -1871,8 +1871,9 @@ export async function openEditor(P, onExit) {
   };
   let making = false;
   // ——— быстрый монтаж: паузы, субтитры, голос, цвет — одним нажатием
-  const Q = { cut: true, gap: 0.6, subs: true, style: "Караоке", voice: true, look: "vivid" };
+  const Q = { cut: true, gap: 0.6, subs: true, style: "Караоке", voice: true, look: "none" };
   Object.assign(Q, settings.get("quick") || {});
+  if (!Q.lookSet) Q.look = "none";   // раньше по умолчанию был «Сочный» (решение владельца 12-28: цвет — только если выбран самому)
   let quickBusy = "";
   // убрать паузы: из каждого клипа оставить только куски с речью (паузы длиннее gap вырезаются)
   function cutPauses(gap) {
@@ -2848,7 +2849,7 @@ export async function openEditor(P, onExit) {
         Q.subs ? h("div.seg.scroll", {}, favSort("style", PRESETS).slice(0, 8).map(([n]) => h("button" + (Q.style === n ? ".on" : ""), { onclick: () => { Q.style = n; settings.set("quick", Q); renderPanel(); } }, n))) : null,
         tog("voice", "Улучшить голос"),
         h("div.sl-top", {}, "Цвет"),
-        h("div.seg.scroll", {}, [["none", "Не менять"], ...favSort("look", LOOKS.filter((x) => x[0] !== "natural"))].map(([id, n]) => h("button" + (Q.look === id ? ".on" : ""), { onclick: () => { Q.look = id; settings.set("quick", Q); renderPanel(); } }, n))),
+        h("div.seg.scroll", {}, [["none", "Не менять"], ...favSort("look", LOOKS.filter((x) => x[0] !== "natural"))].map(([id, n]) => h("button" + (Q.look === id ? ".on" : ""), { onclick: () => { Q.look = id; Q.lookSet = true; settings.set("quick", Q); renderPanel(); } }, n))),
         h("button.btn.primary.wide.big.sticky-go", { onclick: quickEdit, disabled: !!quickBusy }, quickBusy || "Сделать монтаж"),
         h("p.hint", {}, "Паузы и субтитры берутся из распознанной речи. Если видео ещё не готовилось, распознавание займёт до 4 минут."));
     } else if (panel === "fx") {
