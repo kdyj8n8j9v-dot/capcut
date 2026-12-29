@@ -276,7 +276,7 @@ export async function openEditor(P, onExit) {
     for (const [k, b] of Object.entries(ctxBars)) b.hidden = k !== ok;
     const bk = bakedObj();   // «Кусок» — только у готового куска (клип или видео-наложение с baked)
     for (const b of document.querySelectorAll("[data-tool=baked]")) b.hidden = !bk;
-    requestAnimationFrame(moreTools);   // строка сменилась — пересчитать «есть ещё →»
+    requestAnimationFrame(moreTools); keepSel();   // строка сменилась — пересчитать «есть ещё →»; выбранное — на виду
     const bar = ok ? ctxBars[ok] : clipMode ? clipBar : tools;
     for (const b of [...bar.children, ...acts.children]) {
       const id = b.dataset.tool;
@@ -317,13 +317,21 @@ export async function openEditor(P, onExit) {
   }
   ed.addEventListener("scroll", (e) => { if (e.target.matches?.("nav.tools")) moreTools(); }, true);
   function moreTools() { for (const n of ed.querySelectorAll("nav.tools:not([hidden])")) { n.classList.toggle("more", n.scrollWidth > n.clientWidth + 2); n.classList.toggle("at-end", n.scrollLeft + n.clientWidth >= n.scrollWidth - 4); } }
+  let ptrDown = false;
+  ed.addEventListener("pointerdown", () => { ptrDown = true; }, true); for (const ev of ["pointerup", "pointercancel"]) ed.addEventListener(ev, () => { ptrDown = false; }, true);
+  // панель открылась и дорожки стали ниже — выбранный объект (эффект, звук…) остаётся на виду (не во время перетаскивания)
+  let keepQ = false;
+  function keepSel() {
+    if (keepQ) return; keepQ = true;
+    requestAnimationFrame(() => { keepQ = false;
+      const o = scroll.querySelector(".sel:not(.clip):not(.trb)"); if (!o || ptrDown) return;   // объект дорожки, не клип и не значок перехода
+      const r = o.getBoundingClientRect(), b = scroll.getBoundingClientRect(); if (b.height < 30) return;
+      if (r.top < b.top || r.bottom > b.bottom) scroll.scrollTop += r.top - b.top - Math.max(4, (b.height - r.height) / 2);
+    });
+  }
   function fit() {
     studioCols(); requestAnimationFrame(moreTools);
-    requestAnimationFrame(() => {   // панель открылась и дорожки стали ниже — выбранный объект (эффект, звук…) остаётся на виду
-      const o = scroll.querySelector(".sel:not(.clip)"); if (!o) return;
-      const r = o.getBoundingClientRect(), b = scroll.getBoundingClientRect();
-      if (r.top < b.top + 24 || r.bottom > b.bottom) scroll.scrollTop += r.top - b.top - Math.max(24, (b.height - r.height) / 2);
-    });
+    keepSel();
     const o = out(), bw = view.clientWidth - 16, bh = view.clientHeight - 16;
     if (bw <= 0 || bh <= 0) return;
     const k = Math.min(bw / o.w, bh / o.h), cw = Math.round(o.w * k), ch = Math.round(o.h * k);
