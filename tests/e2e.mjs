@@ -566,7 +566,7 @@ async function run(label, viewport, scale) {
   await page.click(".guide-btn");
   ok(!(await page.locator(".guides").isVisible()), "и выключается той же кнопкой");
   // наложения: стикер из ПАК и видео поверх основного — теперь это графика сцены (слой «с видео»)
-  await tool("overlay");   // одно касание — сразу выбор файла
+  await tool("scene"); await page.click(".panel [data-sc-overlay]");   // «Графика → Картинка или видео поверх» — сразу выбор файла
   await page.click(".sheet .item >> text=Звезда.png");
   await page.waitForFunction(() => window.__ed.P.scene?.elements?.some((e) => e.kind === "image") && document.querySelector(".sc.sel"));
   const scEl = (kind) => ed((kind) => { const E = window.__ed, el = E.P.scene.elements.filter((e) => e.kind === kind).at(-1), j = E.job().scene?.elements.find((e) => e.id === el.id);
@@ -857,7 +857,7 @@ async function run(label, viewport, scale) {
   await shot("15-quick");
   await page.click(".panel >> text=Сделать монтаж");
   await page.waitForFunction(() => window.__ed.P.subs && window.__ed.P.voice?.denoise > 0, null, { timeout: 15000 });
-  ok(await ed(() => window.__ed.P.clips[0].in > 0.1 && window.__ed.P.look?.id && window.__ed.lines.length > 0), "быстрый монтаж: паузы обрезаны, субтитры, голос и цвет — одной кнопкой");
+  ok(await ed(() => window.__ed.P.clips[0].in > 0.1 && !window.__ed.P.look?.id && window.__ed.lines.length > 0), "быстрый монтаж: паузы обрезаны, субтитры, голос — одной кнопкой; цвет «Не менять» (решение владельца)");
   await page.click('[aria-label="Отменить"]');
   ok(await ed(() => !window.__ed.P.subs && window.__ed.P.clips[0].in === 0), "и отменяется одной стрелкой");
   // «Мои видео»: × — сразу пропадает (оригинал в MEGA остаётся); удалить из MEGA — в окне «Из MEGA»; «Очистить» — весь список

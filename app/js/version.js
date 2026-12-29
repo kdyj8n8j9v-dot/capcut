@@ -5,7 +5,7 @@ import { h, hooks } from "./ui.js";
 
 export let boot = null;   // версия, с которой запущено: { sha, date } или null (своя сборка, без version.json)
 const get = async () => { try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); return r.ok ? await r.json() : null; } catch { return null; } };
-export const verText = (v = boot) => (v && v.sha ? v.sha.slice(0, 7) + (v.date ? " · " + new Date(v.date).toLocaleString("ru", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "") : "своя сборка");
+export const verText = (v = boot) => (v && v.sha && v.sha !== "dev" ? v.sha.slice(0, 7) + (v.date ? " · " + new Date(v.date).toLocaleString("ru", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "") : "своя сборка");
 
 // модули, которые грузятся по ходу работы, — сразу при запуске той же версии (иначе после публикации новый модуль встретится со старым)
 const LAZY = ["./cube.mjs", "./megathumb.mjs", "./person.mjs", "./megaup.mjs", "./megasync.mjs", "./megakeys.mjs", "./megadown.mjs"];
@@ -26,14 +26,14 @@ export async function update() {
   location.reload();
 }
 export async function check() {
-  if (!boot || document.hidden || Date.now() - later < 30 * 60e3) return;
+  if (!boot || boot.sha === "dev" || document.hidden || Date.now() - later < 30 * 60e3) return;
   const v = await get();
   if (v && v.sha && v.sha !== boot.sha) show(v);
 }
 export async function startVersion() {
   boot = await get();
   setTimeout(() => LAZY.forEach((m) => import(m).catch(() => {})), 3000);
-  if (!boot) return;
+  if (!boot || boot.sha === "dev") return;   // своя сборка (app/version.json из git) — сверять не с чем
   setInterval(check, 5 * 60e3);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
 }
