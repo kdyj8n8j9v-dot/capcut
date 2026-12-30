@@ -19,6 +19,11 @@ for (const [label, vp] of [["ipad", { width: 1180, height: 820 }], ["iphone", { 
   const jv = JSON.stringify(j).includes(s0.vids.length ? "" : "\"video\"");
   ok(s1.n === s0.n + 1 && s2.n === s0.n && Math.abs(s2.tot - s0.tot) < 0.05, "копия ушла с дорожки, длина ролика как была " + JSON.stringify({ s0: s0.n, s1: s1.n, s2: s2.n, tot: [s0.tot, s2.tot] }));
   ok(s2.vids.length === s0.vids.length + 1 && jv, "появилось видео-наложение (графика), уходит сборщику " + JSON.stringify(s2.vids.at(-1)));
+  await page.locator(".panel-head >> text=Готово").click().catch(() => {});
+  await ed(() => { window.__ed.seek(1); document.querySelector(".play")?.click(); }); await page.waitForTimeout(700);
+  const tw = await ed(() => { const vs = [...document.querySelectorAll("video")]; const el = window.__ed.P.scene.elements.find((e) => e.kind === "video"); return { paused: vs.filter((v) => v.paused).length, all: vs.length, vol: el.style.volume || 0 }; });
+  await ed(() => window.__ed.pause());
+  ok(tw.paused >= 1 && tw.vol === 0, "копия поверх оригинала: свой декодер стоит (кадр — от основного), звук не двойной " + JSON.stringify(tw));
   await page.screenshot({ path: `tests/shots/toov-${label}.png` });
   await page.locator('[data-tool="undo"]').first().click(); await page.waitForTimeout(400);
   const s3 = await st();

@@ -692,7 +692,7 @@ export async function openEditor(P, onExit) {
     if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fz.timestamp, mix, px);
     else if (rec && rec.ok) {
       // замедление: кадры исходника реже, чем экран, — новый кадр плавно проявляется поверх прошлого (смешивание)
-      const cf = (rec.cf?.fps || 30) * rateAt(loc.clip, loc.local), blend = playing && rec.rvfc && cf < 45 && !loc.clip.reverse && loc.clip.freeze == null ? 1000 / cf : 0;
+      const rt = rateAt(loc.clip, loc.local), cf = (rec.cf?.fps || 30) * rt, blend = playing && rec.rvfc && rt < 0.99 && cf < 45 && !loc.clip.reverse && loc.clip.freeze == null ? 1000 / cf : 0;
       // на паузе тот же кадр не грузится в видеокарту заново (правка текста, ползунков — только перерисовка): ключ — время, кадр, размер
       const v = rec.v, fk = playing && rec.rvfc ? v.__f : !v.seeking && v.readyState >= 2 ? `p${v.currentTime}|${v.__f}|${canvas.width}x${canvas.height}|${fr?.scale ?? 1}` : null;
       R.draw(v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fk, mix, px, blend);
@@ -1078,7 +1078,7 @@ export async function openEditor(P, onExit) {
       scVids = sceneVideos(P, scRes, total()); for (const o of scVids) loadOv(o);   // видео в графике: свой <video>, как у видео-наложения
       for (const el of P.scene.elements) if (el.kind === "text" || el.kind === "title") { const f = el.style?.font || (el.kind === "title" ? TEXT_DEFAULT.font : SCENE_STYLE.text.font); if (!fontReady(f)) loadFont(f); }
     }
-    return { res: scRes, img: (k, el) => { if (el && el.kind === "video") { const r = ovVids.get("sc:" + el.id); return r && r.ok ? r.v : null; } return k ? ovImgs.get(k)?.img || (loadMaskImg(k), null) : null; }, mk: newCv };
+    return { res: scRes, img: (k, el) => { if (el && el.kind === "video") { const tw = twinOv(scVids.find((o) => o.id === "sc:" + el.id)); if (tw) return tw; const r = ovVids.get("sc:" + el.id); return r && r.ok ? r.v : null; } return k ? ovImgs.get(k)?.img || (loadMaskImg(k), null) : null; }, mk: newCv };
   }
   function loadMaskImg(k) { if (k && !ovImgs.has(k)) loadOv({ kind: "image", image: k }); }
   async function loadOv(o) {
@@ -1109,10 +1109,20 @@ export async function openEditor(P, onExit) {
   const ovGain = (o) => { const v = o.volume ?? 0; if (v <= 0) return 0; const a = t - o.start, b = o.end - t, fi = o.fadeIn || 0, fo = o.fadeOut || 0;
     return v * (fi > 0 ? Math.min(1, a / fi) : 1) * (fo > 0 ? Math.min(1, b / fo) : 1); };
   // видео-наложения идут вместе с основным: на паузе стоят на нужном кадре, при воспроизведении — играют
+  // видео поверх, которое сейчас показывает тот же файл и тот же момент, что основной клип (копия → «В наложение»),
+  // берёт кадр у основного видео: второй декодер того же кадра не нужен (на телефоне два видео сразу — вдвое тяжелее)
+  function twinOv(o) {
+    if (!o || o.kind !== "video" || (o.volume ?? 0) > 0 || t < o.start || t >= o.end) return null;
+    const loc = locate(t); if (!loc || loc.clip.media !== o.media || loc.clip.reverse || loc.clip.freeze != null) return null;
+    const rec = vids.get(o.media); if (!rec || !rec.ok) return null;
+    const want = (o.from || 0) + (t - o.start), have = srcAt(loc.clip, loc.local);
+    return Math.abs(want - have) < 0.02 && Math.abs(rateAt(loc.clip, loc.local) - 1) < 0.01 ? rec.v : null;
+  }
   function syncOv() {
     for (const o of [...P.overlays, ...scVids]) {   // и видео графики сцены (те же правила)
       if (o.kind !== "video") continue;
       const r = ovVids.get(o.id); if (!r || !r.ok) continue;
+      if (twinOv(o)) { if (!r.v.paused) r.v.pause(); continue; }   // кадр берётся у основного видео
       const on = t >= o.start && t < o.end, want = (o.from || 0) + (t - o.start);
       if (!on) { if (!r.v.paused) r.v.pause(); continue; }
       // muted меняется только вместе с громкостью (на iPad включать звук можно лишь после касания), края — через volume
@@ -2594,7 +2604,7 @@ export async function openEditor(P, onExit) {
     layout(); t = Math.min(at, Math.max(0, total() - 0.05)); seek(t);
     const o = out(), cover = Math.max(o.w / (m.w || o.w), o.h / (m.h || o.h)) * (m.w || o.w) / o.w;   // во весь кадр, как клип
     ovToScene({ id: uid(), kind: "video", media: c.media, from: c.in, start: 0, end: slow ? Math.abs(c.out - c.in) : ln, x: 0.5, y: 0.5, scale: +cover.toFixed(4), rot: 0, opacity: 1, radius: 0,
-      in: "none", out: "none", inDur: 0.3, outDur: 0.3, loop: "none", volume: c.mute ? 0 : (c.volume ?? 1) },
+      in: "none", out: "none", inDur: 0.3, outDur: 0.3, loop: "none", volume: twin || c.mute ? 0 : (c.volume ?? 1) },   // копия поверх оригинала — без звука (иначе звук двойной)
       (twin ? "Копия — наложением поверх оригинала. " : "Клип — наложением. ") + (slow ? "Скорость/обратный ход у наложения — обычные. " : "") + "Двигайте, маска и кадр — в «Свойствах».");
     oneStep = 0;
   }
