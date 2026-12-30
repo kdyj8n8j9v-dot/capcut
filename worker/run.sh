@@ -8,6 +8,9 @@
 #   export-prep / export-part i/K / export-final — то же параллельно на нескольких машинах (studio-worker.yml)
 # MEGA_EMAIL / MEGA_PASSWORD — секреты репозитория (Settings → Secrets → Actions), не в git.
 set -euo pipefail
+# скрыть имя в журнале (репозиторий публичный). Короткие (<4) и чисто цифровые имена («1.MOV», «3») не скрываем:
+# они ничего не раскрывают, а маска «1» прячет каждую цифру 1 — и GitHub выбрасывает выходы задания (список частей сборки)
+mask() { local v="$1"; [ ${#v} -ge 4 ] || return 0; [[ "$v" =~ ^[0-9]+$ ]] && return 0; echo "::add-mask::$v"; }
 cd "$(dirname "$0")/.."
 . ./cloud.conf
 job=$1; arg=$2
@@ -30,7 +33,7 @@ for l in sys.stdin:
     if l: print("  похожее имя есть в папке:", os.path.dirname(l) or "/", "· расширение:", os.path.splitext(l)[1] or "нет")' >&2 || true
       exit 1
     fi
-    echo "::add-mask::$arg"; echo "::add-mask::${arg%.*}"   # репозиторий публичный: имя ролика в журнале скрыто
+    mask "$arg"; mask "${arg%.*}"   # репозиторий публичный: имя ролика в журнале скрыто
     ANY_SOURCE=1 bash scripts/cloud.sh pull "$arg"
     src="originals/$arg"; [ -f "$src" ] || { echo "файл не скачался или это не видео" >&2; exit 1; }
     stem="${arg%.*}"; mkdir -p work
@@ -86,7 +89,7 @@ PY
     mkdir -p work; mega-get "$STUDIO/jobs/$req.json" "work/$req.job.json" >/dev/null || { echo "задание слежения не найдено в MEGA" >&2; exit 1; }
     f=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["file"])' "work/$req.job.json")
     name=$(bash scripts/cloud.sh list | python3 worker/find.py "$f"); [ -n "$name" ] || { echo "в MEGA «$IN» нет такого файла" >&2; exit 1; }
-    echo "::add-mask::$name"; echo "::add-mask::${name%.*}"; stem="${name%.*}"
+    mask "$name"; mask "${name%.*}"; stem="${name%.*}"
     mega-get "$STUDIO/$stem.proxy.mp4" "work/$req.proxy.mp4" >/dev/null || { echo "копии для монтажа ещё нет" >&2; exit 1; }
     python3 worker/track.py "work/$req.proxy.mp4" "work/$req.job.json" "work/$req.track.json"
     mega_up "work/$req.track.json" "$STUDIO/jobs" ;;
@@ -96,7 +99,7 @@ PY
     req="$arg"; case "$req" in *[!A-Za-z0-9]*|"") echo "плохой номер задания" >&2; exit 2 ;; esac
     bash scripts/cloud.sh status >/dev/null
     if [ "$req" = selftest ]; then   # проверка: 2 с первого файла из IN, ничего не загружается
-      first=$(bash scripts/cloud.sh list | python3 worker/find.py "*"); echo "::add-mask::$first"; echo "::add-mask::${first%.*}"
+      first=$(bash scripts/cloud.sh list | python3 worker/find.py "*"); mask "$first"; mask "${first%.*}"
       python3 -c "import onnxruntime" 2>/dev/null || pip install -q onnxruntime >/dev/null
       mkdir -p originals work; mega-get "$IN/$first" originals/ >/dev/null
       echo '{"ranges": [[1, 3]]}' > work/st.job.json; t0=$SECONDS
@@ -110,7 +113,7 @@ print('маска: кадр', pm.w, 'x', pm.h, '; доля человека в �
     mkdir -p work; mega-get "$STUDIO/jobs/$req.json" "work/$req.job.json" >/dev/null || { echo "задание не найдено в MEGA" >&2; exit 1; }
     f=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["file"])' "work/$req.job.json")
     name=$(bash scripts/cloud.sh list | python3 worker/find.py "$f"); [ -n "$name" ] || { echo "в MEGA «$IN» нет такого файла" >&2; exit 1; }
-    echo "::add-mask::$name"; echo "::add-mask::${name%.*}"; stem="${name%.*}"
+    mask "$name"; mask "${name%.*}"; stem="${name%.*}"
     python3 -c "import onnxruntime" 2>/dev/null || pip install -q onnxruntime >/dev/null
     mkdir -p originals; [ -f "originals/$name" ] || mega-get "$IN/$name" originals/ >/dev/null
     python3 worker/person.py "originals/$name" "work/$req.job.json" "work/$req"
@@ -123,7 +126,7 @@ print('маска: кадр', pm.w, 'x', pm.h, '; доля человека в �
     # стабилизация для клипа, подготовленного раньше: движение камеры по готовой копии (оригинал не нужен, ~1 мин)
     arg=$(bash scripts/cloud.sh list | python3 worker/find.py "$arg")
     [ -n "$arg" ] || { echo "в MEGA «$IN» нет такого файла" >&2; exit 1; }
-    echo "::add-mask::$arg"; echo "::add-mask::${arg%.*}"
+    mask "$arg"; mask "${arg%.*}"
     stem="${arg%.*}"; mkdir -p work
     mega-get "$STUDIO/$stem.proxy.mp4" "work/$stem.proxy.mp4" >/dev/null || { echo "копии для монтажа ещё нет" >&2; exit 1; }
     python3 worker/motion.py "work/$stem.proxy.mp4" "work/$stem.motion.json"
@@ -138,7 +141,7 @@ print('маска: кадр', pm.w, 'x', pm.h, '; доля человека в �
     if [ "$req" = selftest ]; then
       echo "Стабилизация на искусственных роликах (tests/stabbench.py):"; python3 tests/stabbench.py mid
       first=$(bash scripts/cloud.sh list | python3 worker/find.py "*"); [ -n "$first" ] || { echo "в «$IN» нет видео" >&2; exit 1; }
-      echo "::add-mask::$first"; echo "::add-mask::${first%.*}"
+      mask "$first"; mask "${first%.*}"
       python3 - "$first" > work/project.json <<'PY'
 import json, sys
 print(json.dumps({"id": "selftest", "name": "selftest", "output": {"w": 2160, "h": 3840}, "clips": {"a": {"file": sys.argv[1]}},
@@ -252,9 +255,9 @@ print(json.dumps(p, ensure_ascii=False))
 PY
     fi
     name=$(python3 -c 'import json,sys;p=json.load(open(sys.argv[1]));print((p.get("name") or p.get("id") or "edit").replace("/","-"))' work/project.json)
-    echo "::add-mask::$name"
+    mask "$name"
     files=$(python3 -c 'import json,sys;p=json.load(open(sys.argv[1]));u={s["clip"] for s in p["timeline"]}|{o["clip"] for o in p.get("overlays") or [] if o.get("kind")=="video"}|{v["media"] for v in (p.get("scene") or {}).get("videos") or [] if v.get("media") in p["clips"]};print("\n".join(p["clips"][k]["file"] for k in u))' work/project.json)
-    while IFS= read -r f; do echo "::add-mask::$f"; echo "::add-mask::${f%.*}"; ANY_SOURCE=1 bash scripts/cloud.sh pull "$f" </dev/null; [ -f "originals/$f" ] || { echo "оригинал не скачался" >&2; exit 1; }; done <<< "$files"
+    while IFS= read -r f; do mask "$f"; mask "${f%.*}"; ANY_SOURCE=1 bash scripts/cloud.sh pull "$f" </dev/null; [ -f "originals/$f" ] || { echo "оригинал не скачался" >&2; exit 1; }; done <<< "$files"
     if [ "$job" = export-prep ]; then
       if [ "$req" = selftest ]; then echo "Кодирование на настоящем видео (качество и скорость):"; bash tests/encbench.sh "originals/$first" 1 || true; fi
       python3 render.py work/project.json --audio work/audio.wav
@@ -317,7 +320,7 @@ PY
     # склейка частей без перекодирования + звук; проверка; доставка (как раньше)
     req="$arg"; mv pack/work . ; mkdir -p work
     name=$(python3 -c 'import json,sys;p=json.load(open(sys.argv[1]));print((p.get("name") or p.get("id") or "edit").replace("/","-"))' work/project.json)
-    echo "::add-mask::$name"
+    mask "$name"
     ls parts/part_*.mov | sort | sed "s|^|file '$PWD/|; s|\$|'|" > work/parts.txt
     echo "частей: $(wc -l < work/parts.txt)"
     ffmpeg -v error -y -f concat -safe 0 -i work/parts.txt -i work/audio.wav -map 0:v -map 1:a -c:v copy -tag:v hvc1 \
