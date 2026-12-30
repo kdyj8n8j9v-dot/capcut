@@ -2189,19 +2189,47 @@ export async function openEditor(P, onExit) {
       track.setPointerCapture(e.pointerId);
       return;
     }
-    press = { el, clip, x: e.clientX, y: e.clientY, id: e.pointerId, timer: setTimeout(() => {
+    // перестановка: пальцем — долгое нажатие (0,38 с), мышью — сразу, как в CapCut Pro (тянуть тело клипа)
+    const startMove = () => {
       if (!press) return;
+      if (lockedT("vid")) { press = null; return toast("Дорожка видео закреплена (🔒 в «Дорожках»)"); }
       pause(); begin();
       const rects = [...track.querySelectorAll(".clip")].map((c) => c.getBoundingClientRect());
-      drag = { kind: "move", clip, el, x: press.x, id: press.id, rects, from: P.clips.indexOf(clip), to: P.clips.indexOf(clip) };
+      drag = { kind: "move", clip, el, x: press.x, id: press.id, rects, sl0: scroll.scrollLeft, from: P.clips.indexOf(clip), to: P.clips.indexOf(clip) };
       el.classList.add("lift"); track.classList.add("moving");
       try { track.setPointerCapture(press.id); } catch {}
       navigator.vibrate && navigator.vibrate(10);
       press = null;
-    }, 380) };
+    };
+    press = { el, clip, x: e.clientX, y: e.clientY, id: e.pointerId, mouse: e.pointerType === "mouse", start: startMove, timer: e.pointerType === "mouse" ? 0 : setTimeout(startMove, 380) };
   });
+  // пока клип поднят пальцем, дорожка не прокручивается (иначе iOS отменяет касание и перестановка срывается)
+  track.addEventListener("touchmove", (e) => { if (drag && drag.kind === "move") e.preventDefault(); }, { passive: false });
+  // клип у края дорожки — дорожка сама едет в ту сторону (длинный ролик)
+  let edgeRaf = 0;
+  const edgeScroll = () => {
+    edgeRaf = 0; if (!drag || drag.kind !== "move" || drag.ex == null) return;
+    const b = scroll.getBoundingClientRect(), z = 48, v = drag.ex < b.left + z ? -(b.left + z - drag.ex) : drag.ex > b.right - z ? drag.ex - (b.right - z) : 0;
+    if (!v) return;
+    scroll.scrollLeft += v * 0.35; moveTo(drag.ex); edgeRaf = requestAnimationFrame(edgeScroll);
+  };
+  function moveTo(cx) {
+    const dx = cx - drag.x + (scroll.scrollLeft - drag.sl0);   // с учётом прокрутки дорожки
+    drag.el.style.transform = `translateX(${dx}px) scale(1.04)`;
+    const r = drag.rects, mid = r[drag.from].left + r[drag.from].width / 2 + dx;
+    let to = 0;
+    r.forEach((q, i) => { if (i !== drag.from && mid > q.left + q.width / 2) to = i < drag.from ? i + 1 : i; });
+    if (!r.some((q, i) => i !== drag.from && mid > q.left + q.width / 2)) to = 0;
+    drag.to = to;
+    [...track.querySelectorAll(".clip")].forEach((c, i) => {
+      if (i === drag.from) return;
+      const w = r[drag.from].width + 2;
+      c.style.transform = i > drag.from && i <= to ? `translateX(${-w}px)` : i < drag.from && i >= to ? `translateX(${w}px)` : "";
+    });
+  }
   track.addEventListener("pointermove", (e) => {
-    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) { clearTimeout(press.timer); press = null; }
+    if (press && press.mouse && Math.abs(e.clientX - press.x) > 4) press.start();   // мышью — тянуть сразу
+    else if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) { clearTimeout(press.timer); press = null; }
     if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.x;
     if (drag.kind === "trim") {
@@ -2216,17 +2244,8 @@ export async function openEditor(P, onExit) {
       if (rec && rec.ok) rec.v.currentTime = drag.side === "l" ? c.in : c.out - 0.03;
       tAll.textContent = fmtTime(total()); draw();
     } else {
-      drag.el.style.transform = `translateX(${dx}px) scale(1.04)`;
-      const r = drag.rects, mid = r[drag.from].left + r[drag.from].width / 2 + dx;
-      let to = 0;
-      r.forEach((q, i) => { if (i !== drag.from && mid > q.left + q.width / 2) to = i < drag.from ? i + 1 : i; });
-      if (!r.some((q, i) => i !== drag.from && mid > q.left + q.width / 2)) to = 0;
-      drag.to = to;
-      [...track.querySelectorAll(".clip")].forEach((c, i) => {
-        if (i === drag.from) return;
-        const w = r[drag.from].width + 2;
-        c.style.transform = i > drag.from && i <= to ? `translateX(${-w}px)` : i < drag.from && i >= to ? `translateX(${w}px)` : "";
-      });
+      drag.ex = e.clientX; moveTo(e.clientX);
+      if (!edgeRaf) edgeRaf = requestAnimationFrame(edgeScroll);
     }
   });
   const endDrag = (e) => {
@@ -2236,7 +2255,7 @@ export async function openEditor(P, onExit) {
     track.classList.remove("moving");
     if (d.kind === "trim") { track.dataset.justDragged = "1"; setTimeout(() => delete track.dataset.justDragged, 50); ripple(d.t0 + d.len0, len(d.clip) - d.len0); }   // не снимать выбор щелчком; объекты после клипа — следом
     if (d.kind === "move") {
-      if (d.to !== d.from) { P.clips.splice(d.to, 0, P.clips.splice(d.from, 1)[0]); sel = d.clip.id; } else undo.pop();
+      if (d.to !== d.from) { P.clips.splice(d.to, 0, P.clips.splice(d.from, 1)[0]); sel = d.clip.id; toast("Клип переставлен"); } else undo.pop();
       track.dataset.justDragged = "1"; setTimeout(() => delete track.dataset.justDragged, 50);
     }
     layout(); seek(d.kind === "trim" ? (d.side === "l" ? d.t0 : d.t0 + len(d.clip) - 0.03) : startOf(P.clips.indexOf(d.clip)));
@@ -2252,7 +2271,7 @@ export async function openEditor(P, onExit) {
     const i = P.clips.indexOf(c), a = startOf(i), b = a + len(c), tx = clamp(a + (e.clientX - el.getBoundingClientRect().left) / pps, a + 0.02, b - 0.02);
     selectClip(c.id); seek(tx);
     ctxMenu(e.clientX, e.clientY, [["Разрезать здесь", "⌘B", () => split()], ["Копия", "⌘D", () => duplicate()], ["Стоп-кадр здесь", "", () => freezeHere()],
-      [c.reverse ? "Снова вперёд" : "Наоборот", "", () => toggleReverse()], ["Звук отдельно", "", () => extractAudio()], ["В наложение", "", () => clipToOverlay()], ["Скорость…", "", () => { if (panel !== "speed") openPanel("speed"); }],
+      [c.reverse ? "Снова вперёд" : "Наоборот", "", () => toggleReverse()], ["Звук отдельно", "", () => extractAudio()], ["В наложение", "", () => clipToOverlay()], ["Переставить левее", "", () => shiftClip(-1)], ["Переставить правее", "", () => shiftClip(1)], ["Скорость…", "", () => { if (panel !== "speed") openPanel("speed"); }],
       ["Кадр…", "", () => { if (panel !== "frame") openPanel("frame"); }], ["Цвет клипа…", "", () => { colorScope = 1; if (panel !== "color") openPanel("color"); else renderPanel(); }], null, ["Удалить", "Delete", () => remove(), true]]);
   });
 
@@ -2586,6 +2605,14 @@ export async function openEditor(P, onExit) {
     ripple(at + ln, -ln);
     layout(); seek(Math.min(at, total())); save();
     toast("Удалено. Вернуть — стрелка «Отменить» вверху");
+  }
+  // переставить выбранный клип на одно место влево/вправо (меню клипа, «⋯» на iPhone, поиск) — без перетаскивания
+  function shiftClip(d) {
+    const i = P.clips.findIndex((c) => c.id === sel), j = i + d; if (i < 0) return toast("Выберите клип");
+    if (j < 0 || j >= P.clips.length) return toast(d < 0 ? "Клип уже первый" : "Клип уже последний");
+    if (lockedT("vid")) return toast("Дорожка видео закреплена (🔒 в «Дорожках»)");
+    begin(); pause(); const [c] = P.clips.splice(i, 1); P.clips.splice(j, 0, c); sel = c.id;
+    layout(); seek(startOf(j)); save(); toast(d < 0 ? "Клип левее" : "Клип правее");
   }
   // «В наложение» (как Switch to overlay в CapCut): клип уходит с основной дорожки на слой поверх — видео графики сцены.
   // Если это копия соседнего клипа слева (то же видео, тот же отрезок) — наложение встаёт ровно поверх оригинала
@@ -4293,6 +4320,7 @@ export async function openEditor(P, onExit) {
         ["Стоп-кадр", "стоп кадр заморозить freeze пауза", C + "Стоп-кадр", clip(() => freezeHere())],
         ["Наоборот (обратный ход)", "наоборот обратный ход реверс назад", C + "Наоборот", clip(() => toggleReverse())],
         ["В наложение (клип поверх)", "в наложение наложение поверх картинка в картинке pip копия клипа слой", C + "В наложение", clip(() => clipToOverlay())],
+        ["Поменять клипы местами", "поменять местами переставить порядок переместить клип влево вправо", "Долго держать клип и тянуть (мышью — сразу); или правая кнопка → «Переставить левее/правее»", clip(() => shiftClip(-1))],
         ["Громкость клипа, затухание", "громкость звук клипа затухание тише без звука", C + "Громкость", clip(show("cvol"))],
         ["Отделить звук от видео", "звук отдельно отделить извлечь аудио", C + "Звук отдельно", clip(() => extractAudio())],
         ["Кадр: место, размер, поворот, отражение", "кадр размер масштаб поворот отражение зеркало зум обрезка фон", C + "Кадр", clip(show("frame"))],
