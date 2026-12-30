@@ -24,6 +24,7 @@ node tests/megauptest.mjs || r=1   # загрузчик MEGA на WebCrypto = me
 node tests/megadowntest.mjs || r=1   # скачиватель MEGA на WebCrypto = megajs, MAC, повтор куска
 NODE_PATH=$(npm root -g) node tests/colorui.mjs || r=1   # колёса и кривые в приложении
 NODE_PATH=$(npm root -g) node tests/toovtest.mjs || r=1   # «В наложение»: клип → видео поверх, одна отмена
+NODE_PATH=$(npm root -g) node tests/reordertest.mjs || r=1   # поменять клипы местами: палец (долгое), мышь (сразу), меню
 node tests/scenetest.mjs || r=1   # сцена: время от слов, клипов, меток
 node tests/easetest.mjs || r=1   # кривые сцены = GSAP
 node tests/scenedraw.mjs || r=1   # рисование сцены в node
