@@ -241,7 +241,8 @@ for g in [p.get("grade") or {}] + [s.get("grade") or {} for s in p.get("timeline
     if luts[path]:
         lut["file"] = luts[path]
 # «за человеком»: маски человека для клипов (worker/person.py) — из MEGA «.studio/<имя>.person.pm»
-if any(o.get("behind") for o in p.get("overlays") or []) or any(not e.get("parent") and (e.get("style") or {}).get("behind") for e in (p.get("scene") or {}).get("elements") or []):
+# (и для «Вырезать человека» — графика style.cut, и «Размыть фон» — клип pbg)
+if any(o.get("behind") for o in p.get("overlays") or []) or any((not e.get("parent") and (e.get("style") or {}).get("behind")) or (e.get("style") or {}).get("cut") for e in (p.get("scene") or {}).get("elements") or []) or any(s.get("pbg") for s in p.get("timeline") or []):
     os.makedirs("originals", exist_ok=True)
     for k, c in p["clips"].items():
         st = os.path.splitext(c["file"])[0]

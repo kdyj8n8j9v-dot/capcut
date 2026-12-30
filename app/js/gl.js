@@ -21,7 +21,7 @@ precision mediump float;
 #endif
 `;
 const FS_FRAME = `${PREC} varying vec2 v; uniform sampler2D tex;
-uniform vec2 uOut, uSrc, uOff, uC; uniform float uS; uniform vec4 uStab; uniform float uFill; uniform vec2 uFlip;
+uniform vec2 uOut, uSrc, uOff, uC; uniform float uS; uniform vec4 uStab; uniform float uFill; uniform vec2 uFlip; uniform float uA;
 // «Фон» клипа (как «Холст» в CapCut Pro): uBg 1 — размытая копия (bgT, тот же кадр «заполнить», ⅛ размера), 2 — цвет uBgC
 uniform sampler2D bgT; uniform float uBg; uniform vec3 uBgC;
 // «Дорисовать края» (стабилизация): за краем исходника — его отражение, размытое 5×5 точками с шагом 1,25 % ширины
@@ -38,8 +38,29 @@ void main(){
   vec2 s = q/uSrc + 0.5;
   s = mix(s, 1. - s, uFlip);   // «Отразить» клип (render.py: cv2.flip исходника)
   if (s.x<0.||s.y<0.||s.x>1.||s.y>1.) gl_FragColor = vec4(uFill > 0.5 ? fillAt(s) : uBg > 1.5 ? uBgC : uBg > 0.5 ? texture2D(bgT, v).rgb : vec3(0.), 1.);
-  else gl_FragColor = vec4(texture2D(tex, s).rgb, 1.);
+  else gl_FragColor = vec4(uA > 0.5 ? vec3(texture2D(tex, s).a) : texture2D(tex, s).rgb, 1.);   // uA — маска человека (её доля — в прозрачности)
 }`;
+// «Вырезать человека» (scene.mjs cutMatrix, render.py cut_layers): точка кадра o → точка исходника s = Mi·o;
+// кадр = mix(кадр, исходник(s), маска(s)·a). Вне исходника — ничего. До цвета: человек красится вместе с новым фоном.
+const FS_CUT = `${PREC} varying vec2 v; uniform sampler2D tex, src, mt; uniform mat3 Mi; uniform float a, useMt;
+void main(){ vec3 b = texture2D(tex, v).rgb; vec2 s = (Mi*vec3(v.x, 1.-v.y, 1.)).xy;
+  float m = (s.x<0.||s.y<0.||s.x>1.||s.y>1.) ? 0. : a*(useMt > 0.5 ? texture2D(mt, s).a : 1.);
+  gl_FragColor = vec4(mix(b, texture2D(src, s).rgb, m), 1.); }`;
+// «Размыть фон» (render.py person_bg): уменьшение «по площади» до 192 точек по высоте с весом фона (1 − маска),
+// чтобы человек не растекался ореолом; размытие гауссом σ = 6·blur (±18); фон = размытое / вес, темнее, бледнее
+const FS_PDOWN = `${PREC} varying vec2 v; uniform sampler2D tex, mv; uniform vec2 px, fp;
+void main(){ vec4 a = vec4(0.);
+  for(int i=0;i<8;i++) for(int j=0;j<8;j++){ vec2 q = v + (vec2(float(i),float(j))-3.5)/8.*fp*px; float w = 1. - texture2D(mv, q).r; a += vec4(texture2D(tex, q).rgb*w, w); }
+  gl_FragColor = a/64.; }`;
+const FS_BLUR4 = `${PREC} varying vec2 v; uniform sampler2D tex; uniform vec2 dir; uniform float sigma;
+void main(){ vec4 a = vec4(0.); float w = 0.;
+  for(int i=-18;i<=18;i++){ float k = exp(-float(i*i)/(2.*sigma*sigma)); a += k*texture2D(tex, v + dir*float(i)); w += k; }
+  gl_FragColor = a/w; }`;
+const FS_PBG = `${PREC} varying vec2 v; uniform sampler2D tex, mv, bl; uniform float blur, dim, desat;
+void main(){ vec3 b = texture2D(tex, v).rgb; float m = texture2D(mv, v).r; vec4 q = texture2D(bl, v);
+  vec3 g = blur > 0. && q.a > 0.002 ? q.rgb/q.a : b;
+  g *= 1. - 0.7*dim; g = mix(g, vec3(dot(g, vec3(0.2126, 0.7152, 0.0722))), desat);
+  gl_FragColor = vec4(mix(g, b, m), 1.); }`;
 // наплыв: смешать два кадра (уже поставленных в кадр) — w от 0 (первый) до 1 (второй)
 const FS_MIX = `${PREC} varying vec2 v; uniform sampler2D tex, tex2; uniform float w;
 void main(){ gl_FragColor = vec4(mix(texture2D(tex, v).rgb, texture2D(tex2, v).rgb, w), 1.); }`;
@@ -206,7 +227,7 @@ export function createRenderer(canvas) {
     const u = {};
     return { p, u: (n) => u[n] ??= gl.getUniformLocation(p, n) };
   };
-  const P = { frame: prog(FS_FRAME), mix: prog(FS_MIX), down: prog(FS_DOWN), blur: prog(FS_BLUR), grade: prog(FS_GRADE), fx: prog(FS_FX) };
+  const P = { frame: prog(FS_FRAME), mix: prog(FS_MIX), down: prog(FS_DOWN), blur: prog(FS_BLUR), grade: prog(FS_GRADE), fx: prog(FS_FX), cut: prog(FS_CUT), pdown: prog(FS_PDOWN), blur4: prog(FS_BLUR4), pbg: prog(FS_PBG) };
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -254,6 +275,7 @@ export function createRenderer(canvas) {
   const src2 = tex(), A = target(), B = target(), C = target(), D = target(), E = target();
   const F = target(), G = target(), Q1 = target(), Q2 = target(), T1 = target(), T2 = target();
   const BG1 = target(), BG2 = target(), BG3 = target(), BG4 = target(), PB = target(), PM = target();
+  const CU1 = target(), CU2 = target(), MV = target(), PQ1 = target(), PQ2 = target(), cutT = tex(), mtT = tex();   // человек и фон
   let tArr = 0, prevOk = false;   // фон клипа (и второго — в наплыве)   // эффекты: кадр, промежуточный, размытый, шлейф
   let trail = [T1, T2];
   let last2 = null, lastFrame2 = null;
@@ -278,7 +300,10 @@ export function createRenderer(canvas) {
     // pfx — эффекты по точкам кадра в этот момент (effects.mjs pfxAt): [{ k, a, d?, bands? }]
     // blend — замедление в превью: мс между кадрами исходника при этой скорости; новый кадр плавно проявляется поверх
     // прошлого за это время (как «смешивание кадров» в Resolve), без рывков на 0,25×. 0 — выкл.
-    draw(video, sw, sh, out, fr, g, frame, mix, pfx, blend = 0) {
+    // ex — человек и фон (docs/PERSON-PLAN.md): { pbg: {matte, blur, dim, desat} — «Размыть фон» по маске человека этого
+    // клипа (холст с долей человека в прозрачности, в точках исходника); cuts: [{video, matte, A, a}] — вырезанные люди
+    // (A — scene.mjs cutMatrix: исходник → доли кадра) }
+    draw(video, sw, sh, out, fr, g, frame, mix, pfx, blend = 0, ex = null) {
       const W = canvas.width, H = canvas.height;
       if (!video || !sw) { last = null; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return; }
       const fresh = frame == null || last !== video || lastFrame !== frame;
@@ -310,7 +335,7 @@ export function createRenderer(canvas) {
         pass(P.frame, T, w8, h8, from, (p) => {
           gl.uniform2f(p.u("uOut"), out.w, out.h); gl.uniform2f(p.u("uSrc"), w0, h0); gl.uniform2f(p.u("uOff"), 0, 0); gl.uniform2f(p.u("uC"), 1, 0);
           gl.uniform1f(p.u("uS"), Math.max(out.w / w0, out.h / h0)); gl.uniform2f(p.u("uFlip"), f.fh ? 1 : 0, f.fv ? 1 : 0);
-          gl.uniform4f(p.u("uStab"), 0, 0, 0, 1); gl.uniform1f(p.u("uFill"), 0); gl.uniform1f(p.u("uBg"), 0);
+          gl.uniform4f(p.u("uStab"), 0, 0, 0, 1); gl.uniform1f(p.u("uFill"), 0); gl.uniform1f(p.u("uBg"), 0); gl.uniform1f(p.u("uA"), 0);
         });
         pass(P.blur, U, w8, h8, T.t, (p) => { gl.uniform2f(p.u("dir"), 1 / w8, 0); gl.uniform1f(p.u("sigma"), sigma); });
         pass(P.blur, T, w8, h8, U.t, (p) => { gl.uniform2f(p.u("dir"), 0, 1 / h8); gl.uniform1f(p.u("sigma"), sigma); });
@@ -328,7 +353,7 @@ export function createRenderer(canvas) {
           gl.uniform1f(p.u("uS"), Math.max(out.w / w0, out.h / h0) * (f.scale || 1));
           gl.uniform2f(p.u("uFlip"), f.fh ? 1 : 0, f.fv ? 1 : 0);
           const st = f.stab; gl.uniform4f(p.u("uStab"), st ? st[0] * w0 : 0, st ? st[1] * h0 : 0, st ? st[2] : 0, st ? st[3] : 1);
-          gl.uniform1f(p.u("uFill"), st && st[4] ? 1 : 0);
+          gl.uniform1f(p.u("uFill"), st && st[4] && !f.alpha ? 1 : 0); gl.uniform1f(p.u("uA"), f.alpha ? 1 : 0);
         });
       };
       framePass(A, src, fr, sw, sh);
@@ -354,6 +379,35 @@ export function createRenderer(canvas) {
           pass(P.mix, E, W, H, A.t, (p) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, D.t); gl.uniform1i(p.u("tex2"), 1); gl.uniform1f(p.u("w"), Math.min(1, Math.max(0, mix.w))); gl.activeTexture(gl.TEXTURE0); });
           base = E;
         }
+      }
+      const up = (t, img) => { gl.bindTexture(gl.TEXTURE_2D, t); try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); return true; } catch { return false; } };
+      const pb = ex && ex.pbg;
+      if (pb && pb.matte && ((pb.blur || 0) > 0 || (pb.dim || 0) > 0 || (pb.desat || 0) > 0) && up(mtT, pb.matte)) {   // «Размыть фон»
+        size(MV, W, H);
+        framePass(MV, mtT, { ...fr, bg: null, alpha: true }, sw, sh);   // маска — тем же кадром, что и видео
+        const hq = 192, wq = Math.max(2, Math.round(hq * W / H));
+        size(PQ1, wq, hq); size(PQ2, wq, hq);
+        pass(P.pdown, PQ1, wq, hq, base.t, (p) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, MV.t); gl.uniform1i(p.u("mv"), 1); gl.activeTexture(gl.TEXTURE0);
+          gl.uniform2f(p.u("px"), 1 / W, 1 / H); gl.uniform2f(p.u("fp"), W / wq, H / hq); });
+        const sg = Math.max(0.3, 6 * (pb.blur || 0));
+        pass(P.blur4, PQ2, wq, hq, PQ1.t, (p) => { gl.uniform2f(p.u("dir"), 1 / wq, 0); gl.uniform1f(p.u("sigma"), sg); });
+        pass(P.blur4, PQ1, wq, hq, PQ2.t, (p) => { gl.uniform2f(p.u("dir"), 0, 1 / hq); gl.uniform1f(p.u("sigma"), sg); });
+        const to = base === CU1 ? CU2 : CU1; size(to, W, H);
+        pass(P.pbg, to, W, H, base.t, (p) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, MV.t); gl.uniform1i(p.u("mv"), 1);
+          gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, PQ1.t); gl.uniform1i(p.u("bl"), 2); gl.activeTexture(gl.TEXTURE0);
+          gl.uniform1f(p.u("blur"), pb.blur || 0); gl.uniform1f(p.u("dim"), pb.dim || 0); gl.uniform1f(p.u("desat"), pb.desat || 0); });
+        base = to;
+      }
+      for (const c of (ex && ex.cuts) || []) {   // вырезанные люди — поверх фона, до цвета
+        if (!c.video || !c.A || !(c.a > 0.001) || !up(cutT, c.video)) continue;
+        const hasM = !!(c.matte && up(mtT, c.matte)), [a, b, cc, d, e, f] = c.A, det = a * d - b * cc;
+        if (Math.abs(det) < 1e-9) continue;
+        const ia = d / det, ib = -b / det, ic = -cc / det, id = a / det, ie = -(ia * e + ic * f), iff = -(ib * e + id * f);
+        const to = base === CU1 ? CU2 : CU1; size(to, W, H);
+        pass(P.cut, to, W, H, base.t, (p) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, cutT); gl.uniform1i(p.u("src"), 1);
+          gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, mtT); gl.uniform1i(p.u("mt"), 2); gl.activeTexture(gl.TEXTURE0);
+          gl.uniformMatrix3fv(p.u("Mi"), false, [ia, ib, 0, ic, id, 0, ie, iff, 1]); gl.uniform1f(p.u("a"), c.a); gl.uniform1f(p.u("useMt"), hasM ? 1 : 0); });
+        base = to;
       }
       if (g.clarity || g.skin_smooth) {
         const w8 = Math.max(1, W >> 3), h8 = Math.max(1, H >> 3), sigma = Math.max(0.5, 0.012 * H / 8);

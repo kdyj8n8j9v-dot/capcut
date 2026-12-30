@@ -74,11 +74,16 @@ const ovSrc = (o) => srcs.get(o) || null;
 const SP = scene ? { clips: [], scene } : null, scImgs = new Map();
 for (const [k, f] of Object.entries((scene && scene.files) || {})) if (fs.existsSync(f)) { try { scImgs.set(k, await loadImage(fs.readFileSync(f))); } catch {} }
 // видео в графике: кадры тем же декодером Frames, что у видео-наложений; размер — как рамка элемента
-const scVid = ((scene && scene.videos) || []).map((v) => {
+// «Вырезать человека» (style.cut): не рисуется здесь — место по кадрам уходит в render.py (cuts.json), там он — часть видео до цвета
+const isCut = (el) => !!(el && el.kind === "video" && el.style && el.style.cut);
+const cutVids = ((scene && scene.videos) || []).filter((v) => isCut(scene.elements.find((e) => e.id === v.scene)) && scene.vfiles && scene.vfiles[v.media]);
+const rootOf = (id) => { let e = scene.elements.find((x) => x.id === id); while (e && e.parent) e = scene.elements.find((x) => x.id === e.parent) || null; return e ? e.id : id; };
+const cutRoots = new Set(cutVids.map((v) => rootOf(v.scene))), cutCv = cutVids.length ? createCanvas(W, H) : null, cuts = {};
+const scVid = ((scene && scene.videos) || []).filter((v) => !cutVids.includes(v)).map((v) => {
   const f = scene.vfiles && scene.vfiles[v.media], el = scene.elements.find((e) => e.id === v.scene);
   return f ? { ...v, src: f.src, w: f.w, h: f.h, scale: Math.min(1, Math.max(0.05, ((el && el.box && el.box.w) || 0.5) * ((el && el.style && el.style.scale) || 1))) } : null;
 }).filter(Boolean), scFrames = new Map();
-const scEnv = SP ? { img: (k, el) => { if (el && el.kind === "video") { const f = scFrames.get(el.id); return f && f.got ? f.cv : null; } return scImgs.get(k) || null; }, mk: (w, h) => createCanvas(w, h) } : null;
+const scEnv = SP ? { img: (k, el) => { if (el && el.kind === "video") { const f = scFrames.get(el.id); return f && f.got ? f.cv : null; } return scImgs.get(k) || null; }, mk: (w, h) => createCanvas(w, h), cut: () => {} } : null;
 const make = (w, h) => createCanvas(w, h);
 for (let n0 = 0; n0 < N; n0++) {
   const n = n0 + S0;   // номер кадра в ролике
@@ -100,6 +105,15 @@ for (let n0 = 0; n0 < N; n0++) {
     if (on && !f && !v.dead) { f = new Frames(v, n / fps); scFrames.set(v.scene, f); }
     if (on && f && !(await f.next())) { f.close(); v.dead = true; scFrames.set(v.scene, null); }
     if (!on && f && n / fps >= v.end) { f.close(); scFrames.set(v.scene, null); }
+  }
+  if (cutVids.length) {   // вырезанные люди этого кадра: [id, медиа, секунда исходника, α, матрица] — время как у Frames
+    const got = [];
+    drawScene(cutCv.getContext("2d"), W, H, n / fps, SP, { ...scEnv, only: cutRoots, cut: (el, m, a) => {
+      const v = cutVids.find((x) => x.scene === el.id); if (!v || n / fps < v.start || n / fps >= v.end) return;
+      const f = scene.vfiles[v.media], ts = (v.from || 0) + (n - Math.ceil(v.start * fps - 1e-9)) / fps;
+      got.push([el.id, v.media, +ts.toFixed(6), +a.toFixed(5), ...m(f.w, f.h).map((x) => +x.toFixed(7))]);
+    } });
+    if (got.length) cuts[n] = got;
   }
   const src = (o) => { const s = ovSrc(o); return s && s.src ? s.src : s; };
   const groups = blendGroups(n / fps, [...overlays, ...scBlends], effects);
@@ -133,5 +147,7 @@ for (const f of scFrames.values()) if (f && f.close) f.close();   // видео-
 await done;
 for (const L of bl) await L.done;
 if (BH) await BH.done;
-console.log(JSON.stringify({ ...b, blend: bl.map((L) => ({ mode: blendOf(L.m)[3], file: L.f })), ...(BH ? { behind: BH.f } : {}) }));
+const cutsF = out.replace(/\.mov$/, "") + ".cuts.json";
+if (cutVids.length) fs.writeFileSync(cutsF, JSON.stringify(cuts));
+console.log(JSON.stringify({ ...b, ...(cutVids.length ? { cuts: cutsF } : {}), blend: bl.map((L) => ({ mode: blendOf(L.m)[3], file: L.f })), ...(BH ? { behind: BH.f } : {}) }));
 process.exit(0);   // ничего не должно держать сборку

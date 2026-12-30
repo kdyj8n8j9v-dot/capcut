@@ -20,6 +20,7 @@ import { keysForJob, easeTail, frameAt, withCam } from "./keys.mjs";
 import { packFont } from "./fonts.js";
 import { bakeScene, sceneVideos, hideTracks } from "./scene.mjs";
 import { speechSpans } from "./duck.mjs";
+import { pbgOn } from "./person.mjs";
 
 const safe = (n) => (n || "Ролик").replace(/[\/\\:*?"<>|]/g, "-").trim() || "Ролик";
 const r3 = (x) => Math.round(x * 1000) / 1000;
@@ -57,7 +58,7 @@ export function buildJob(P, out, req) {
   return {
     id: req, name: safe(P.name), output: { w: out.w, h: out.h }, ...(P.fps ? { fps: P.fps } : {}),
     clips: Object.fromEntries(used.map((k) => [k, { file: "#" + k }])),
-    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(c.flipH ? { flipH: true } : {}), ...(c.flipV ? { flipV: true } : {}), ...(c.bg ? { bg: c.bg.kind === "color" ? { kind: "color", color: c.bg.color || "#000000" } : { kind: "blur", a: c.bg.a ?? 0.5 } } : {}), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...retimeJob(c, P), ...(c.shutter ? { shutter: c.shutter } : {}), ...(c.pitch ? { pitch: c.pitch } : {}), ...(c.reverse ? { reverse: true } : {}), ...(c.freeze != null ? { freeze: r3(c.freeze) } : {}), ...(c.stab && c.stab !== "off" && stabOf(c) ? { stab: stabForJob(stabCorr(stabOf(c), c.stab, stabOpt(c)), c.in, c.out) } : {}), ...(c.mute || (TR.vid && TR.vid.mute) ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}), ...(c.fadeIn > 0 ? { fadeIn: r3(c.fadeIn) } : {}), ...(c.fadeOut > 0 ? { fadeOut: r3(c.fadeOut) } : {}) })),
+    timeline: P.clips.map((c, i) => ({ clip: c.media, in: r3(c.in), out: r3(c.out), ...(c.flipH ? { flipH: true } : {}), ...(c.flipV ? { flipV: true } : {}), ...(c.bg ? { bg: c.bg.kind === "color" ? { kind: "color", color: c.bg.color || "#000000" } : { kind: "blur", a: c.bg.a ?? 0.5 } } : {}), ...(overlapAfter(P.clips, i) > 0 ? { xfade: r3(overlapAfter(P.clips, i)) } : {}), ...(c.curve ? { map: curveMap(c) } : c.speed && c.speed !== 1 ? { speed: c.speed } : {}), ...(c.frame ? { frame: c.frame } : {}), ...(c.grade ? { grade: c.grade } : {}), ...(c.keys?.length ? { keys: keysForJob(c) } : {}), ...retimeJob(c, P), ...(c.shutter ? { shutter: c.shutter } : {}), ...(c.pitch ? { pitch: c.pitch } : {}), ...(c.reverse ? { reverse: true } : {}), ...(c.freeze != null ? { freeze: r3(c.freeze) } : {}), ...(c.stab && c.stab !== "off" && stabOf(c) ? { stab: stabForJob(stabCorr(stabOf(c), c.stab, stabOpt(c)), c.in, c.out) } : {}), ...(c.mute || (TR.vid && TR.vid.mute) ? { mute: true } : c.volume != null && c.volume !== 1 ? { volume: c.volume } : {}), ...(c.fadeIn > 0 ? { fadeIn: r3(c.fadeIn) } : {}), ...(c.fadeOut > 0 ? { fadeOut: r3(c.fadeOut) } : {}), ...(pbgOn(c.pbg) ? { pbg: { blur: c.pbg.blur || 0, dim: c.pbg.dim || 0, desat: c.pbg.desat || 0 } } : {}) })),
     ...(effects.length ? { effects } : {}),
     ...sceneJob(P, hid("sc")),
     ...((P.sounds || []).some((x) => x.duck) ? { speech: speechSpans(buildLines(P.clips, P.words || {}, {}).flatMap((l) => l.words)) } : {}),   // окна речи — приглушение музыки по словам

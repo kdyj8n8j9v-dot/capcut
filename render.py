@@ -1152,6 +1152,95 @@ def person_out(frame, seg, M, ts, tg, out_w, out_h):
                                       borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
 
+def person_view(pm, M, ts, sw, sh, out_w, out_h):
+    """маска человека клипа в точках готового кадра (M — кадр → исходник, как у самого видео), float32 0…1, или None"""
+    m = pm.at(ts) if pm is not None else None
+    if m is None:
+        return None
+    Mm = np.array(M, np.float64).copy()
+    Mm[0] *= pm.w / sw
+    Mm[1] *= pm.h / sh
+    return cv2.warpAffine(m.astype(np.float32) / 255.0, Mm, (out_w, out_h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+
+PBG_H, PBG_R = 192, 18   # «Размыть фон»: высота уменьшенной копии и радиус гаусса (app/js/gl.js FS_PDOWN/FS_BLUR4 — те же)
+
+
+def person_bg(img, mv, pbg):
+    """«Размыть фон» за человеком (gl.js FS_PBG): размытие без ореола — точки фона с весом (1 − маска), σ = 6·blur в копии
+    высотой 192; фон темнее (×(1 − 0,7·dim)) и бледнее (к яркости Rec.709 на desat); человек — как был"""
+    H, W = img.shape[:2]
+    blur, dim, desat = (max(0.0, min(1.0, float(pbg.get(k) or 0))) for k in ("blur", "dim", "desat"))
+    img = img.astype(np.float32)
+    g = img
+    if blur > 0:
+        wq = max(2, int(round(PBG_H * W / H)))
+        w = (1 - mv)[..., None]
+        acc = cv2.resize(np.concatenate([img * w, w], 2), (wq, PBG_H), interpolation=cv2.INTER_AREA)
+        sg = max(0.3, 6 * blur)
+        k = np.exp(-np.arange(-PBG_R, PBG_R + 1) ** 2 / (2 * sg * sg)).astype(np.float32)
+        k /= k.sum()
+        acc = cv2.sepFilter2D(acc, -1, k, k, borderType=cv2.BORDER_REPLICATE)
+        acc = cv2.resize(acc, (W, H), interpolation=cv2.INTER_LINEAR)
+        a = acc[..., 3:4]
+        g = np.where(a > 0.002, acc[..., :3] / np.maximum(a, 1e-6), img)
+    g = g * (1 - 0.7 * dim)
+    if desat:
+        y = (g @ np.array([0.2126, 0.7152, 0.0722], np.float32))[..., None]
+        g = g + (y - g) * desat
+    return (g + (img - g) * mv[..., None]).astype(np.float32)
+
+
+CUT = {"frames": {}, "src": {}, "rd": {}, "fps": 30.0}   # «Вырезать человека»: место по кадрам (worker/subs.mjs), исходники, чтение
+
+
+def cut_fetch(n):
+    """кадры исходников вырезанных людей для кадра ролика n — по порядку (чтение последовательное, до пула потоков)"""
+    out = []
+    for cid, media, ts, a, *A in CUT["frames"].get(n, []):
+        src = CUT["src"].get(media)
+        if not src:
+            continue
+        path, info, pm = src
+        r = CUT["rd"].get(cid)
+        if r is None or abs(ts - r["next"]) > 0.5 / CUT["fps"]:
+            r = CUT["rd"][cid] = {"gen": decode(path, max(0.0, ts - 1e-5), 3600, info["w"], info["h"], CUT["fps"]), "next": ts}
+        fr = next(r["gen"], None)
+        r["next"] = ts + 1 / CUT["fps"]
+        if fr is not None:
+            out.append((fr, pm.at(ts) if pm is not None else None, A, float(a)))
+    return out
+
+
+def cut_layers(img, cuts):
+    """вырезанные люди поверх кадра (gl.js FS_CUT): s = A⁻¹·o, кадр = mix(кадр, исходник(s), маска(s)·a), билинейно, до цвета"""
+    H, W = img.shape[:2]
+    img = img.astype(np.float32)
+    for fr, m, A, a in cuts:
+        a0, b0, c0, d0, e0, f0 = A
+        det = a0 * d0 - b0 * c0
+        if abs(det) < 1e-12 or a <= 0.001:
+            continue
+        Ai = np.array([[d0, -c0], [-b0, a0]]) / det
+        ti = -Ai @ np.array([e0, f0])
+
+        def mat(sw, sh):   # точка кадра (номер точки) → точка исходника (номер точки): (i+½)/W → A⁻¹ → u·sw − ½
+            Sx = np.diag([sw, sh]) @ Ai @ np.diag([1 / W, 1 / H])
+            return np.hstack([Sx, (Sx @ np.array([0.5, 0.5]) + np.diag([sw, sh]) @ ti - 0.5)[:, None]])
+        sh, sw = fr.shape[:2]
+        src = cv2.warpAffine(fr, mat(sw, sh), (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+        inside = cv2.warpAffine(np.ones((sh, sw), np.float32), mat(sw, sh), (W, H), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
+                                borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        if m is not None:
+            mh, mw = m.shape
+            inside = inside * cv2.warpAffine(m.astype(np.float32) / 255.0, mat(mw, mh), (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                             borderMode=cv2.BORDER_REPLICATE)
+        k = (inside * a)[..., None]
+        img = img + (src - img) * k
+    return img
+
+
 def stab_matrix(m, st, ts, w, h):
     """frame matrix (output px → source px) followed by the stabilization correction at source time ts:
     s = c + R(−a)·(p − c − (dx·w, dy·h)) / k   (same as gl.js FS_FRAME uStab)"""
@@ -1216,7 +1305,7 @@ def canvas_bg(frame, M, framed, out_w, out_h, bg):
     return (framed + (1 - inside)[..., None] * fill).astype(framed.dtype)
 
 
-def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
+def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0, cuts=None):
     """Frame → detail → vignette (here); the colour steps run in the encoder as the baked LUT.
     own: some take has its own colour (seg["grade"]) — then the colour steps run here too, per take, and the encoder has no LUT."""
     g = G.settings(seg.get("grade") or project.get("grade"))
@@ -1238,6 +1327,7 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
         frame = cv2.flip(frame, -1 if seg.get("flipH") and seg.get("flipV") else 1 if seg.get("flipH") else 0)
     if seg.get("stab"):   # стабилизация: поправка из приложения (app/js/stab.mjs), после кадра — в точках исходника
         Ms = stab_matrix(G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h), seg["stab"], ts, frame.shape[1], frame.shape[0])
+        Mv = Ms
         if PERSON["mattes"]:
             person_out(frame, seg, Ms, ts, tg, out_w, out_h)
         framed = cv2.warpAffine(frame, Ms, (out_w, out_h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
@@ -1247,6 +1337,7 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
             framed = canvas_bg(frame, Ms, framed, out_w, out_h, seg["bg"])
     else:
         m = G.frame_matrix(fr, frame.shape[1], frame.shape[0], out_w, out_h)
+        Mv = m
         if PERSON["mattes"]:
             person_out(frame, seg, m, ts, tg, out_w, out_h)
         if frame.shape[:2] == (out_h, out_w) and np.allclose(m, [[1, 0, 0], [0, 1, 0]], atol=1e-9):
@@ -1255,6 +1346,12 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0):
             framed = G.apply_frame(frame, fr, out_w, out_h)
             if seg.get("bg"):
                 framed = canvas_bg(frame, m, framed, out_w, out_h, seg["bg"])
+    if seg.get("pbg"):   # «Размыть фон» за человеком этого клипа — по его маске, до цвета
+        mv = person_view(PERSON["mattes"].get(seg.get("clip")), Mv, ts, frame.shape[1], frame.shape[0], out_w, out_h)
+        if mv is not None:
+            framed = person_bg(framed, mv, seg["pbg"])
+    if cuts:   # вырезанные люди (графика style.cut) — часть видео: до цвета, в 10 битах
+        framed = cut_layers(framed, cuts)
     img = G.detail(framed, g)
     if img is not framed or own or g.get("vignette"):
         img = np.clip(img, 0, 1, out=img if img is not framed and img.dtype == np.float32 else None)
@@ -1310,7 +1407,9 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
     # «за человеком»: наложение под человеком — смешивается здесь же (поверх цвета), поэтому цвет тоже считается здесь
     PERSON["mattes"].clear(); PERSON["out"].clear(); PERSON["fps"] = float(fps)
     PERSON["spans"] = [(float(o["start"]), float(o["end"])) for o in project.get("overlays") or [] if o.get("behind")] + scene_behind_spans(project)
-    if PERSON["spans"]:
+    cut_els = {e["id"] for e in (project.get("scene") or {}).get("elements") or [] if e.get("kind") == "video" and (e.get("style") or {}).get("cut")}
+    CUT["frames"].clear(); CUT["src"].clear(); CUT["rd"].clear(); CUT["fps"] = float(fps)
+    if PERSON["spans"] or cut_els or any(s.get("pbg") for s in segs):
         own = True
         for k, c in clips.items():
             if c.get("person") and (ORIG / c["person"]).exists():
@@ -1390,6 +1489,13 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
         r = subprocess.run(["node", str(ROOT / "worker" / "subs.mjs"), str(pj), str(sub), f"{fps.numerator}/{fps.denominator}",
                             str(out_w), str(out_h), str(nout), str(A)], capture_output=True, text=True, check=True)
         band = json.loads(r.stdout.strip().splitlines()[-1])
+        if band.get("cuts") and Path(band["cuts"]).exists():   # вырезанные люди: место по кадрам от рисовальщика сцены
+            for k, v in json.loads(Path(band["cuts"]).read_text()).items():
+                CUT["frames"][int(k)] = v
+            for media in {c[1] for v in CUT["frames"].values() for c in v}:
+                if media in clips and clip_path(clips[media]).exists():
+                    pm = PERSON["mattes"].get(media)
+                    CUT["src"][media] = (clip_path(clips[media]), probe(clip_path(clips[media])), pm)
         if band.get("behind"):
             BEH["size"] = out_w * out_h * 4
             BEH["r"] = subprocess.Popen(["ffmpeg", "-v", "error", "-i", band["behind"], "-f", "rawvideo", "-pix_fmt", "rgba", "-"], stdout=subprocess.PIPE)
@@ -1481,7 +1587,8 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
                 if g0 + fi < A - PRE:   # до разгона — не считаем
                     emit.j = fi + 1
                     continue
-                pending.append(pool.submit(process, frame, project, seg, out_w, out_h, uv, own, fi / float(fps), (g0 + fi) / float(fps)))
+                cf = cut_fetch(g0 + fi) if CUT["frames"] else None
+                pending.append(pool.submit(process, frame, project, seg, out_w, out_h, uv, own, fi / float(fps), (g0 + fi) / float(fps), cf))
                 if len(pending) >= 6:
                     done += emit(pending.pop(0).result())
                     if done % 50 == 0:  # progress inside a long segment too (one-take projects jumped 0 → 100 %)
