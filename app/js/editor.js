@@ -135,6 +135,7 @@ export async function openEditor(P, onExit) {
     to.push(snap());
     Object.assign(P, JSON.parse(from.pop()));
     if (!P.clips.some((c) => c.id === sel)) sel = null;
+    if (!(P.scene?.elements || []).some((e) => e.id === scSel)) scSel = null;   // отменили добавление графики — выбор снят
     pause(); layout(); seek(Math.min(t, total())); renderPanel(); syncBar(); save();
   }
 
@@ -232,7 +233,7 @@ export async function openEditor(P, onExit) {
     tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("freeze", "freeze", "Стоп-кадр", () => freezeHere()), tool("reverse", "reverse", "Наоборот", () => toggleReverse()),
     tool("cvol", "sound", "Громкость", () => openPanel("cvol")), tool("extract", "unlink", "Звук отдельно", extractAudio),
     tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
-    tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("baked", "magic", "Кусок", () => openPanel("baked")), tool("c-dup", "copy", "Копия", duplicate));
+    tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("baked", "magic", "Кусок", () => openPanel("baked")), tool("to-ov", "layers", "В наложение", clipToOverlay), tool("c-dup", "copy", "Копия", duplicate));
   // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
   const ctxBars = {
     text: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("t-style", "magic", "Стиль", () => openText(0)),
@@ -2241,7 +2242,7 @@ export async function openEditor(P, onExit) {
     const i = P.clips.indexOf(c), a = startOf(i), b = a + len(c), tx = clamp(a + (e.clientX - el.getBoundingClientRect().left) / pps, a + 0.02, b - 0.02);
     selectClip(c.id); seek(tx);
     ctxMenu(e.clientX, e.clientY, [["Разрезать здесь", "⌘B", () => split()], ["Копия", "⌘D", () => duplicate()], ["Стоп-кадр здесь", "", () => freezeHere()],
-      [c.reverse ? "Снова вперёд" : "Наоборот", "", () => toggleReverse()], ["Звук отдельно", "", () => extractAudio()], ["Скорость…", "", () => { if (panel !== "speed") openPanel("speed"); }],
+      [c.reverse ? "Снова вперёд" : "Наоборот", "", () => toggleReverse()], ["Звук отдельно", "", () => extractAudio()], ["В наложение", "", () => clipToOverlay()], ["Скорость…", "", () => { if (panel !== "speed") openPanel("speed"); }],
       ["Кадр…", "", () => { if (panel !== "frame") openPanel("frame"); }], ["Цвет клипа…", "", () => { colorScope = 1; if (panel !== "color") openPanel("color"); else renderPanel(); }], null, ["Удалить", "Delete", () => remove(), true]]);
   });
 
@@ -2575,6 +2576,27 @@ export async function openEditor(P, onExit) {
     ripple(at + ln, -ln);
     layout(); seek(Math.min(at, total())); save();
     toast("Удалено. Вернуть — стрелка «Отменить» вверху");
+  }
+  // «В наложение» (как Switch to overlay в CapCut): клип уходит с основной дорожки на слой поверх — видео графики сцены.
+  // Если это копия соседнего клипа слева (то же видео, тот же отрезок) — наложение встаёт ровно поверх оригинала
+  // (обычный приём: копия → в наложение → маска/кадр); иначе — на то же место, где был клип. Дорожка смыкается.
+  function clipToOverlay() {
+    const i = P.clips.findIndex((c) => c.id === sel); if (i < 0) return toast("Выберите клип на дорожке");
+    if (P.clips.length < 2) return toast("Это единственный клип: сначала добавьте видео или сделайте «Копию»");
+    const c = P.clips[i], prev = P.clips[i - 1];
+    const twin = prev && prev.media === c.media && Math.abs(prev.in - c.in) < 0.05 && Math.abs(prev.out - c.out) < 0.05;
+    const m = P.media[c.media]; if (!m || !m.w || !m.h) return toast("Видео клипа ещё не готово — попробуйте, когда загрузится");
+    const ln = len(c), slow = (c.speed && c.speed !== 1) || c.curve || c.reverse || c.freeze != null;
+    oneStep = 0; begin(); oneStep = 2; pause();   // одна отмена — вернуть всё как было
+    const at = twin ? startOf(i - 1) : startOf(i);
+    detachClip(P, c.id); P.clips.splice(i, 1); sel = null;
+    ripple(startOf(i) + ln, -ln);   // startOf(i) — уже следующего клипа: место, где кончался убранный
+    layout(); t = Math.min(at, Math.max(0, total() - 0.05)); seek(t);
+    const o = out(), cover = Math.max(o.w / (m.w || o.w), o.h / (m.h || o.h)) * (m.w || o.w) / o.w;   // во весь кадр, как клип
+    ovToScene({ id: uid(), kind: "video", media: c.media, from: c.in, start: 0, end: slow ? Math.abs(c.out - c.in) : ln, x: 0.5, y: 0.5, scale: +cover.toFixed(4), rot: 0, opacity: 1, radius: 0,
+      in: "none", out: "none", inDur: 0.3, outDur: 0.3, loop: "none", volume: c.mute ? 0 : (c.volume ?? 1) },
+      (twin ? "Копия — наложением поверх оригинала. " : "Клип — наложением. ") + (slow ? "Скорость/обратный ход у наложения — обычные. " : "") + "Двигайте, маска и кадр — в «Свойствах».");
+    oneStep = 0;
   }
   function addClips(recs) {
     if (!recs.length) return;
@@ -4260,6 +4282,7 @@ export async function openEditor(P, onExit) {
         ["Кривая скорости", "кривая скорости разгон монтаж скорости", C + "Скорость → Кривая", clip(tab("speed", "Кривая"))],
         ["Стоп-кадр", "стоп кадр заморозить freeze пауза", C + "Стоп-кадр", clip(() => freezeHere())],
         ["Наоборот (обратный ход)", "наоборот обратный ход реверс назад", C + "Наоборот", clip(() => toggleReverse())],
+        ["В наложение (клип поверх)", "в наложение наложение поверх картинка в картинке pip копия клипа слой", C + "В наложение", clip(() => clipToOverlay())],
         ["Громкость клипа, затухание", "громкость звук клипа затухание тише без звука", C + "Громкость", clip(show("cvol"))],
         ["Отделить звук от видео", "звук отдельно отделить извлечь аудио", C + "Звук отдельно", clip(() => extractAudio())],
         ["Кадр: место, размер, поворот, отражение", "кадр размер масштаб поворот отражение зеркало зум обрезка фон", C + "Кадр", clip(show("frame"))],

@@ -632,7 +632,7 @@ export function keyTimes(P, id) {
   return [...out].sort((x, y) => x - y);
 }
 export function keysAt(P, id, t) {
-  return (P.scene.anims || []).filter((a) => a.target === id && a.keys).some((a) => { const kt = keyT(P, a, t); return kt != null && a.keys.some((k) => Math.abs(k.t - kt) < KEY_EPS); });
+  return (P.scene?.anims || []).filter((a) => a.target === id && a.keys).some((a) => { const kt = keyT(P, a, t); return kt != null && a.keys.some((k) => Math.abs(k.t - kt) < KEY_EPS); });
 }
 // правка свойства в момент t: с ключами — ключ здесь; без — основа (f — от текущего значения)
 export function editProp(P, id, prop, f, t) {
