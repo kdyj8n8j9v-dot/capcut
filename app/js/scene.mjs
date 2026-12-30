@@ -752,6 +752,9 @@ export const ANIM_PRESETS = [
   ["blurIn", "Из размытия", (p) => [{ prop: "blur", from: 0.02, to: p.blur, dur: 0.5, ease: "power2.out" }, { prop: "opacity", from: 0, to: p.opacity, dur: 0.3, ease: "none" }]],
   ["pulse", "Пульс", (p) => [{ prop: "scale", from: p.scale, to: p.scale * 1.06, dur: 0.25, ease: "sine.inOut", repeat: 1, yoyo: true }]],
   ["swing", "Качание", (p) => [{ prop: "rot", from: p.rot - 3, to: p.rot + 3, dur: 0.8, ease: "sine.inOut", repeat: -1, yoyo: true }]],
+  // упасть за нижний край: свободное падение с места (y ∝ t² — у GSAP это power1.in), чуть заваливаясь; 0,7 с ≈ 2,4 м на 9:16
+  ["fall", "Упасть вниз", (p) => [{ prop: "y", from: p.y, to: p.y + 1.25, dur: 0.7, ease: "power1.in" }, { prop: "rot", from: p.rot, to: p.rot + 10, dur: 0.7, ease: "power1.in" }]],
+  ["punch", "Толчок", (p) => [{ prop: "scale", from: p.scale * 1.12, to: p.scale, dur: 0.35, ease: "power3.out" }]],
 ];
 // добавить готовую анимацию в момент t (секунды ролика): опора — та же, что у появления элемента (или его конца), сдвиг — до t
 export function addPreset(P, id, key, t, newId) {

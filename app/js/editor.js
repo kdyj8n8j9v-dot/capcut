@@ -9,6 +9,7 @@ import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
 import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp, migrateOverlays, migrateTexts, migrateMasks as migrateTrackMasks, clipXf, addKeys, delKeys, keysAt, keyTimes, editProp, keyAnim, valueAt, ovComp, rippleScene, detachClip, hideTracks } from "./scene.mjs";
+import { pbgOn } from "./person.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -232,7 +233,7 @@ export async function openEditor(P, onExit) {
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
     tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("freeze", "freeze", "Стоп-кадр", () => freezeHere()), tool("reverse", "reverse", "Наоборот", () => toggleReverse()),
     tool("cvol", "sound", "Громкость", () => openPanel("cvol")), tool("extract", "unlink", "Звук отдельно", extractAudio),
-    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
+    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("cutout", "person", "Вырезать человека", () => cutPerson()), tool("person", "bgblur", "Человек и фон", () => openPanel("person")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
     tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("baked", "magic", "Кусок", () => openPanel("baked")), tool("to-ov", "layers", "В наложение", clipToOverlay), tool("c-dup", "copy", "Копия", duplicate));
   // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
   const ctxBars = {
@@ -671,6 +672,30 @@ export async function openEditor(P, onExit) {
     g.fillStyle = "#ff453a"; if (lo) g.fillRect(0, 0, 3, hh); if (hi) g.fillRect(w - 3, 0, 3, hh);
     histo.dataset.clip = (lo ? "lo" : "") + (hi ? "hi" : "");
   }
+  // человек и фон (docs/PERSON-PLAN.md) — для видеокарты, до цвета: «Размыть фон» клипа по его маске и вырезанные люди
+  // (графика style.cut: место — тем же рисовальщиком сцены, scene.mjs cutMatrix; кадр — её видео, маска — уменьшенная .lo.pm)
+  let cutCtx = null;
+  function personEx(loc, rec) {
+    const ex = {};
+    const pb = loc && loc.clip.pbg, pm = pbgOn(pb) && rec && rec.ok ? persons.get(loc.clip.media) : null;
+    if (pm) { const ts = playing && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local), m = pm.peek(pm.index(ts)); if (m) ex.pbg = { ...pb, matte: m }; }
+    const PS = P.scene?.elements?.some((e) => e.kind === "video" && e.style?.cut) ? hideTracks(P, hiddenT) : null;
+    if (PS && PS.scene?.elements?.length) {
+      const env = sceneEnv(), roots = new Set(), up = (e) => { while (e && e.parent) e = PS.scene.elements.find((x) => x.id === e.parent); return e; };
+      for (const e of PS.scene.elements) if (e.kind === "video" && e.style?.cut) { const r = up(e); if (r) roots.add(r.id); }
+      cutCtx ||= document.createElement("canvas").getContext("2d");
+      const cuts = [];
+      drawScene(cutCtx, over.width, over.height, t, PS, { ...env, only: roots, cut: (el, M, a) => {
+        const v = env.img(el.style.src, el), r = ovVids.get("sc:" + el.id); if (!v) return;
+        const w = v.videoWidth || r?.w || 1, hh = v.videoHeight || r?.h || 1, q = persons.get(el.style.src);
+        const ts = v.__mt != null && playing ? v.__mt : v.currentTime, mt = q ? q.peek(q.index(ts)) : null;
+        cuts.push({ video: v, matte: mt, A: M(w, hh), a, wait: !mt });
+      } });
+      if (cuts.length) ex.cuts = cuts;
+    }
+    window.__pex = { cuts: ex.cuts?.length || 0, matte: !!ex.cuts?.some((c) => c.matte), pbg: !!ex.pbg };   // для тестов
+    return ex.pbg || ex.cuts ? ex : null;
+  }
   let lastBlend = 0;
   function draw() {
     if (!R || !alive) return;
@@ -689,13 +714,14 @@ export async function openEditor(P, onExit) {
     if (mix && mx.b.bg) mix.fr = { ...mix.fr, bg: mx.b.bg };
     if (st) fr = { ...fr, stab: stabAt(st, playing && rec && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local)) };   // стабилизация — по показанному кадру
     const px = P.effects.length ? pfxAt(fxOn(), t) : null;   // размытие, глитч, Ч/Б, зеркало… — по точкам кадра
-    if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fz.timestamp, mix, px);
+    const ex = personEx(loc, rec);
+    if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), ex ? null : fz.timestamp, mix, px, 0, ex);
     else if (rec && rec.ok) {
       // замедление: кадры исходника реже, чем экран, — новый кадр плавно проявляется поверх прошлого (смешивание)
       const rt = rateAt(loc.clip, loc.local), cf = (rec.cf?.fps || 30) * rt, blend = playing && rec.rvfc && rt < 0.99 && cf < 45 && !loc.clip.reverse && loc.clip.freeze == null ? 1000 / cf : 0;
       // на паузе тот же кадр не грузится в видеокарту заново (правка текста, ползунков — только перерисовка): ключ — время, кадр, размер
       const v = rec.v, fk = playing && rec.rvfc ? v.__f : !v.seeking && v.readyState >= 2 ? `p${v.currentTime}|${v.__f}|${canvas.width}x${canvas.height}|${fr?.scale ?? 1}` : null;
-      R.draw(v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fk, mix, px, blend);
+      R.draw(v, rec.w, rec.h, out(), fr, gradeOf(loc.clip), fk, mix, px, blend, ex);
       lastBlend = blend;
     }
     else R.draw(null);
@@ -1078,7 +1104,7 @@ export async function openEditor(P, onExit) {
       scVids = sceneVideos(P, scRes, total()); for (const o of scVids) loadOv(o);   // видео в графике: свой <video>, как у видео-наложения
       for (const el of P.scene.elements) if (el.kind === "text" || el.kind === "title") { const f = el.style?.font || (el.kind === "title" ? TEXT_DEFAULT.font : SCENE_STYLE.text.font); if (!fontReady(f)) loadFont(f); }
     }
-    return { res: scRes, img: (k, el) => { if (el && el.kind === "video") { const tw = twinOv(scVids.find((o) => o.id === "sc:" + el.id)); if (tw) return tw; const r = ovVids.get("sc:" + el.id); return r && r.ok ? r.v : null; } return k ? ovImgs.get(k)?.img || (loadMaskImg(k), null) : null; }, mk: newCv };
+    return { res: scRes, img: (k, el) => { if (el && el.kind === "video") { const tw = twinOv(scVids.find((o) => o.id === "sc:" + el.id)); if (tw) return tw; const r = ovVids.get("sc:" + el.id); return r && r.ok ? r.v : null; } return k ? ovImgs.get(k)?.img || (loadMaskImg(k), null) : null; }, mk: newCv, cut: () => {} };   // вырезанный человек — не здесь, а в видео (personEx)
   }
   function loadMaskImg(k) { if (k && !ovImgs.has(k)) loadOv({ kind: "image", image: k }); }
   async function loadOv(o) {
@@ -2617,6 +2643,63 @@ export async function openEditor(P, onExit) {
   // «В наложение» (как Switch to overlay в CapCut): клип уходит с основной дорожки на слой поверх — видео графики сцены.
   // Если это копия соседнего клипа слева (то же видео, тот же отрезок) — наложение встаёт ровно поверх оригинала
   // (обычный приём: копия → в наложение → маска/кадр); иначе — на то же место, где был клип. Дорожка смыкается.
+  // короткая подсказка при первом использовании (один раз на устройстве)
+  function tip(key, text) { const s = settings.get("tips") || {}; if (s[key]) return; s[key] = 1; settings.set("tips", s); setTimeout(() => toast(text, 7000), 5200); }
+  // ——— Человек и фон (docs/PERSON-PLAN.md) ———
+  // маска человека файла k на секундах rs (job person у сборщика; уже посчитанное — не заново)
+  async function ensureMatte(k, rs) {
+    const name = P.media[k]?.name;
+    let pm = await personOf(k, name, () => alive && draw()).catch(() => null);
+    if (pm && covered(pm, rs)) return pm;
+    const need = [...(pm ? pm.ranges : []), ...rs, ...matteNeeds(k)];
+    try { pm = await requestPerson(k, name, need, () => alive && draw()); if (pm) { persons.set(k, pm); draw(); } } catch (e) { if (alive) toast(e.message, 5000); }
+    if (alive) { draw(); renderPanel(); }
+    return pm;
+  }
+  // где ещё в проекте нужна маска этого файла: вырезанные люди и «Размыть фон»
+  function matteNeeds(k) {
+    const r = [];
+    for (const e of P.scene?.elements || []) if (e.kind === "video" && e.style?.cut && e.style.src === k) { const x = sceneEnv().res.els.get(e.id); if (x && x.from != null) r.push([+(e.style.from || 0).toFixed(2), +((e.style.from || 0) + Math.min(x.to, total()) - x.from).toFixed(2)]); }
+    for (const c of P.clips) if (c.media === k && pbgOn(c.pbg)) r.push([+Math.min(c.in, c.out).toFixed(2), +Math.max(c.in, c.out).toFixed(2)]);
+    return r;
+  }
+  const matteBusy = (k) => busyOf(k)?.text === "Вырезаю человека";
+  const matteOk = (k, rs) => { const pm = persons.get(k); return !!pm && covered(pm, rs); };
+  // «Вырезать человека»: человек этого клипа — слоем поверх (графика «видео» со style.cut: двигать, ключи ◆, анимации,
+  // прозрачность — как у любой графики). Слой — часть видео (до цвета), поэтому фон под ним можно заменить другим клипом.
+  function cutPerson(c = P.clips.find((x) => x.id === sel), quiet = false) {
+    if (!c) { const loc = locate(t); c = loc && loc.clip; }
+    if (!c) return toast("Выберите клип с человеком");
+    const m = P.media[c.media]; if (!m || !m.w || !m.h) return toast("Видео клипа ещё не готово — попробуйте, когда загрузится");
+    const slow = (c.speed && c.speed !== 1) || c.curve || c.reverse || c.freeze != null;
+    if (!quiet) { begin(); pause(); }
+    const fr = { ...FRAME_DEFAULT, ...(c.frame || {}) }, id = uid();
+    const el = { id, kind: "video", name: "Человек", life: { from: { c: c.id }, to: { c: c.id, edge: "end" } }, box: { x: +(0.5 + (fr.x || 0)).toFixed(4), y: +(0.5 + (fr.y || 0)).toFixed(4), w: 1, h: 1 },
+      style: { src: c.media, from: +Math.min(c.in, c.out).toFixed(3), fit: "cover", cut: "person", volume: 0, ...(fr.scale !== 1 ? { scale: fr.scale } : {}), ...(fr.rot ? { rot: fr.rot } : {}) } };
+    P.scene ||= { v: 1, elements: [], anims: [] }; (P.scene.elements ||= []).push(el); P.scene.anims ||= [];
+    scSel = id; scKey = null; layout(); draw(); save();
+    ensureMatte(c.media, [[+Math.min(c.in, c.out).toFixed(2), +Math.max(c.in, c.out).toFixed(2)]]);
+    if (!quiet) { tip("cutout", "Человек — отдельным слоем поверх клипа. Под ним можно «Заменить» фон другим клипом; двигайте, ◆ — ключи, «Анимация» — «Упасть вниз».");
+      toast(slow ? "Человек вырезан. Скорость/обратный ход клипа у слоя — обычные." : (matteOk(c.media, [[c.in, c.out]]) ? "Человек вырезан — слой поверх клипа" : "Вырезаю человека у сборщика — пару минут на минуту видео; пока слой — весь кадр"), 5000);
+      renderPanel(); }
+    return el;
+  }
+  // «Смена фона на ударе» (как в образце): разрезать клип в месте линии (рядом удар «Ритма» — на нём), из правой части —
+  // вырезать человека, затем «Заменить» фон под ним другим клипом. Одна отмена.
+  function bgSwap() {
+    pause();
+    const beats = (P.sounds || []).flatMap(sndBeats), near = beats.reduce((b, x) => (Math.abs(x - t) < Math.abs(b - t) ? x : b), Infinity);
+    if (Math.abs(near - t) < 0.35) seek(near);
+    const loc = locate(t); if (!loc) return toast("Поставьте линию на клип с человеком — там, где меняется фон");
+    oneStep = 0; begin(); oneStep = 2;
+    try {
+      let c = loc.clip;
+      if (loc.local >= MIN_LEN && len(c) - loc.local >= MIN_LEN) { split(); c = P.clips[P.clips.indexOf(loc.clip) + 1] || c; }
+      sel = c.id; cutPerson(c, true);
+    } finally { oneStep = 0; }
+    toast(Math.abs(near - t) < 0.01 ? "Разрезал на ударе. Выберите новый фон" : "Разрезал по линии. Выберите новый фон", 4000);
+    replaceClip();
+  }
   function clipToOverlay() {
     const i = P.clips.findIndex((c) => c.id === sel); if (i < 0) return toast("Выберите клип на дорожке");
     if (P.clips.length < 2) return toast("Это единственный клип: сначала добавьте видео или сделайте «Копию»");
@@ -2892,7 +2975,7 @@ export async function openEditor(P, onExit) {
       const sk = keySpot();   // одна строка выбрана — её ключи (место и размер во времени)
       if (sk && sk.kind === "sub" && sk.obj.keys?.length) side.querySelector(".panel-head")?.after(curveRow(objKeyAt(sk.obj, sk.tau), sk.obj.keys) || h("p.hint", {}, "◆ У строки есть ключи — поставьте линию на ◆, чтобы настроить движение."));
     } else if (panel === "pilot") {
-      const NAMES = { quick: "Быстро", subs: "Субтитры", text: "Текст", sound: "Звук", fx: "Эффекты", mask: "Маска", color: "Цвет", speed: "Скорость", frame: "Кадр", stab: "Стабилизация", cvol: "Громкость", overlay: "Наложение" };
+      const NAMES = { quick: "Быстро", subs: "Субтитры", text: "Текст", sound: "Звук", fx: "Эффекты", mask: "Маска", color: "Цвет", speed: "Скорость", frame: "Кадр", person: "Человек и фон", stab: "Стабилизация", cvol: "Громкость", overlay: "Наложение" };
       const prov = PROVIDERS.find((x) => x[0] === pilotProvider()) || PROVIDERS[0];
       const provSeg = h("div.seg.pilot-prov", {}, PROVIDERS.map(([id, n]) => h("button" + (id === prov[0] ? ".on" : ""), { "data-ai": id, onclick: () => { setPilotProvider(id); renderPanel(); } }, n)));
       if (!pilotKey()) {
@@ -3020,6 +3103,22 @@ export async function openEditor(P, onExit) {
         mo && lvl !== "off" ? h("div.seg.retime", {}, STAB_MODES.map(([k, n]) => h("button" + (opt.mode === k ? ".on" : ""), { "data-stab-type": k, onclick: () => setOpt(() => { if (k === "sim") delete c.stabMode; else c.stabMode = k; }) }, n))) : null,
         mo && lvl !== "off" ? h("p.hint", {}, "«Только сдвиг» — если широкий объектив и края кадра «плавают» при повороте.") : null,
         h("p.hint", {}, "Не убирает «желе» от быстрого движения (построчная съёмка) и не нужна, если на iPhone уже был режим «Экшн».")].filter(Boolean));
+    } else if (panel === "person") {   // Человек и фон: вырезать, смена фона, размыть фон (по маске человека этого клипа)
+      const c = target(); shown = c?.id;
+      if (!c) return side.replaceChildren(head("Человек и фон"), h("p.muted", {}, "Выберите клип с человеком."));
+      const b = c.pbg || {}, rs = [[+Math.min(c.in, c.out).toFixed(2), +Math.max(c.in, c.out).toFixed(2)]], busy = matteBusy(c.media), ready = matteOk(c.media, rs);
+      const setB = (k, v) => { c.pbg = { ...(c.pbg || {}), [k]: v }; if (!pbgOn(c.pbg)) delete c.pbg; draw(); };
+      const pct = (v) => Math.round(v * 100) + " %";
+      side.replaceChildren(head("Человек и фон", pbgOn(c.pbg) ? () => { begin(); delete c.pbg; draw(); renderPanel(); save(); } : null),
+        h("div.row-btns", {}, h("button.btn", { "data-cutout": "1", onclick: () => cutPerson(c) }, icon("person", 16), " Вырезать человека"),
+          h("button.btn", { "data-bgswap": "1", onclick: bgSwap }, icon("split", 16), " Смена фона на ударе")),
+        h("p.hint", {}, "«Вырезать» — человек слоем поверх: фон под ним можно заменить другим клипом, слой — двигать, ◆ ключи, «Анимация → Упасть вниз». «Смена фона» — разрезать на ударе, вырезать, выбрать новый фон."),
+        h("div.sl-top.strong", {}, "Фон за человеком"),
+        h("div.sliders", {}, slider("Размытие", () => b.blur || 0, (v) => setB("blur", v), { min: 0, max: 1, def: 0, show: pct }),
+          slider("Затемнение", () => b.dim || 0, (v) => setB("dim", v), { min: 0, max: 1, def: 0, show: pct }),
+          slider("Бледнее", () => b.desat || 0, (v) => setB("desat", v), { min: 0, max: 1, def: 0, show: pct })),
+        h("p.hint", {}, busy ? "Сборщик вырезает человека нейросетью — пару минут на минуту видео. Можно работать дальше." : pbgOn(c.pbg) && !ready ? "Нужна маска человека этого клипа — нажмите ещё раз, если не началось." : "Размывается только фон — человек остаётся резким, без ореола. Видно в превью и в готовом видео."));
+      side.querySelectorAll("input[type=range]").forEach((r) => r.addEventListener("change", () => { save(); if (pbgOn(c.pbg) && !matteOk(c.media, rs) && !matteBusy(c.media)) ensureMatte(c.media, rs); }));
     } else if (panel === "cvol") {
       const c = target(); shown = c?.id;
       if (!c) return side.replaceChildren(head("Громкость"), h("p.muted", {}, "Добавьте видео."));
@@ -4327,6 +4426,10 @@ export async function openEditor(P, onExit) {
         ["Ключевые кадры ◆", "ключ ключевые кадры анимация движение", "круглая ◆+ у ▶ или Клип → Кадр", clip(show("frame"))],
         ["Стабилизация", "стабилизация тряска дрожание", C + "Стабилизация", clip(show("stab"))],
         ["Слежение за точкой", "слежение точка трекинг следить", C + "Стабилизация → По точке", clip(show("stab"))],
+        ["Вырезать человека (убрать фон)", "вырезать человека удалить фон убрать фон без хромакея cutout силуэт вырезка отдельно слой маска человека", C + "Вырезать человека", clip(() => cutPerson())],
+        ["Смена фона на ударе", "смена фона другой фон заменить фон удар бит ритм сцена комната", C + "Человек и фон → Смена фона", clip(() => bgSwap())],
+        ["Размыть фон за человеком", "размыть фон боке размытие фона портрет затемнить фон обесцветить фон", C + "Человек и фон", clip(show("person"))],
+        ["Упасть вниз, толчок (анимация)", "упасть вниз падение толчок удар выпасть анимация вырезанного", "Графика → выбрать → Анимация", show("scene")],
         ["Переход между клипами", "переход наплыв затемнение склейка", "значок на стыке клипов или Клип → Переход", clip(() => clipTransition())],
         ["Маска клипа", "маска клипа форма", C + "Маска", clip(show("mask"))],
         ["Заменить видео в клипе", "заменить подменить", C + "Заменить", clip(() => replaceClip())],
