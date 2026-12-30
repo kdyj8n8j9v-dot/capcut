@@ -329,6 +329,19 @@ function drawShape(ctx, p, g, W) {
 // картинка/кадр видео в рамке box: fit cover/contain/fill, внутри рамки — свой наезд iscale и сдвиг ix, iy (доли рамки)
 // картинка или кадр видео; хромакей (chroma) и маска (mask: фигура, растушёвка… — как у наложений, в долях рамки) —
 // тем же кодом, что у наложений, на своём холсте размером с рамку на экране
+// место картинки в рамке (как drawImage): [x, y, w, h] в точках холста до g.m
+function imgRect(p, g, iw, ih) {
+  let k = p.fit === "contain" ? Math.min(g.w / iw, g.h / ih) : Math.max(g.w / iw, g.h / ih), dw = iw * k, dh = ih * k;
+  if (p.fit === "fill") { dw = g.w; dh = g.h; }
+  dw *= p.iscale; dh *= p.iscale;
+  return [g.x0 + (g.w - dw) / 2 + p.ix * g.w, g.y0 + (g.h - dh) / 2 + p.iy * g.h, dw, dh];
+}
+// «Вырезать человека» (style.cut): матрица исходник (u, v ∈ 0…1) → кадр (доли): X = a·u + c·v + e, Y = b·u + d·v + f
+// (то же место, что у drawImage). Превью (gl.js) и сборщик (render.py) рисуют по ней один и тот же проход.
+export function cutMatrix(p, g, iw, ih, W, H) {
+  const [x, y, w, h] = imgRect(p, g, iw || 1, ih || 1), [a, b, c, d, e, f] = g.m;
+  return [a * w / W, b * w / H, c * h / W, d * h / H, (a * x + c * y + e) / W, (b * x + d * y + f) / H];
+}
 function drawImage(ctx, p, g, W, src, mk) {
   if (!src) return;
   const iw = src.width || src.videoWidth, ih = src.height || src.videoHeight;
@@ -347,10 +360,8 @@ function drawImage(ctx, p, g, W, src, mk) {
   }
   ctx.save();
   roundRect(ctx, g.x0, g.y0, g.w, g.h, p.radius * W); ctx.clip();
-  let k = p.fit === "contain" ? Math.min(g.w / iw, g.h / ih) : Math.max(g.w / iw, g.h / ih), dw = iw * k, dh = ih * k;
-  if (p.fit === "fill") { dw = g.w; dh = g.h; }
-  dw *= p.iscale; dh *= p.iscale;
-  ctx.drawImage(src, g.x0 + (g.w - dw) / 2 + p.ix * g.w, g.y0 + (g.h - dh) / 2 + p.iy * g.h, dw, dh);
+  const [rx, ry, dw, dh] = imgRect(p, g, iw, ih);
+  ctx.drawImage(src, rx, ry, dw, dh);
   ctx.restore();
 }
 
@@ -434,6 +445,7 @@ export function drawScene(ctx, W, H, t, P, env) {
     if (p.shadow && el.kind !== "group") { cx.shadowColor = p.shadow.color || "rgba(0,0,0,0.5)"; cx.shadowBlur = (p.shadow.blur || 0) * W * 2; cx.shadowOffsetX = (p.shadow.x || 0) * W; cx.shadowOffsetY = (p.shadow.y || 0) * W; }
     if (el.kind === "text") drawText(cx, p, g, W);
     else if (el.kind === "shape") drawShape(cx, p, g, W);
+    else if (el.kind === "video" && p.cut && env.cut) env.cut(el, (iw, ih) => cutMatrix(p, g, iw, ih, W, H), da);   // вырезанный человек — в видео, до цвета (gl.js FS_CUT / render.py cut_layers)
     else if (el.kind === "image" || el.kind === "video") drawImage(cx, p, g, W, env.img && env.img(p.src, el), env.mk);
     cx.restore();
     if (kids.length) {
@@ -830,7 +842,7 @@ export function checkComp(c) {
 // Ничего не выбрасывается: неизвестное остаётся в данных, но не рисуется или рисуется проще — и об этом сказано.
 // opt.fonts — список известных шрифтов (иначе шрифты не проверяются). Итог: { items: [{ id, level, msg }], n: { simplified, unsupported } }
 const SHAPES_OK = new Set(["rect", "ellipse", "line", "path", ...Object.keys(PATHS)]);
-const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under", "blend", "mask", "chroma", "behind", "follow"]);
+const STYLE_KNOWN = new Set([...Object.keys(EL_BASE), ...Object.values(STYLE_DEFAULT).flatMap((o) => Object.keys(o)), "shadow", "clip", "points", "closed", "top", "under", "blend", "mask", "chroma", "behind", "follow", "cut"]);
 const TITLE_KNOWN = new Set([...Object.keys(SUB_DEFAULT), ...Object.keys(TEXT_DEFAULT), "keys", "glow", "glowColor", "bgColor", "bg", "hlColor", "hlBg", "rot"]);   // титр: стиль субтитров целиком
 const PROP_KNOWN = (p) => STYLE_KNOWN.has(p) || /^(clip\.[lrtb]|shadow\.(x|y|blur|color)|fill\.(a|soft|color))$/.test(p);
 const FAMS = new Set(["none", "linear", "power0", "power1", "power2", "power3", "power4", "power5", "power6", "quad", "cubic", "quart", "quint", "strong", "sine", "expo", "circ", "back", "elastic", "bounce", "steps"]);
@@ -858,6 +870,8 @@ export function checkScene(P, opt = {}) {
     if (e.kind === "text" && fonts && !fonts.has(p.font)) add(e.id, "simplified", `шрифта «${p.font}» нет — будет запасной`);
     if (e.kind === "image" && p.src && P.images && !P.images[p.src]) add(e.id, "unsupported", `картинки «${p.src}» нет в images`);
     if (e.kind === "video" && p.src && P.media && !P.media[p.src]) add(e.id, "unsupported", `видео «${p.src}» нет в media`);
+    if (p.cut && e.kind !== "video") add(e.id, "simplified", "«Вырезать человека» (cut) — только у видео: рисуется целиком");
+    if (p.cut && e.kind === "video" && (p.mask || p.chroma || p.blend || p.behind || p.blur > 0 || p.radius > 0 || p.shadow)) add(e.id, "simplified", "у вырезанного человека маска, хромакей, смешивание, размытие, скругление и тень не используются (он — часть видео, до цвета)");
     if (p.fill && typeof p.fill === "object" && p.fill.type !== "soft" && !Array.isArray(p.fill.stops)) add(e.id, "simplified", "градиент без stops");
     const r = res.els.get(e.id);
     if (r && (r.from == null || r.to == null)) add(e.id, "unsupported", "опоры времени нет (слово вырезано, клип или метка удалены) — элемент не показывается");

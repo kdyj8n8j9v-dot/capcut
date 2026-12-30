@@ -28,6 +28,7 @@ NODE_PATH=$(npm root -g) node tests/reordertest.mjs || r=1   # поменять 
 node tests/scenetest.mjs || r=1   # сцена: время от слов, клипов, меток
 node tests/easetest.mjs || r=1   # кривые сцены = GSAP
 node tests/scenedraw.mjs || r=1   # рисование сцены в node
+node tests/persontest.mjs || r=1   # вырезанный человек: геометрия из рисовальщика сцены
 NODE_PATH=$(npm root -g) node tests/scenepreview.mjs || r=1   # сцена в превью приложения
 NODE_PATH=$(npm root -g) node tests/sceneedit.mjs || r=1   # ручная правка графики сцены
 node tests/scenelibtest.mjs || r=1   # встроенные приёмы графики
