@@ -60,6 +60,21 @@ for (const [label, vp, mob] of [["ipad", { width: 1180, height: 820 }, false], [
   for (let i = 0; i < 120 && !li; i++) { await page.waitForTimeout(300); li = await ed(() => window.__ed.P.clips.find((c) => c.light) ? Object.keys(window.__ed.P.lights || {}).length : 0); }
   const j4 = await ed(() => window.__ed.job());
   ok(li && j4.timeline.some((s) => s.light && s.light.g.length && s.light.fps === 10), "«Выровнять свет»: измерено, клип выровнен, в задании множители");
+  // «Лук»: соседний клип полупрозрачно поверх, в панели «Кадр»; в задание не попадает
+  await page.locator(".clip").last().click(); await page.waitForTimeout(300);
+  if (await ed(() => window.__ed.P.clips.length) < 2) { await page.keyboard.press("Control+d"); await page.waitForTimeout(300); await page.locator(".clip").last().click(); await page.waitForTimeout(300); }
+  await ed(() => document.querySelector(".clipbar [data-tool=frame]").click()); await page.waitForTimeout(300);
+  const j5a = JSON.stringify((await ed(() => window.__ed.job())).timeline);
+  await ed(() => document.querySelector("[data-onion-side='-1']").click());
+  let on = null;
+  for (let i = 0; i < 40 && !on?.px; i++) { await page.waitForTimeout(250); on = await ed(() => { const c = document.querySelector("canvas.onion"); if (!c || c.hidden || !c.width) return null;
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let px = 0, a = 0; for (let k = 3; k < d.length; k += 64) if (d[k]) { px++; a = Math.max(a, d[k]); } return { px, a, w: c.style.width }; }); }
+  if (!on?.px) console.log(JSON.stringify(await ed(() => ({ o: window.__ed.onion, n: window.__ed.P.clips.length, b: [...document.querySelectorAll("[data-onion-side]")].map((x) => x.disabled) }))));
+  const j5b = JSON.stringify((await ed(() => window.__ed.job())).timeline);
+  await page.screenshot({ path: `tests/shots/onion-${label}.png` });
+  ok(on?.px > 100 && on.a > 80 && on.a < 200 && j5a === j5b, "«Лук»: кадр соседнего клипа полупрозрачно поверх, проект не меняется " + JSON.stringify(on));
+  await ed(() => document.querySelector("[data-onion-side='-1']").click()); await page.waitForTimeout(200);
+  ok(await ed(() => document.querySelector("canvas.onion").hidden), "«Лук» выключается той же кнопкой");
   // вспышка и толчок — на удар «Ритма»; «На удары»
   const fx = await ed(() => { const P = window.__ed.P; P.audios.beat = { beats: [1, 1.5, 2, 2.5, 3, 3.5], bpm: 120 }; P.sounds.push({ id: "sb", audio: "beat", start: 0, end: 4, from: 0, volume: 0 });
     window.__ed.seek(1.62); window.__ed.addFx("zoom"); const f = P.effects.find((x) => x.id === window.__ed.fxSel); const a = { start: f.start, len: +(f.end - f.start).toFixed(3) };

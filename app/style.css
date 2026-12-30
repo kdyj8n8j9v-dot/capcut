@@ -647,3 +647,5 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
 /* «Убрать предмет»: кисть по кадру поверх превью */
 .view canvas.paint { background: none; box-shadow: none; z-index: 4; cursor: crosshair; touch-action: none; }
 .view canvas.paint[hidden] { display: none; }
+.view canvas.onion { pointer-events: none; background: none; box-shadow: none; z-index: 3; }
+.view canvas.onion[hidden] { display: none; }

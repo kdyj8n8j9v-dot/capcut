@@ -199,7 +199,8 @@ export async function openEditor(P, onExit) {
   // частота того, что играет превью: копия сборщика (её частота) или оригинал — чтобы плавность оценивать честно
   const fpsTag = h("span.fps-tag", { "data-fps-tag": "1" });
   const paintCv = h("canvas.paint", { hidden: true, "aria-label": "Кисть: закрасьте предмет" });
-  const view = h("div.view", {}, canvas, over, paintCv, guides, empty, guideBtn, fullBtn, snapBtn, fpsTag, fsCtl, pickHint, stabBadge, pickCancel, pickSeek);
+  const onionCv = h("canvas.onion", { hidden: true });   // «лук»: полупрозрачный кадр соседнего клипа (только превью)
+  const view = h("div.view", {}, canvas, over, onionCv, paintCv, guides, empty, guideBtn, fullBtn, snapBtn, fpsTag, fsCtl, pickHint, stabBadge, pickCancel, pickSeek);
   const side = h("aside.panel", { hidden: true });
   { const rc = side.replaceChildren.bind(side); side.replaceChildren = (...a) => rc(...a.flat(9).filter((x) => x != null && x !== false && x !== "")); }   // «нет элемента» не печатается словом null
   const tNow = h("span.t-now", {}, "0:00,0"), tAll = h("span.t-all", {}, "0:00");
@@ -361,8 +362,10 @@ export async function openEditor(P, onExit) {
     const dpr = Math.min(2, devicePixelRatio || 1), zk = vz.ks, q = snapRes ? 1080 / (Math.min(cw, ch) * dpr) : Math.min(zk, 1080 * Math.min(2, zk) / (Math.min(cw, ch) * dpr));
     canvas.width = Math.max(2, Math.round(cw * dpr * q)); canvas.height = Math.max(2, Math.round(ch * dpr * q));
     over.style.width = cw + "px"; over.style.height = ch + "px";
+    for (const x of [paintCv, onionCv]) { x.style.width = cw + "px"; x.style.height = ch + "px"; }
     sizeVids(cw, ch); over.width = canvas.width; over.height = canvas.height;
     for (const b of blendCvs.values()) { b.style.width = cw + "px"; b.style.height = ch + "px"; b.width = canvas.width; b.height = canvas.height; }
+    if (onion) requestAnimationFrame(() => paintOnion());
     // рамка Instagram: где интерфейс закрывает картинку (в готовое видео не попадает)
     const gOn = !!settings.get("guides") && P.clips.length > 0;
     guides.hidden = !gOn; guideBtn.classList.toggle("on", gOn);
@@ -2699,6 +2702,49 @@ export async function openEditor(P, onExit) {
     tip("erase", "Закрасьте предмет пальцем. Лучше всего — снято со штатива: одна заплатка на весь клип.");
   }
   function stopErase() { erasing = null; paintCv.hidden = true; }
+  // ——— «лук»: соседний клип (его последний или первый кадр, в его кадрировании) полупрозрачно поверх — совместить две сцены
+  let onion = null;   // { id, side: -1 | 1, a, img, nid, sw, sh }
+  function stopOnion() { onion = null; onionCv.hidden = true; }
+  async function showOnion(c, side, a) {
+    const i = P.clips.indexOf(c), n = P.clips[i + side];
+    if (!n) { stopOnion(); return toast(side < 0 ? "Перед этим клипом ничего нет" : "После этого клипа ничего нет"); }
+    const keep = onion?.nid === n.id && onion.img ? onion.img : null;
+    onion = { id: c.id, side, a, img: keep, nid: n.id };
+    if (!keep) {
+      const url = await mediaUrl(n.media); if (!url || onion?.nid !== n.id) return;
+      const v = h("video", { muted: true, playsInline: true, preload: "auto", crossOrigin: "anonymous" }); v.muted = true; v.src = url;
+      await new Promise((r) => { v.addEventListener("loadeddata", r, { once: true }); v.addEventListener("error", r, { once: true }); setTimeout(r, 8000); });
+      const local = side < 0 ? Math.max(0, len(n) - 0.04) : 0.02;
+      await new Promise((r) => { v.addEventListener("seeked", r, { once: true }); v.currentTime = Math.max(0, srcAt(n, local)); setTimeout(r, 4000); });
+      if (onion?.nid !== n.id || !v.videoWidth) return;
+      const im = h("canvas"); im.width = v.videoWidth; im.height = v.videoHeight; im.getContext("2d").drawImage(v, 0, 0);
+      onion.img = im; onion.local = local; v.removeAttribute("src"); v.load();
+    }
+    paintOnion();
+  }
+  // строка «Лук» в панели «Кадр»: соседний кадр полупрозрачно — подогнать место и размер, чтобы сцены совпали
+  function onionBox(c) {
+    const i = P.clips.indexOf(c); if (i < 0 || P.clips.length < 2) return [];
+    const on = onion?.id === c.id ? onion.side : 0, a = onion?.a ?? 0.5;
+    const set = (side) => { if (on === side) { stopOnion(); renderPanel(); return; } tip("onion", "«Лук» виден только здесь, в готовое видео не попадает. Двигайте и меняйте размер клипа, пока сцены не совпадут."); showOnion(c, side, a).then(renderPanel); };
+    return [h("div.sl-top.strong", {}, "Совместить с соседним (лук)"),
+      h("div.seg", { "data-onion": "1" },
+        h("button" + (on === -1 ? ".on" : ""), { "data-onion-side": "-1", disabled: i === 0, onclick: () => set(-1) }, "‹ Предыдущий"),
+        h("button" + (on === 1 ? ".on" : ""), { "data-onion-side": "1", disabled: i === P.clips.length - 1, onclick: () => set(1) }, "Следующий ›")),
+      on ? h("label.sl-top", {}, "Насколько виден", h("input", { type: "range", min: 0.1, max: 0.9, step: 0.05, value: a, "aria-label": "Насколько виден лук",   // не правка проекта: без отмены и сохранения
+        oninput: (e) => { if (onion) { onion.a = +e.target.value; paintOnion(); } } })) : null];
+  }
+  function paintOnion() {
+    const n = P.clips.find((x) => x.id === onion?.nid);
+    if (!onion?.img || !n || panel !== "frame" || target()?.id !== onion.id) { onionCv.hidden = true; return; }
+    onionCv.width = over.width; onionCv.height = over.height; onionCv.hidden = false;
+    const x = onionCv.getContext("2d"), W = onionCv.width, H = onionCv.height, im = onion.img, sw = im.width, sh = im.height;
+    const fr = frameAt(n, onion.local ?? 0), m = (u, v) => srcToView(fr, sw, sh, out(), u, v);
+    const [ex, ey] = m(0, 0), [ax, ay] = m(1, 0), [bx, by] = m(0, 1);
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); x.globalAlpha = onion.a;
+    x.setTransform(((ax - ex) * W) / sw, ((ay - ey) * H) / sw, ((bx - ex) * W) / sh, ((by - ey) * H) / sh, ex * W, ey * H);
+    x.drawImage(im, 0, 0); x.setTransform(1, 0, 0, 1, 0, 0);
+  }
   {
     let p0 = null, snapImg = null;
     const pt = (e) => { const r = paintCv.getBoundingClientRect(); return [(e.clientX - r.left) * paintCv.width / r.width, (e.clientY - r.top) * paintCv.height / r.height]; };
@@ -2977,6 +3023,7 @@ export async function openEditor(P, onExit) {
   function renderPanel() {
     syncPick();
     if (erasing && panel !== "erase") stopErase();
+    if (onion && (panel !== "frame" || target()?.id !== onion.id)) stopOnion();
     try { renderPanel0(); }
     catch (e) {   // окно не должно оставаться пустым: показать, что сломалось (скриншот — разработчику)
       console.error(e);
@@ -3038,6 +3085,7 @@ export async function openEditor(P, onExit) {
         P.clips.length > 1 ? h("button.btn.sm.wide", { "data-bg-all": "1", onclick: () => { begin(); for (const x of P.clips) { if (c.bg) x.bg = { ...c.bg }; else delete x.bg; } draw(); save(); toast(c.bg ? "Фон — у всех клипов" : "Фон убран у всех клипов"); } }, "Применить ко всем клипам") : null,
         c.bg ? null : h("p.hint", {}, "Когда видео меньше кадра (горизонтальное в вертикальном ролике или «Показать целиком»), поля можно залить размытой копией видео или цветом."),
         ...camBox(),
+        ...onionBox(c),
         h("p.hint", {}, keyed ? "Между ключами кадр движется одной плавной кривой (не замирает на каждом ключе). Поставьте линию в другое место и поменяйте кадр — там появится новый ключ (◆ на клипе)."
           : "Чтобы кадр двигался (наезд, отъезд, панорама): нажмите «◆ Ключ», переставьте линию и поменяйте размер или положение."));
     } else if (panel === "color") {
@@ -4570,6 +4618,7 @@ export async function openEditor(P, onExit) {
         ["Вырезать человека (убрать фон)", "вырезать человека удалить фон убрать фон без хромакея cutout силуэт вырезка отдельно слой маска человека", C + "Вырезать человека", clip(() => cutPerson())],
         ["Смена фона на ударе", "смена фона другой фон заменить фон удар бит ритм сцена комната", C + "Человек и фон → Смена фона", clip(() => bgSwap())],
         ["Убрать предмет (ластик)", "убрать предмет удалить объект ластик стереть лишнее мусор провод inpaint дорисовать", C + "Убрать предмет", clip(() => startErase())],
+        ["Совместить с соседним клипом (лук)", "лук onion наложить прозрачно совместить сцены соседний клип предыдущий кадр совпадение смена фона", C + "Кадр", clip(() => { show("frame")(); requestAnimationFrame(() => document.querySelector("[data-onion-side='-1']:not([disabled]), [data-onion-side='1']:not([disabled])")?.click()); })],
         ["Выровнять свет (скачки яркости, баланса белого)", "выровнять свет мерцание экспозиция яркость прыгает баланс белого желтеет темнеет автоэкспозиция", C + "Выровнять свет", clip(() => { show("light")(); const c = target(); if (c && !P.lights?.[c.media]) measureLight(c); })],
         ["Размыть фон за человеком", "размыть фон боке размытие фона портрет затемнить фон обесцветить фон", C + "Человек и фон", clip(show("person"))],
         ["Толчок на ударе", "толчок удар бит рывок наезд-рывок пульс ритм на удары", "Эффекты → Толчок (сам встаёт на удар «Ритма»), строка эффекта → На удары", show("fx")],
@@ -4710,5 +4759,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { addFx: (k) => addFx(k), fxOnBeats: () => fxOnBeats(), get fxSel() { return fxSel; }, get blend() { return lastBlend; }, scNew: (k) => scNew(k), addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, get vz() { return vz; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { get onion() { return onion && { ...onion, img: !!onion.img, sel, panel }; }, addFx: (k) => addFx(k), fxOnBeats: () => fxOnBeats(), get fxSel() { return fxSel; }, get blend() { return lastBlend; }, scNew: (k) => scNew(k), addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, get vz() { return vz; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }
