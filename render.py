@@ -883,7 +883,7 @@ def fx_frame(fx, t):
 
 
 PFX = ["glow", "blur", "zblur", "trail", "rgb", "glitch", "pixel", "bw", "neg", "neon", "mirror", "tri", "fish",
-       "tvoff", "mblur", "dreamy", "chroma", "wave", "splash", "hue", "duo", "poster", "halftone", "kaleido", "quad"]
+       "tvoff", "mblur", "dreamy", "chroma", "wave", "splash", "hue", "duo", "poster", "halftone", "kaleido", "quad", "flash"]
 
 
 def hue_matrix(th):
@@ -923,6 +923,10 @@ def pfx_at(fx, t):
             e["d"] = 0.006 * a * (1 if _hs(fr + 0.9) > 0.5 else 0.4)
         elif k == "rgb":
             e["d"] = 0.012 * a
+        elif k == "flash":   # свет к кадру (effects.mjs pfxAt): подъём 25 % длины, спад — плавно
+            u = (t - f["start"]) / max(0.05, f["end"] - f["start"])
+            sm = lambda v: (lambda x: x * x * (3 - 2 * x))(min(1.0, max(0.0, v)))
+            e["a"] = 2.2 * float(f.get("amount", 1)) * (sm(u / 0.25) if u < 0.25 else 1 - sm((u - 0.25) / 0.75))
         elif k == "tvoff":
             pp = (lambda v: v * v * (3 - 2 * v))(min(1.0, max(0.0, (t - f["start"]) / max(0.05, f["end"] - f["start"]))))
             sm = lambda v: (lambda x: x * x * (3 - 2 * x))(min(1.0, max(0.0, v)))
@@ -1015,6 +1019,8 @@ def apply_pfx(img, effects):
             xs = np.clip((((np.floor((np.arange(w) + 0.5) / w * nx) + 0.5) / nx) * w - 0.5).round().astype(int), 0, w - 1)
             ys = np.clip((((np.floor((np.arange(h) + 0.5) / h * ny) + 0.5) / ny) * h - 0.5).round().astype(int), 0, h - 1)
             img = c[ys][:, xs]
+        elif k == "flash":   # gl.js k 25: свет к кадру — 1 − (1 − c)^(1 + a), мягкое плечо, детали остаются
+            img = 1 - np.power(1 - np.clip(c, 0, 1), 1 + a)
         elif k == "bw":
             img = c + (lum(c)[..., None] - c) * min(1.0, a)
         elif k == "neg":
@@ -1241,6 +1247,32 @@ def cut_layers(img, cuts):
     return img
 
 
+def erase_layers(img, Mv, sw, sh, patches, mv):
+    """заплатки «Убрать предмет» (gl.js FS_CUT с useSa/usePm): картинка RGBA на месте [x, y, w, h] (доли исходника) в кадре клипа
+    (Mv — кадр → исходник, тем же преобразованием, что видео); под человеком: α × (1 − маска человека)"""
+    H, W = img.shape[:2]
+    img = img.astype(np.float32)
+    for pt, (x, y, w, h) in patches:
+        ph, pw = pt.shape[:2]
+        # точка исходника (номер) → точка заплатки (номер): u = (xs + ½)/sw; s = (u − x)/w; номер = s·pw − ½
+        S = np.array([[pw / (w * sw), 0, (0.5 / sw - x) * pw / w - 0.5], [0, ph / (h * sh), (0.5 / sh - y) * ph / h - 0.5], [0, 0, 1]])
+        M = (S @ np.vstack([np.asarray(Mv, np.float64), [0, 0, 1]]))[:2]
+        rgba = cv2.warpAffine(pt, M, (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        k = rgba[..., 3:4] if mv is None else rgba[..., 3:4] * (1 - mv[..., None])
+        img = img + (rgba[..., :3] - img) * k
+    return img
+
+
+ERASE = {}   # файл заплатки → RGBA float32 (читается один раз)
+
+
+def erase_patch(path):
+    if path not in ERASE:
+        b = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        ERASE[path] = None if b is None or b.ndim != 3 or b.shape[2] != 4 else cv2.cvtColor(b, cv2.COLOR_BGRA2RGBA).astype(np.float32) / 255
+    return ERASE[path]
+
+
 def stab_matrix(m, st, ts, w, h):
     """frame matrix (output px → source px) followed by the stabilization correction at source time ts:
     s = c + R(−a)·(p − c − (dx·w, dy·h)) / k   (same as gl.js FS_FRAME uStab)"""
@@ -1346,6 +1378,16 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0, cut
             framed = G.apply_frame(frame, fr, out_w, out_h)
             if seg.get("bg"):
                 framed = canvas_bg(frame, m, framed, out_w, out_h, seg["bg"])
+    if seg.get("erase"):   # «Убрать предмет»: заплатки на весь клип (камера неподвижна), под человеком
+        ps = [(erase_patch(ORIG / e["file"]), (e["x"], e["y"], e["w"], e["h"])) for e in seg["erase"] if e.get("file")]
+        ps = [p for p in ps if p[0] is not None]
+        if seg.get("flipH"):   # исходник уже отражён — заплатка тоже
+            ps = [(p[:, ::-1].copy(), (1 - x - w, y, w, h)) for p, (x, y, w, h) in ps]
+        if seg.get("flipV"):
+            ps = [(p[::-1].copy(), (x, 1 - y - h, w, h)) for p, (x, y, w, h) in ps]
+        if ps:
+            pm = PERSON["mattes"].get(seg.get("clip"))
+            framed = erase_layers(framed, Mv, frame.shape[1], frame.shape[0], ps, person_view(pm, Mv, ts, frame.shape[1], frame.shape[0], out_w, out_h) if pm else None)
     if seg.get("pbg"):   # «Размыть фон» за человеком этого клипа — по его маске, до цвета
         mv = person_view(PERSON["mattes"].get(seg.get("clip")), Mv, ts, frame.shape[1], frame.shape[0], out_w, out_h)
         if mv is not None:
@@ -1409,7 +1451,7 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
     PERSON["spans"] = [(float(o["start"]), float(o["end"])) for o in project.get("overlays") or [] if o.get("behind")] + scene_behind_spans(project)
     cut_els = {e["id"] for e in (project.get("scene") or {}).get("elements") or [] if e.get("kind") == "video" and (e.get("style") or {}).get("cut")}
     CUT["frames"].clear(); CUT["src"].clear(); CUT["rd"].clear(); CUT["fps"] = float(fps)
-    if PERSON["spans"] or cut_els or any(s.get("pbg") for s in segs):
+    if PERSON["spans"] or cut_els or any(s.get("pbg") or s.get("erase") for s in segs):
         own = True
         for k, c in clips.items():
             if c.get("person") and (ORIG / c["person"]).exists():

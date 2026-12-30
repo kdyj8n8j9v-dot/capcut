@@ -10,7 +10,7 @@ const ONE_SHOT_K = new Set(["flash", "shot", "bflash", "out", "in", "zoom", "zsh
 export const FX_GROUPS = [["cam", "Камера"], ["light", "Вспышки и свет"], ["fade", "Затемнения"], ["blur", "Размытие"], ["glitch", "Глитч"],
   ["color", "Цвет и тон"], ["style", "Стиль"], ["retro", "Ретро и плёнка"], ["frame", "Рамки"], ["mirror", "Зеркало и копии"], ["part", "Частицы"]];
 export const EFFECTS = [
-  ["kin", "Наезд", "cam"], ["pulse", "Пульс", "cam"], ["zoom", "Наезд-рывок", "cam"], ["shake", "Тряска", "cam"], ["zshake", "Зум-тряска", "cam"], ["kout", "Отъезд", "cam"], ["sway", "Покачивание", "cam"], ["spin", "Вращение", "cam"],
+  ["kin", "Наезд", "cam"], ["pulse", "Пульс", "cam"], ["zoom", "Толчок", "cam"], ["shake", "Тряска", "cam"], ["zshake", "Зум-тряска", "cam"], ["kout", "Отъезд", "cam"], ["sway", "Покачивание", "cam"], ["spin", "Вращение", "cam"],
   ["flash", "Вспышка", "light"], ["shot", "Выстрел", "light"], ["flare", "Блик линзы", "light"], ["leak", "Световой блик", "light"], ["strobe", "Стробоскоп", "light"], ["bflash", "Чёрная вспышка", "light"], ["glow", "Сияние", "light"], ["photo", "Фотовспышка", "light"], ["flash2", "Двойная вспышка", "light"], ["cflash", "Цветная вспышка", "light"], ["sweep", "Световая полоса", "light"],
   ["lpulse", "Пульс света", "light"], ["flicker", "Мерцание", "light"], ["bokeh", "Боке", "light"], ["sparkle", "Блёстки", "light"], ["lightning", "Молния", "light"], ["rays", "Лучи света", "light"], ["spot", "Прожектор", "light"],
   ["dim", "Затемнение", "fade"], ["out", "В темноту", "fade"], ["in", "Из темноты", "fade"], ["iris", "Диафрагма", "fade"], ["open", "Раскрытие", "fade"], ["tvoff", "Выкл. ТВ", "fade"],
@@ -143,9 +143,9 @@ export function drawEffects(ctx, W, H, t0, fx, make, under) {
     const a = amt(f), u = (t - f.start) / Math.max(0.05, f.end - f.start), k = f.kind, e = edge(f, t, 0.3);
     if (under !== UNDER.has(k)) continue;
     ctx.save();
-    if (k === "flash" || k === "out" || k === "in") {
-      const al = k === "flash" ? (u < 0.25 ? ss(u / 0.25) : 1 - ss((u - 0.25) / 0.75)) : k === "out" ? ss(u) : 1 - ss(u);
-      ctx.globalAlpha = clamp(al * a, 0, 1); ctx.fillStyle = k === "flash" ? "#ffffff" : "#000000"; ctx.fillRect(0, 0, W, H);
+    if (k === "out" || k === "in") {   // «Вспышка» — по точкам кадра (pfxAt, свет к кадру), здесь не рисуется
+      const al = k === "out" ? ss(u) : 1 - ss(u);
+      ctx.globalAlpha = clamp(al * a, 0, 1); ctx.fillStyle = "#000000"; ctx.fillRect(0, 0, W, H);
     } else if (k === "shot") {   // выстрел: бело-жёлто-оранжевая вспышка в точке (f.x, f.y), лучи, искры, тёплый свет на кадр
       const I = u < 0.05 ? ss(u / 0.05) : Math.exp(-(u - 0.05) / 0.16), n = Math.round(((f.start - f0.start) / Math.max(0.01, f.end - f.start)) * 1) + 1;
       const x = (f.x ?? 0.5) * W, y = (f.y ?? 0.55) * H, R = m * 0.2 * (0.55 + 0.45 * I) * Math.min(1.5, a), sd = 7.3 * n + 0.17 * (f.seed || 0);
@@ -366,7 +366,7 @@ function drawFxBlend(ctx, W, H, t, f) {
 // ——— эффекты по самим точкам кадра (после цвета, только видео — без текста и наложений). Превью — шейдер в gl.js (FS_FX),
 // сборщик — numpy в render.py apply_pfx/pfx_at (те же формулы). Порядок — как на дорожке.
 export const PFX = ["glow", "blur", "zblur", "trail", "rgb", "glitch", "pixel", "bw", "neg", "neon", "mirror", "tri", "fish",
-  "tvoff", "mblur", "dreamy", "chroma", "wave", "splash", "hue", "duo", "poster", "halftone", "kaleido", "quad"];
+  "tvoff", "mblur", "dreamy", "chroma", "wave", "splash", "hue", "duo", "poster", "halftone", "kaleido", "quad", "flash"];
 export const PFX_BLUR = new Set(["glow", "blur", "dreamy"]);   // нужен размытый кадр
 // поворот оттенка (YIQ) на угол th: матрица 3×3 по строкам
 export function hueMatrix(th) {
@@ -396,6 +396,10 @@ export function pfxAt(fx, t0) {
     else if (f.kind === "wave") { e.d = 0.012 * a; e.ph = 0.8 * (t - f.start); }
     else if (f.kind === "hue") e.m = hueMatrix(Math.PI * (t - f.start));
     else if (f.kind === "kaleido") e.ph = 0.3 * (t - f.start);
+    else if (f.kind === "flash") {   // вспышка — свет добавляется к кадру (экспозиция с мягким плечом), а не белая заливка: детали видны
+      const u = (t - f.start) / Math.max(0.05, f.end - f.start);
+      e.a = 2.2 * amt(f) * (u < 0.25 ? ss(u / 0.25) : 1 - ss((u - 0.25) / 0.75));
+    }
     r.push(e);
   }
   return r;

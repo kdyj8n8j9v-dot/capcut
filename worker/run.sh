@@ -122,6 +122,22 @@ print('маска: кадр', pm.w, 'x', pm.h, '; доля человека в �
     mega-cp "$STUDIO/jobs/$req.person.pm" "$STUDIO/$stem.person.pm" >/dev/null && mega-cp "$STUDIO/jobs/$req.person.lo.pm" "$STUDIO/$stem.person.lo.pm" >/dev/null
     mega-rm -f "$STUDIO/jobs/$req.person.pm" "$STUDIO/jobs/$req.person.lo.pm" >/dev/null 2>&1 || true
     echo "  ✓ маска человека готова" ;;
+  inpaint)
+    # «Убрать предмет» (камера неподвижна): один кадр оригинала дорисовывается под маской нейросетью LaMa (worker/inpaint.py,
+    # CPU; вес — в ~/tools, не в репозитории) → заплатка «.studio/<номер>.erase.png» и место/проверка «jobs/<номер>.erase.json»
+    req="$arg"; case "$req" in *[!A-Za-z0-9]*|"") echo "плохой номер задания" >&2; exit 2 ;; esac
+    bash scripts/cloud.sh status >/dev/null
+    mkdir -p work; mega-get "$STUDIO/jobs/$req.json" "work/$req.job.json" >/dev/null || { echo "задание не найдено в MEGA" >&2; exit 1; }
+    mega-get "$STUDIO/jobs/$req.mask.png" "work/$req.mask.png" >/dev/null || { echo "маска не найдена в MEGA" >&2; exit 1; }
+    f=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["file"])' "work/$req.job.json")
+    name=$(bash scripts/cloud.sh list | python3 worker/find.py "$f"); [ -n "$name" ] || { echo "в MEGA «$IN» нет такого файла" >&2; exit 1; }
+    mask "$name"; mask "${name%.*}"
+    python3 -c "import onnxruntime" 2>/dev/null || pip install -q onnxruntime >/dev/null
+    mkdir -p originals; [ -f "originals/$name" ] || mega-get "$IN/$name" originals/ >/dev/null
+    python3 worker/inpaint.py "originals/$name" "work/$req.job.json" "work/$req.mask.png" "work/$req"
+    mega_up "work/$req.erase.png" "$STUDIO"; mega_up "work/$req.erase.json" "$STUDIO/jobs"
+    mega-rm -f "$STUDIO/jobs/$req.mask.png" >/dev/null 2>&1 || true
+    echo "  ✓ заплатка готова" ;;
   motion)
     # стабилизация для клипа, подготовленного раньше: движение камеры по готовой копии (оригинал не нужен, ~1 мин)
     arg=$(bash scripts/cloud.sh list | python3 worker/find.py "$arg")
@@ -240,9 +256,17 @@ for g in [p.get("grade") or {}] + [s.get("grade") or {} for s in p.get("timeline
             print("LUT не скачался — цвет без него", file=sys.stderr)
     if luts[path]:
         lut["file"] = luts[path]
+# «Убрать предмет»: заплатки клипов (worker/inpaint.py) — из MEGA «.studio/<номер>.erase.png» рядом с оригиналами
+for s in p.get("timeline") or []:
+    for e in s.get("erase") or []:
+        f = e.get("file") or ""
+        if f and all(ch.isalnum() or ch in "._" for ch in f) and not os.path.exists(f"originals/{f}"):
+            os.makedirs("originals", exist_ok=True)
+            if subprocess.run(["mega-get", f"/{os.environ['STUDIO']}/{f}", f"originals/{f}"], capture_output=True).returncode:
+                print("заплатка «Убрать предмет» не скачалась — предмет останется", file=sys.stderr)
 # «за человеком»: маски человека для клипов (worker/person.py) — из MEGA «.studio/<имя>.person.pm»
 # (и для «Вырезать человека» — графика style.cut, и «Размыть фон» — клип pbg)
-if any(o.get("behind") for o in p.get("overlays") or []) or any((not e.get("parent") and (e.get("style") or {}).get("behind")) or (e.get("style") or {}).get("cut") for e in (p.get("scene") or {}).get("elements") or []) or any(s.get("pbg") for s in p.get("timeline") or []):
+if any(o.get("behind") for o in p.get("overlays") or []) or any((not e.get("parent") and (e.get("style") or {}).get("behind")) or (e.get("style") or {}).get("cut") for e in (p.get("scene") or {}).get("elements") or []) or any(s.get("pbg") or s.get("erase") for s in p.get("timeline") or []):
     os.makedirs("originals", exist_ok=True)
     for k, c in p["clips"].items():
         st = os.path.splitext(c["file"])[0]

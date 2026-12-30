@@ -348,7 +348,7 @@ const waiting = new Map();   // номер задания → ожидание
 const pendingAll = () => settings.get("bgJobs") || {};
 const savePending = (o) => settings.set("bgJobs", o);
 export const jobFor = (kind, key) => Object.entries(pendingAll()).find(([, j]) => j.kind === kind && j.key === key && Date.now() - j.at < 3 * 3600e3)?.[0] || null;
-const LABEL = { motion: "Считаю движение", track: "Слежу за точкой", person: "Вырезаю человека" };
+const LABEL = { motion: "Считаю движение", track: "Слежу за точкой", person: "Вырезаю человека", inpaint: "Убираю предмет", light: "Выравниваю свет" };
 async function runJob(kind, key, start, extra = {}) {
   let req = jobFor(kind, key);
   if (!req) {
@@ -360,7 +360,7 @@ async function runJob(kind, key, start, extra = {}) {
     try {
       setBusy(key, LABEL[kind]);
       const r = await waitRun(req, () => setBusy(key, LABEL[kind]));
-      if (r.phase !== "done") throw new Error(kind === "track" ? "Сборщик не смог проследить за точкой." : kind === "person" ? "Сборщик не смог вырезать человека." : "Сборщик не смог посчитать движение камеры.");
+      if (r.phase !== "done") throw new Error(kind === "track" ? "Сборщик не смог проследить за точкой." : kind === "person" ? "Сборщик не смог вырезать человека." : kind === "inpaint" ? "Сборщик не смог убрать предмет." : kind === "light" ? "Сборщик не смог выровнять свет." : "Сборщик не смог посчитать движение камеры.");
       await cloud.refresh();
       return req;
     } finally {
@@ -554,6 +554,32 @@ export async function requestPerson(key, name, ranges, onReady) {
   const pm = await personOf(key, name, onReady, true);
   if (pm) jobDone("person", key, { req });
   return pm;
+}
+
+// ——— «Убрать предмет» (worker/inpaint.py, LaMa у сборщика): маска с устройства → заплатка «.studio/<номер>.erase.png»
+// и её место «jobs/<номер>.erase.json». Заплатка хранится и на устройстве (blobs "erase:<номер>").
+export async function requestErase(key, name, job, mask) {
+  const req = await runJob("inpaint", key, async (r) => {
+    await cloud.upload(PATHS.jobs, r + ".mask.png", mask);
+    await cloud.putText(PATHS.jobs, r + ".json", JSON.stringify({ file: "#" + key, ...job }));
+    await github.dispatch("inpaint", { req: r });
+  }, { name });
+  if (!req) return null;
+  const meta = JSON.parse(await cloud.getText(PATHS.jobs, req + ".erase.json"));
+  await eraseImg(req + ".erase.png");
+  jobDone("inpaint", key, { req });
+  return { file: req + ".erase.png", ...meta };
+}
+const eraseImgs = new Map();
+export async function eraseImg(file) {
+  if (eraseImgs.has(file)) return eraseImgs.get(file);
+  const p = (async () => {
+    let b = await db.get("blobs", "erase:" + file);
+    if (!b) { b = await cloud.download(PATHS.studio, file); await db.put("blobs", b, "erase:" + file); }
+    return await createImageBitmap(b, { premultiplyAlpha: "none" });
+  })();
+  eraseImgs.set(file, p); p.catch(() => eraseImgs.delete(file));
+  return p;
 }
 
 // ——— футажи: видео и картинки из любых папок MEGA (подборки владельца). Сборщику видео нужно в «Исходниках»:

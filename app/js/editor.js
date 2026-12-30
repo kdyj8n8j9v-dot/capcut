@@ -2,6 +2,7 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp, hooks } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
+import { requestErase, eraseImg } from "./media.js";
 import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, copyFps, upgradeOld, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice, lutPaths, lutInfo, glState } from "./media.js";
 import { CHROMA_DEFAULT, drawOverlays, ovAt, ovPose, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt, masksAt } from "./subs.mjs";
@@ -197,7 +198,8 @@ export async function openEditor(P, onExit) {
   const pickCancel = h("button.pick-cancel", { hidden: true, "data-pick-cancel": "1", onclick: (e) => { e.stopPropagation(); pickPoint = false; pickDrag = null; syncPick(); renderPanel(); draw(); } }, "Отмена");
   // частота того, что играет превью: копия сборщика (её частота) или оригинал — чтобы плавность оценивать честно
   const fpsTag = h("span.fps-tag", { "data-fps-tag": "1" });
-  const view = h("div.view", {}, canvas, over, guides, empty, guideBtn, fullBtn, snapBtn, fpsTag, fsCtl, pickHint, stabBadge, pickCancel, pickSeek);
+  const paintCv = h("canvas.paint", { hidden: true, "aria-label": "Кисть: закрасьте предмет" });
+  const view = h("div.view", {}, canvas, over, paintCv, guides, empty, guideBtn, fullBtn, snapBtn, fpsTag, fsCtl, pickHint, stabBadge, pickCancel, pickSeek);
   const side = h("aside.panel", { hidden: true });
   { const rc = side.replaceChildren.bind(side); side.replaceChildren = (...a) => rc(...a.flat(9).filter((x) => x != null && x !== false && x !== "")); }   // «нет элемента» не печатается словом null
   const tNow = h("span.t-now", {}, "0:00,0"), tAll = h("span.t-all", {}, "0:00");
@@ -233,7 +235,7 @@ export async function openEditor(P, onExit) {
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
     tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("freeze", "freeze", "Стоп-кадр", () => freezeHere()), tool("reverse", "reverse", "Наоборот", () => toggleReverse()),
     tool("cvol", "sound", "Громкость", () => openPanel("cvol")), tool("extract", "unlink", "Звук отдельно", extractAudio),
-    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("cutout", "person", "Вырезать человека", () => cutPerson()), tool("person", "bgblur", "Человек и фон", () => openPanel("person")), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
+    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("cutout", "person", "Вырезать человека", () => cutPerson()), tool("person", "bgblur", "Человек и фон", () => openPanel("person")), tool("erase", "erase", "Убрать предмет", () => startErase()), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
     tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("baked", "magic", "Кусок", () => openPanel("baked")), tool("to-ov", "layers", "В наложение", clipToOverlay), tool("c-dup", "copy", "Копия", duplicate));
   // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
   const ctxBars = {
@@ -246,7 +248,7 @@ export async function openEditor(P, onExit) {
     fx: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("f-edit", "fx", "Эффект", () => openObj("fx")),
       tool("f-replace", "magic", "Заменить", () => { fxReplace = true; openObj("fx"); }),
       tool("f-all", "layout", "На весь ролик", () => { const f = P.effects.find((x) => x.id === fxSel); if (!f) return; begin(); f.start = 0; f.end = total(); layoutFx(); draw(); renderPanel(); save(); toast("Эффект — на весь ролик"); }),
-      tool("dup", "copy", "Копия", copyObj)),
+      tool("f-beats", "flag", "На удары", () => fxOnBeats()), tool("dup", "copy", "Копия", copyObj)),
     cloud: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("cl-edit", "cloud", "Облако", () => openObj("cloud")), tool("dup", "copy", "Копия", copyObj)),
     mask: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("mk-edit", "mask", "Маска", () => openObj("mask")), tool("dup", "copy", "Копия", copyObj)),
     scene: h("nav.tools.ctxbar", { hidden: true }, tool("back", "back", "Назад", unselectObj), tool("sc-edit", "magic", "Свойства", () => openObj("scene", "sc-edit")), tool("sc-anim", "speed", "Анимация", () => openObj("scene", "sc-anim")),
@@ -675,8 +677,22 @@ export async function openEditor(P, onExit) {
   // человек и фон (docs/PERSON-PLAN.md) — для видеокарты, до цвета: «Размыть фон» клипа по его маске и вырезанные люди
   // (графика style.cut: место — тем же рисовальщиком сцены, scene.mjs cutMatrix; кадр — её видео, маска — уменьшенная .lo.pm)
   let cutCtx = null;
-  function personEx(loc, rec) {
+  const eraseBm = new Map();   // файл заплатки → картинка (загружается один раз)
+  function personEx(loc, rec, fr) {
     const ex = {};
+    const er = loc && rec && rec.ok && fr && (loc.clip.erase || []).filter((e) => e.file && e.on !== false);
+    if (er && er.length) {   // «Убрать предмет»: заплатка в точках исходника → кадр клипа (тем же преобразованием, что видео)
+      const o = out(), s2v = (x, y) => srcToView(fr, rec.w, rec.h, o, fr.fh ? 1 - x : x, fr.fv ? 1 - y : y);
+      const list = [];
+      for (const e of er) {
+        const bm = eraseBm.get(e.file);
+        if (bm === undefined) { eraseBm.set(e.file, null); eraseImg(e.file).then((b) => { eraseBm.set(e.file, b); draw(); }).catch(() => eraseBm.delete(e.file)); continue; }
+        if (!bm) continue;
+        const [x0, y0] = s2v(e.x, e.y), [x1, y1] = s2v(e.x + e.w, e.y), [x2, y2] = s2v(e.x, e.y + e.h);
+        list.push({ video: bm, A: [x1 - x0, y1 - y0, x2 - x0, y2 - y0, x0, y0], a: 1, rect: [e.x, e.y, e.w, e.h] });
+      }
+      if (list.length) { ex.erase = list; const q = persons.get(loc.clip.media); if (q) { const ts = playing && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local), m = q.peek(q.index(ts)); if (m) ex.pm = m; } }
+    }
     const pb = loc && loc.clip.pbg, pm = pbgOn(pb) && rec && rec.ok ? persons.get(loc.clip.media) : null;
     if (pm) { const ts = playing && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local), m = pm.peek(pm.index(ts)); if (m) ex.pbg = { ...pb, matte: m }; }
     const PS = P.scene?.elements?.some((e) => e.kind === "video" && e.style?.cut) ? hideTracks(P, hiddenT) : null;
@@ -694,7 +710,7 @@ export async function openEditor(P, onExit) {
       if (cuts.length) ex.cuts = cuts;
     }
     window.__pex = { cuts: ex.cuts?.length || 0, matte: !!ex.cuts?.some((c) => c.matte), pbg: !!ex.pbg };   // для тестов
-    return ex.pbg || ex.cuts ? ex : null;
+    return ex.pbg || ex.cuts || ex.erase ? ex : null;
   }
   let lastBlend = 0;
   function draw() {
@@ -714,7 +730,7 @@ export async function openEditor(P, onExit) {
     if (mix && mx.b.bg) mix.fr = { ...mix.fr, bg: mx.b.bg };
     if (st) fr = { ...fr, stab: stabAt(st, playing && rec && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local)) };   // стабилизация — по показанному кадру
     const px = P.effects.length ? pfxAt(fxOn(), t) : null;   // размытие, глитч, Ч/Б, зеркало… — по точкам кадра
-    const ex = personEx(loc, rec);
+    const ex = personEx(loc, rec, fr);
     if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), ex ? null : fz.timestamp, mix, px, 0, ex);
     else if (rec && rec.ok) {
       // замедление: кадры исходника реже, чем экран, — новый кадр плавно проявляется поверх прошлого (смешивание)
@@ -1823,10 +1839,31 @@ export async function openEditor(P, onExit) {
   // ——— эффекты: своя дорожка (вспышка, затемнение, зерно, блик, тряска…)
   let fxSel = null;
   const layoutFx = spanRow(fxRow, () => P.effects, () => fxSel, (id) => { clearObjSel("fx"); fxSel = id; objView = "f-edit"; fxReplace = false; }, "fx", (f) => fxName(f.kind, f.v), "fx");
+  // удары «Ритма» в ролике (все звуки с отмеченным ритмом) и длина такта-доли
+  function beatInfo() {
+    const xs = (P.sounds || []).filter((x) => x.audio && P.audios[x.audio]?.beats), beats = xs.flatMap(sndBeats).sort((a, b) => a - b);
+    const bpm = xs.map((x) => P.audios[x.audio].bpm).find(Boolean);
+    return { beats, period: bpm ? 60 / bpm : 0 };
+  }
+  const SNAP_FX = new Set(["zoom", "zshake", "flash", "flash2", "shot", "bflash", "photo"]);   // разовые — ставятся на удар
+  // «На удары»: копия выбранного эффекта на каждый следующий удар (длина — не длиннее доли), одна отмена
+  function fxOnBeats() {
+    const f = P.effects.find((x) => x.id === fxSel); if (!f) return;
+    const { beats, period } = beatInfo();
+    if (!beats.length) return toast("Сначала «Ритм» у музыки: Звук → выбрать музыку → «Ритм»", 4000);
+    const d = Math.min(f.end - f.start, period ? period * 0.9 : 1), next = beats.filter((b) => b > f.start + 0.05).slice(0, 63);
+    if (!next.length) return toast("После этого эффекта ударов нет");
+    begin();
+    for (const b of next) P.effects.push({ ...f, id: uid(), start: +b.toFixed(3), end: +Math.min(total(), b + d).toFixed(3) });
+    layoutFx(); draw(); renderPanel(); save();
+    toast(`Эффект — на ${next.length} ${next.length === 1 ? "удар" : next.length < 5 ? "удара" : "ударов"}`, 3000);
+  }
   function addFx(id) {
     begin(); pause();
     const [kind, pr] = fxSplit(id);
-    const tot = total(), d = FX_LEN[kind] || 3, start = Math.max(0, Math.min(t, tot - 0.3)), f = { id: uid(), kind, start, end: Math.min(tot, start + d), amount: 1, ...pr, ...(id !== kind ? { v: id } : {}) };
+    const bi = SNAP_FX.has(kind) ? beatInfo() : null, nb = bi && bi.beats.reduce((b, x) => (Math.abs(x - t) < Math.abs(b - t) ? x : b), Infinity);
+    if (nb != null && Math.abs(nb - t) < 0.25) seek(nb);   // рядом удар «Ритма» — точно на него
+    const tot = total(), d = (bi && bi.period && (kind === "zoom" || kind === "zshake") ? Math.max(0.2, bi.period / 2) : FX_LEN[kind]) || 3, start = Math.max(0, Math.min(t, tot - 0.3)), f = { id: uid(), kind, start, end: Math.min(tot, start + d), amount: 1, ...pr, ...(id !== kind ? { v: id } : {}) };
     clearObjSel("fx"); P.effects.push(f); fxSel = f.id; objView = "f-edit"; fxReplace = false;
     if (panel !== "fx") { panel = "fx"; requestAnimationFrame(fit); }
     layoutFx(); draw(); renderPanel(); syncBar(); save();
@@ -2645,6 +2682,70 @@ export async function openEditor(P, onExit) {
   // (обычный приём: копия → в наложение → маска/кадр); иначе — на то же место, где был клип. Дорожка смыкается.
   // короткая подсказка при первом использовании (один раз на устройстве)
   function tip(key, text) { const s = settings.get("tips") || {}; if (s[key]) return; s[key] = 1; settings.set("tips", s); setTimeout(() => toast(text, 7000), 5200); }
+  // ——— «Убрать предмет» (камера неподвижна): закрасить предмет кистью или рамкой на кадре → сборщик (LaMa) дорисовывает
+  // этот кадр → заплатка на весь клип, до цвета, под человеком (если он вырезан). Камера двигалась — предупредить честно.
+  let erasing = null;
+  function startErase() {
+    let c = P.clips.find((x) => x.id === sel); const loc = locate(t);
+    if (!c) c = loc && loc.clip; if (!c) return toast("Выберите клип");
+    pause();
+    if (!loc || loc.clip !== c) { sel = c.id; seek(startOf(P.clips.indexOf(c)) + Math.min(len(c) / 2, 0.5)); }
+    erasing = { id: c.id, tool: "brush", size: 0.06, any: false };
+    paintCv.width = over.width; paintCv.height = over.height; paintCv.getContext("2d").clearRect(0, 0, paintCv.width, paintCv.height); paintCv.hidden = false;
+    paintCv.style.opacity = "0.55";
+    openPanel("erase");
+    tip("erase", "Закрасьте предмет пальцем. Лучше всего — снято со штатива: одна заплатка на весь клип.");
+  }
+  function stopErase() { erasing = null; paintCv.hidden = true; }
+  {
+    let p0 = null, snapImg = null;
+    const pt = (e) => { const r = paintCv.getBoundingClientRect(); return [(e.clientX - r.left) * paintCv.width / r.width, (e.clientY - r.top) * paintCv.height / r.height]; };
+    const g = () => paintCv.getContext("2d");
+    paintCv.addEventListener("pointerdown", (e) => {
+      if (!erasing) return; e.preventDefault(); paintCv.setPointerCapture(e.pointerId);
+      p0 = pt(e); const x = g(); x.fillStyle = x.strokeStyle = "#ff3b30"; x.lineCap = x.lineJoin = "round"; x.lineWidth = erasing.size * paintCv.width;
+      if (erasing.tool === "rect") snapImg = x.getImageData(0, 0, paintCv.width, paintCv.height);
+      else { x.beginPath(); x.arc(p0[0], p0[1], x.lineWidth / 2, 0, 7); x.fill(); }
+      erasing.any = true;
+    });
+    paintCv.addEventListener("pointermove", (e) => {
+      if (!erasing || !p0) return; const p = pt(e), x = g();
+      if (erasing.tool === "rect") { x.putImageData(snapImg, 0, 0); x.fillRect(Math.min(p0[0], p[0]), Math.min(p0[1], p[1]), Math.abs(p[0] - p0[0]), Math.abs(p[1] - p0[1])); }
+      else { x.beginPath(); x.moveTo(p0[0], p0[1]); x.lineTo(p[0], p[1]); x.stroke(); p0 = p; }
+    });
+    const up = () => { p0 = null; snapImg = null; };
+    paintCv.addEventListener("pointerup", up); paintCv.addEventListener("pointercancel", up);
+  }
+  // закрашенное на экране → маска в точках исходника (обратным преобразованием кадра клипа), длинная сторона 512
+  function eraseMask(c, local) {
+    const rec = vids.get(c.media), sw = rec?.w || P.media[c.media]?.w || 1080, sh = rec?.h || P.media[c.media]?.h || 1920, o = out();
+    let fr = frameAt(c, local); if (c.flipH || c.flipV) fr = { ...fr, fh: !!c.flipH, fv: !!c.flipV };
+    const s2v = (x, y) => srcToView(fr, sw, sh, o, fr.fh ? 1 - x : x, fr.fv ? 1 - y : y);
+    const [x0, y0] = s2v(0, 0), [x1, y1] = s2v(1, 0), [x2, y2] = s2v(0, 1), a = x1 - x0, b = y1 - y0, cc = x2 - x0, d = y2 - y0, det = a * d - b * cc;
+    const ia = d / det, ib = -b / det, ic = -cc / det, id = a / det, ie = -(ia * x0 + ic * y0), iff = -(ib * x0 + id * y0);   // кадр → исходник (доли)
+    const k = 512 / Math.max(sw, sh), mw = Math.max(8, Math.round(sw * k)), mh = Math.max(8, Math.round(sh * k)), W = paintCv.width, H = paintCv.height;
+    const m = document.createElement("canvas"); m.width = mw; m.height = mh; const x = m.getContext("2d");
+    x.setTransform(mw * ia / W, mh * ib / W, mw * ic / H, mh * id / H, mw * ie, mh * iff); x.drawImage(paintCv, 0, 0);
+    const im = x.getImageData(0, 0, mw, mh); let n = 0;
+    for (let i = 0; i < im.data.length; i += 4) { const on = im.data[i + 3] > 40; n += on; im.data[i] = im.data[i + 1] = im.data[i + 2] = on ? 255 : 0; im.data[i + 3] = 255; }
+    x.setTransform(1, 0, 0, 1, 0, 0); x.putImageData(im, 0, 0);
+    return { canvas: m, n };
+  }
+  async function finishErase() {
+    const c = P.clips.find((x) => x.id === erasing?.id); if (!c) return stopErase();
+    const loc = locate(t), local = loc && loc.clip === c ? loc.local : Math.min(len(c) / 2, 0.5);
+    const { canvas: m, n } = eraseMask(c, local);
+    if (n < 4) return toast("Закрасьте предмет на кадре (пальцем или рамкой)");
+    const blob = await new Promise((r) => m.toBlob(r, "image/png")), job = { t: +srcAt(c, local).toFixed(3), from: +Math.min(c.in, c.out).toFixed(3), to: +Math.max(c.in, c.out).toFixed(3) };
+    stopErase(); renderPanel();
+    toast("Сборщик убирает предмет — около минуты. Можно работать дальше.", 5000);
+    try {
+      const r = await requestErase(c.media, P.media[c.media]?.name, job, blob); if (!r || !alive) return;
+      begin(); (c.erase ||= []).push({ id: uid(), file: r.file, x: +r.x.toFixed(5), y: +r.y.toFixed(5), w: +r.w.toFixed(5), h: +r.h.toFixed(5), t: job.t, moving: r.moving, model: r.model });
+      draw(); renderPanel(); save();
+      toast(r.moving > 0.03 ? "Предмет убран, но камера двигалась — заплатка может «плыть». Лучше всего — со штатива." : "Предмет убран на весь клип" + (r.model === "lama" ? "" : " (простая дорисовка — нейросеть не загрузилась)"), 6000);
+    } catch (e) { if (alive) toast(e.message, 5000); }
+  }
   // ——— Человек и фон (docs/PERSON-PLAN.md) ———
   // маска человека файла k на секундах rs (job person у сборщика; уже посчитанное — не заново)
   async function ensureMatte(k, rs) {
@@ -2862,6 +2963,7 @@ export async function openEditor(P, onExit) {
   };
   function renderPanel() {
     syncPick();
+    if (erasing && panel !== "erase") stopErase();
     try { renderPanel0(); }
     catch (e) {   // окно не должно оставаться пустым: показать, что сломалось (скриншот — разработчику)
       console.error(e);
@@ -2975,7 +3077,7 @@ export async function openEditor(P, onExit) {
       const sk = keySpot();   // одна строка выбрана — её ключи (место и размер во времени)
       if (sk && sk.kind === "sub" && sk.obj.keys?.length) side.querySelector(".panel-head")?.after(curveRow(objKeyAt(sk.obj, sk.tau), sk.obj.keys) || h("p.hint", {}, "◆ У строки есть ключи — поставьте линию на ◆, чтобы настроить движение."));
     } else if (panel === "pilot") {
-      const NAMES = { quick: "Быстро", subs: "Субтитры", text: "Текст", sound: "Звук", fx: "Эффекты", mask: "Маска", color: "Цвет", speed: "Скорость", frame: "Кадр", person: "Человек и фон", stab: "Стабилизация", cvol: "Громкость", overlay: "Наложение" };
+      const NAMES = { quick: "Быстро", subs: "Субтитры", text: "Текст", sound: "Звук", fx: "Эффекты", mask: "Маска", color: "Цвет", speed: "Скорость", frame: "Кадр", person: "Человек и фон", erase: "Убрать предмет", stab: "Стабилизация", cvol: "Громкость", overlay: "Наложение" };
       const prov = PROVIDERS.find((x) => x[0] === pilotProvider()) || PROVIDERS[0];
       const provSeg = h("div.seg.pilot-prov", {}, PROVIDERS.map(([id, n]) => h("button" + (id === prov[0] ? ".on" : ""), { "data-ai": id, onclick: () => { setPilotProvider(id); renderPanel(); } }, n)));
       if (!pilotKey()) {
@@ -3103,6 +3205,22 @@ export async function openEditor(P, onExit) {
         mo && lvl !== "off" ? h("div.seg.retime", {}, STAB_MODES.map(([k, n]) => h("button" + (opt.mode === k ? ".on" : ""), { "data-stab-type": k, onclick: () => setOpt(() => { if (k === "sim") delete c.stabMode; else c.stabMode = k; }) }, n))) : null,
         mo && lvl !== "off" ? h("p.hint", {}, "«Только сдвиг» — если широкий объектив и края кадра «плавают» при повороте.") : null,
         h("p.hint", {}, "Не убирает «желе» от быстрого движения (построчная съёмка) и не нужна, если на iPhone уже был режим «Экшн».")].filter(Boolean));
+    } else if (panel === "erase") {   // «Убрать предмет»: кисть/рамка по кадру, заплатки клипа
+      const c = target(); shown = c?.id;
+      if (!c) return side.replaceChildren(head("Убрать предмет"), h("p.muted", {}, "Выберите клип."));
+      const busy = busyOf(c.media)?.text === "Убираю предмет", list = c.erase || [];
+      const segB = (k, n) => h("button" + (erasing?.tool === k ? ".on" : ""), { onclick: () => { if (erasing) erasing.tool = k; renderPanel(); } }, n);
+      side.replaceChildren(head("Убрать предмет"),
+        erasing ? h("div.seg", {}, segB("brush", "Кисть"), segB("rect", "Рамка")) : null,
+        erasing ? h("div.sliders", {}, slider("Размер кисти", () => erasing?.size || 0.06, (v) => { if (erasing) erasing.size = v; }, { min: 0.01, max: 0.2, def: 0.06, show: (v) => Math.round(v * 100) + " %" })) : null,
+        erasing ? h("div.row-btns", {}, h("button.btn.primary", { "data-erase-go": "1", onclick: finishErase }, "Убрать"),
+          h("button.btn", { onclick: () => { paintCv.getContext("2d").clearRect(0, 0, paintCv.width, paintCv.height); } }, "Очистить"),
+          h("button.btn", { onclick: () => { stopErase(); renderPanel(); } }, "Отмена"))
+          : h("button.btn.wide", { "data-erase-start": "1", onclick: startErase }, icon("erase", 16), busy ? " Сборщик убирает предмет…" : " Закрасить предмет на кадре"),
+        h("p.hint", {}, "Закрасьте предмет на кадре. Сборщик дорисует этот кадр нейросетью, заплатка встанет на весь клип. Лучше всего — снято со штатива; человек проходит перед заплаткой — остаётся сверху (если для клипа есть маска человека)."),
+        ...list.map((e, i) => h("div.row-btns", {}, h("span", {}, `Заплатка ${i + 1}` + (e.moving > 0.03 ? " ⚠ камера двигалась" : "")),
+          h("button.btn.sm" + (e.on === false ? "" : ".on"), { onclick: () => { begin(); if (e.on === false) delete e.on; else e.on = false; draw(); renderPanel(); save(); } }, e.on === false ? "Выкл" : "Вкл"),
+          h("button.btn.sm", { onclick: () => { begin(); c.erase = list.filter((x) => x !== e); if (!c.erase.length) delete c.erase; draw(); renderPanel(); save(); } }, "Удалить"))));
     } else if (panel === "person") {   // Человек и фон: вырезать, смена фона, размыть фон (по маске человека этого клипа)
       const c = target(); shown = c?.id;
       if (!c) return side.replaceChildren(head("Человек и фон"), h("p.muted", {}, "Выберите клип с человеком."));
@@ -4428,7 +4546,10 @@ export async function openEditor(P, onExit) {
         ["Слежение за точкой", "слежение точка трекинг следить", C + "Стабилизация → По точке", clip(show("stab"))],
         ["Вырезать человека (убрать фон)", "вырезать человека удалить фон убрать фон без хромакея cutout силуэт вырезка отдельно слой маска человека", C + "Вырезать человека", clip(() => cutPerson())],
         ["Смена фона на ударе", "смена фона другой фон заменить фон удар бит ритм сцена комната", C + "Человек и фон → Смена фона", clip(() => bgSwap())],
+        ["Убрать предмет (ластик)", "убрать предмет удалить объект ластик стереть лишнее мусор провод inpaint дорисовать", C + "Убрать предмет", clip(() => startErase())],
         ["Размыть фон за человеком", "размыть фон боке размытие фона портрет затемнить фон обесцветить фон", C + "Человек и фон", clip(show("person"))],
+        ["Толчок на ударе", "толчок удар бит рывок наезд-рывок пульс ритм на удары", "Эффекты → Толчок (сам встаёт на удар «Ритма»), строка эффекта → На удары", show("fx")],
+        ["Вспышка", "вспышка свет flash белая", "Эффекты → Вспышка", show("fx")],
         ["Упасть вниз, толчок (анимация)", "упасть вниз падение толчок удар выпасть анимация вырезанного", "Графика → выбрать → Анимация", show("scene")],
         ["Переход между клипами", "переход наплыв затемнение склейка", "значок на стыке клипов или Клип → Переход", clip(() => clipTransition())],
         ["Маска клипа", "маска клипа форма", C + "Маска", clip(show("mask"))],
@@ -4565,5 +4686,5 @@ export async function openEditor(P, onExit) {
     draw(); renderPanel(); syncBar();
   };
   window.addEventListener("studio-job", onJob);
-  window.__ed = { get blend() { return lastBlend; }, scNew: (k) => scNew(k), addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, get vz() { return vz; }, total, get sel() { return sel; }, get panel() { return panel; } };
+  window.__ed = { addFx: (k) => addFx(k), fxOnBeats: () => fxOnBeats(), get fxSel() { return fxSel; }, get blend() { return lastBlend; }, scNew: (k) => scNew(k), addClips: (r) => addClips(r), openRestore: () => openRestore(), get pps() { return pps; }, get scSel() { return scSel; }, get objView() { return objView; }, vmasks: () => (P.scene?.elements || []).filter((e) => e.kind === "vmask").map((e) => ({ id: e.id, ...vNow(e), style: e.style, life: e.life, keys: (P.scene.anims || []).filter((a) => a.target === e.id && a.keys).map((a) => [a.prop, a.keys.length]) })), titles: () => lifeBars(P, total()).filter((b) => b.el.kind === "title").map((b) => ({ id: b.id, start: b.start, end: b.end, text: b.el.style?.text })), P, seek, layout, layoutTexts: () => layoutTexts(), checkProject: () => checkProject(), srcAt, frameAt, ovl, mixAt, startOf, job: () => buildJob(P, out(), "test"), rateAt, pause, recOf: (k) => vids.get(k), quickEdit, trList, addText, get txtSel() { return txtSel; }, addSound, get sndSel() { return sndSel; }, get sndEls() { return sndEls; }, addOverlayImage, addOverlayVideo, get ovSel() { return ovSel; }, checkRemote, push, get cloudSel() { return cloudSel; }, get lines() { return lines; }, subApi, get t() { return t; }, get playing() { return playing; }, get vz() { return vz; }, total, get sel() { return sel; }, get panel() { return panel; } };
 }

@@ -22,9 +22,19 @@ const res = await pg.evaluate(async () => {
   R.draw(base, W, H, { w: W, h: H }, null, null, null, null, null, 0, { cuts: [{ video: src, matte: m1, A, a: 0.85 }] }); out.cut = grab();
   R.draw(base, W, H, { w: W, h: H }, null, null, null, null, null, 0, { pbg: { matte: m2, blur: 0.7, dim: 0.4, desat: 0.5 } }); out.pbg = grab();
   R.draw(base, W, H, { w: W, h: H }, null, null, null, null, null, 0, { pbg: { matte: m2, blur: 0.7 }, cuts: [{ video: src, matte: m1, A, a: 1 }] }); out.both = grab();
+  // заплатка «Убрать предмет»: в кадре клипа (сдвиг, масштаб, поворот), под человеком (маска m2 в точках исходника)
+  const fr = { scale: 1.1, x: 0.03, y: -0.02, rot: 5 }, rect = [0.12, 0.62, 0.3, 0.2];
+  const s2v = (sx, sy) => { const th = -fr.rot * Math.PI / 180, S = Math.max(W / W, H / H) * fr.scale, qx = (sx - 0.5) * W, qy = (sy - 0.5) * H;
+    return [((Math.cos(th) * qx + Math.sin(th) * qy) * S + 0.5 * W + fr.x * W) / W, ((-Math.sin(th) * qx + Math.cos(th) * qy) * S + 0.5 * H + fr.y * H) / H]; };
+  const [x0, y0] = s2v(rect[0], rect[1]), [x1, y1] = s2v(rect[0] + rect[2], rect[1]), [x2, y2] = s2v(rect[0], rect[1] + rect[3]);
+  const patch = mk(60, 40), pg2 = patch.getContext("2d"), rg = pg2.createRadialGradient(30, 20, 4, 30, 20, 30); rg.addColorStop(0, "rgba(40,200,90,1)"); rg.addColorStop(0.6, "rgba(40,200,90,1)"); rg.addColorStop(1, "rgba(40,200,90,0)");
+  pg2.fillStyle = rg; pg2.fillRect(0, 0, 60, 40);
+  out.patch = patch.toDataURL("image/png"); out.fr = fr; out.rect = rect;
+  R.draw(base, W, H, { w: W, h: H }, fr, null, null, null, null, 0, { erase: [{ video: patch, A: [x1 - x0, y1 - y0, x2 - x0, y2 - y0, x0, y0], a: 1, rect }], pm: m2 }); out.erase = grab();
+  R.draw(base, W, H, { w: W, h: H }, fr, null, null, null, null, 0, null); out.framed = grab();
   return out;
 });
 await b.close();
 for (const [k, v] of Object.entries(res)) if (typeof v === "string") fs.writeFileSync(`${dir}/${k}.png`, Buffer.from(v.split(",")[1], "base64"));
-fs.writeFileSync(dir + "/data.json", JSON.stringify({ m1: res.m1, m2: res.m2, A: res.A }));
+fs.writeFileSync(dir + "/data.json", JSON.stringify({ m1: res.m1, m2: res.m2, A: res.A, fr: res.fr, rect: res.rect }));
 try { execFileSync("python3", ["tests/personparity.py", dir], { stdio: "inherit" }); } catch { process.exit(1); }

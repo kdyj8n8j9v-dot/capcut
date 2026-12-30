@@ -31,6 +31,7 @@ node tests/scenedraw.mjs || r=1   # рисование сцены в node
 node tests/persontest.mjs || r=1   # вырезанный человек: геометрия из рисовальщика сцены
 NODE_PATH=$(npm root -g) node tests/personparity.mjs || r=1   # человек и фон: превью = сборщик
 python3 tests/cutrender.py || r=1   # человек и фон у сборщика целиком (subs.mjs → render.py)
+python3 tests/inpainttest.py || r=1   # «Убрать предмет»: дорисовка под маской, мягкий край, «камера двигается»
 NODE_PATH=$(npm root -g) node tests/personapp.mjs || r=1   # «Вырезать человека», «Смена фона», «Размыть фон» в приложении
 NODE_PATH=$(npm root -g) node tests/scenepreview.mjs || r=1   # сцена в превью приложения
 NODE_PATH=$(npm root -g) node tests/sceneedit.mjs || r=1   # ручная правка графики сцены

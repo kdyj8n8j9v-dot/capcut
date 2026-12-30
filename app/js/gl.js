@@ -42,10 +42,13 @@ void main(){
 }`;
 // «Вырезать человека» (scene.mjs cutMatrix, render.py cut_layers): точка кадра o → точка исходника s = Mi·o;
 // кадр = mix(кадр, исходник(s), маска(s)·a). Вне исходника — ничего. До цвета: человек красится вместе с новым фоном.
-const FS_CUT = `${PREC} varying vec2 v; uniform sampler2D tex, src, mt; uniform mat3 Mi; uniform float a, useMt;
-void main(){ vec3 b = texture2D(tex, v).rgb; vec2 s = (Mi*vec3(v.x, 1.-v.y, 1.)).xy;
-  float m = (s.x<0.||s.y<0.||s.x>1.||s.y>1.) ? 0. : a*(useMt > 0.5 ? texture2D(mt, s).a : 1.);
-  gl_FragColor = vec4(mix(b, texture2D(src, s).rgb, m), 1.); }`;
+// Тот же проход — заплатка «Убрать предмет» (render.py erase_layers): src со своей прозрачностью (useSa), под человеком
+// клипа: × (1 − маска человека pm в точке исходника pmR.xy + s·pmR.zw)
+const FS_CUT = `${PREC} varying vec2 v; uniform sampler2D tex, src, mt, pm; uniform mat3 Mi; uniform float a, useMt, useSa, usePm; uniform vec4 pmR;
+void main(){ vec3 b = texture2D(tex, v).rgb; vec2 s = (Mi*vec3(v.x, 1.-v.y, 1.)).xy; vec4 c = texture2D(src, s);
+  float m = (s.x<0.||s.y<0.||s.x>1.||s.y>1.) ? 0. : a*(useMt > 0.5 ? texture2D(mt, s).a : 1.)*(useSa > 0.5 ? c.a : 1.);
+  if (usePm > 0.5) m *= 1. - texture2D(pm, pmR.xy + s*pmR.zw).a;
+  gl_FragColor = vec4(mix(b, c.rgb, m), 1.); }`;
 // «Размыть фон» (render.py person_bg): уменьшение «по площади» до 192 точек по высоте с весом фона (1 − маска),
 // чтобы человек не растекался ореолом; размытие гауссом σ = 6·blur (±18); фон = размытое / вес, темнее, бледнее
 const FS_PDOWN = `${PREC} varying vec2 v; uniform sampler2D tex, mv; uniform vec2 px, fp;
@@ -125,6 +128,7 @@ void main(){
     float an = atan(p.y, p.x) + ph, sg = 6.2831853 / 6.; an = abs(mod(an, sg) - sg / 2.);
     vec2 q = vec2(0.5, 0.4) + r * vec2(cos(an), sin(an)) / vec2(1., aspect); q = 1. - abs(1. - mod(q, 2.));
     o = mix(c, S(vec2(q.x, 1. - q.y)), clamp(a, 0., 1.)); }
+  else if (k == 25) o = 1. - pow(1. - clamp(c, 0., 1.), vec3(1. + a));                                            // вспышка: свет к кадру, мягкое плечо
   else if (k == 24) { vec2 q = fract(vec2(u.x, yy) * 2.); o = mix(c, S(vec2(q.x, 1. - q.y)), clamp(a, 0., 1.)); }  // четыре экрана
   gl_FragColor = vec4(clamp(o, 0., 1.), 1.);
 }`;
@@ -275,7 +279,7 @@ export function createRenderer(canvas) {
   const src2 = tex(), A = target(), B = target(), C = target(), D = target(), E = target();
   const F = target(), G = target(), Q1 = target(), Q2 = target(), T1 = target(), T2 = target();
   const BG1 = target(), BG2 = target(), BG3 = target(), BG4 = target(), PB = target(), PM = target();
-  const CU1 = target(), CU2 = target(), MV = target(), PQ1 = target(), PQ2 = target(), cutT = tex(), mtT = tex();   // человек и фон
+  const CU1 = target(), CU2 = target(), MV = target(), PQ1 = target(), PQ2 = target(), cutT = tex(), mtT = tex(), pmT = tex();   // человек и фон
   let tArr = 0, prevOk = false;   // фон клипа (и второго — в наплыве)   // эффекты: кадр, промежуточный, размытый, шлейф
   let trail = [T1, T2];
   let last2 = null, lastFrame2 = null;
@@ -302,7 +306,8 @@ export function createRenderer(canvas) {
     // прошлого за это время (как «смешивание кадров» в Resolve), без рывков на 0,25×. 0 — выкл.
     // ex — человек и фон (docs/PERSON-PLAN.md): { pbg: {matte, blur, dim, desat} — «Размыть фон» по маске человека этого
     // клипа (холст с долей человека в прозрачности, в точках исходника); cuts: [{video, matte, A, a}] — вырезанные люди
-    // (A — scene.mjs cutMatrix: исходник → доли кадра) }
+    // (A — scene.mjs cutMatrix: исходник → доли кадра); erase: [{video: заплатка RGBA, A, a, rect: [x, y, w, h] в долях исходника}]
+    // и pm — маска человека клипа (заплатка уходит под человека) }
     draw(video, sw, sh, out, fr, g, frame, mix, pfx, blend = 0, ex = null) {
       const W = canvas.width, H = canvas.height;
       if (!video || !sw) { last = null; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return; }
@@ -398,7 +403,9 @@ export function createRenderer(canvas) {
           gl.uniform1f(p.u("blur"), pb.blur || 0); gl.uniform1f(p.u("dim"), pb.dim || 0); gl.uniform1f(p.u("desat"), pb.desat || 0); });
         base = to;
       }
-      for (const c of (ex && ex.cuts) || []) {   // вырезанные люди — поверх фона, до цвета
+      // заплатки «Убрать предмет» (сначала — это починка самого кадра), потом вырезанные люди — поверх фона, до цвета
+      const pmOk = !!(ex && ex.erase && ex.erase.length && ex.pm && up(pmT, ex.pm));
+      for (const c of [...((ex && ex.erase) || []).map((x) => ({ ...x, sa: true, pr: pmOk })), ...((ex && ex.cuts) || [])]) {
         if (!c.video || !c.A || !(c.a > 0.001) || !up(cutT, c.video)) continue;
         const hasM = !!(c.matte && up(mtT, c.matte)), [a, b, cc, d, e, f] = c.A, det = a * d - b * cc;
         if (Math.abs(det) < 1e-9) continue;
@@ -406,7 +413,9 @@ export function createRenderer(canvas) {
         const to = base === CU1 ? CU2 : CU1; size(to, W, H);
         pass(P.cut, to, W, H, base.t, (p) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, cutT); gl.uniform1i(p.u("src"), 1);
           gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, mtT); gl.uniform1i(p.u("mt"), 2); gl.activeTexture(gl.TEXTURE0);
-          gl.uniformMatrix3fv(p.u("Mi"), false, [ia, ib, 0, ic, id, 0, ie, iff, 1]); gl.uniform1f(p.u("a"), c.a); gl.uniform1f(p.u("useMt"), hasM ? 1 : 0); });
+          gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, pmT); gl.uniform1i(p.u("pm"), 3); gl.activeTexture(gl.TEXTURE0);
+          gl.uniformMatrix3fv(p.u("Mi"), false, [ia, ib, 0, ic, id, 0, ie, iff, 1]); gl.uniform1f(p.u("a"), c.a); gl.uniform1f(p.u("useMt"), hasM ? 1 : 0);
+          gl.uniform1f(p.u("useSa"), c.sa ? 1 : 0); gl.uniform1f(p.u("usePm"), c.pr ? 1 : 0); const R = c.rect || [0, 0, 1, 1]; gl.uniform4f(p.u("pmR"), R[0], R[1], R[2], R[3]); });
         base = to;
       }
       if (g.clarity || g.skin_smooth) {

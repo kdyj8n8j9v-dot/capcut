@@ -33,5 +33,22 @@ def cmp(name, ours, tol_mean=1.2, tol_p99=8):
 cmp("cut", R.cut_layers(base, [(src, m1, j["A"], 0.85)]))
 cmp("pbg", R.person_bg(base, mv, {"blur": 0.7, "dim": 0.4, "desat": 0.5}))
 cmp("both", R.cut_layers(R.person_bg(base, mv, {"blur": 0.7}), [(src, m1, j["A"], 1.0)]))
+# заплатка: кадр клипа — от превью (framed.png: сам кадр сверен в parity.sh), заплатка и маска — формулой сборщика
+import grade as G  # noqa: E402
+pt = cv2.cvtColor(cv2.imread(str(d / "patch.png"), cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGBA).astype(np.float32) / 255
+
+
+class PM:
+    w, h = 90, 160
+    def at(self, ts):
+        return m2
+
+
+Mv = G.frame_matrix(j["fr"], W, H, W, H)
+er = R.erase_layers(rd("framed"), Mv, W, H, [(pt, j["rect"])], R.person_view(PM(), Mv, 0, W, H, W, H))
+nch = int((np.abs(er - rd("framed")).max(2) > 0.1).sum())
+bad += nch < 300
+print(("  ✓" if nch >= 300 else "  ✗"), "заплатка видна (точек изменилось:", nch, ") и уходит под человека")
+cmp("erase", R.erase_layers(rd("framed"), Mv, W, H, [(pt, j["rect"])], R.person_view(PM(), Mv, 0, W, H, W, H)), 1.5, 12)
 print("человек и фон: превью = сборщик" if not bad else f"человек и фон: расхождений {bad}")
 sys.exit(1 if bad else 0)

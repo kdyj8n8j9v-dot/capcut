@@ -95,6 +95,12 @@
         const pm = new Blob([new TextEncoder().encode("PM1\n"), head, new TextEncoder().encode("\n"), tab.buffer, z]);
         for (const f of Object.keys(files)) if (f.endsWith(".proxy.mp4")) files[f.replace(".proxy.mp4", ".person.lo.pm")] = pm;
       }
+      if (r.n >= 3 && r.job === "inpaint" && !files["10 бит/.studio/jobs/" + req + ".erase.json"]) {   // «Убрать предмет»: зелёная заплатка с мягким краем там, где закрасили
+        const j = JSON.parse(await files["10 бит/.studio/jobs/" + req + ".json"].text()), c = document.createElement("canvas"); c.width = 40; c.height = 30;
+        const g = c.getContext("2d"), rg = g.createRadialGradient(20, 15, 2, 20, 15, 20); rg.addColorStop(0, "rgba(0,255,0,1)"); rg.addColorStop(0.7, "rgba(0,255,0,1)"); rg.addColorStop(1, "rgba(0,255,0,0)"); g.fillStyle = rg; g.fillRect(0, 0, 40, 30);
+        files["10 бит/.studio/" + req + ".erase.png"] = await new Promise((res) => c.toBlob(res, "image/png"));
+        files["10 бит/.studio/jobs/" + req + ".erase.json"] = new Blob([JSON.stringify({ x: 0.1, y: 0.1, w: 0.3, h: 0.2, pw: 40, ph: 30, t: j.t, moving: 0.004, model: "lama" })]);
+      }
       if (r.n >= 3 && r.job === "export") { const j = JSON.parse(await files["10 бит/.studio/jobs/" + req + ".json"].text()); files[j.deliver === "device" ? "10 бит/.studio/out/" + req + ".mov" : "10 бит/" + j.name + "-10bit.mov"] = new Blob([new Uint8Array(1000)]); }
       return { phase: ["queued", "setup", "work", "done"][Math.min(3, r.n)] };
     },

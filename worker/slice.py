@@ -201,6 +201,9 @@ def main(project, K, outdir):
             total += (d / "originals" / name).stat().st_size
             if clips[k].get("person") and (R.ORIG / clips[k]["person"]).exists():   # маска человека — целиком (она маленькая), время — через «off»
                 shutil.copyfile(R.ORIG / clips[k]["person"], d / "originals" / f"c_{k}.person.pm")
+        for f in {e.get("file") for sg in p["timeline"] for e in sg.get("erase") or [] if e.get("file")}:   # заплатки «Убрать предмет» — целиком
+            if (R.ORIG / f).exists():
+                shutil.copyfile(R.ORIG / f, d / "originals" / f)
         (d / "work" / "project.json").write_text(json.dumps(rebase(p, offs, names, probes, fps), ensure_ascii=False))
         sizes.append(total)
     full = sum(R.clip_path(clips[k]).stat().st_size for k in used)

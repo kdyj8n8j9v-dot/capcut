@@ -39,6 +39,25 @@ for (const [label, vp, mob] of [["ipad", { width: 1180, height: 820 }, false], [
   await page.locator('[data-tool="undo"]').first().click(); await page.waitForTimeout(400);
   const n2 = await ed(() => window.__ed.P.clips.length), k2 = (await cuts()).length;
   ok(n2 === n0 && k2 === k0, "одна отмена — как было " + JSON.stringify({ n2, k2 }));
+  // «Убрать предмет»: кисть по кадру → сборщик → заплатка на весь клип (в превью и в задании)
+  if (await ed(() => document.querySelector(".clipbar").hidden)) { await page.locator(".clip").first().click(); await page.waitForTimeout(300); }
+  await ed(() => document.querySelector(".clipbar [data-tool=erase]").click()); await page.waitForTimeout(300);
+  const pc = await page.locator("canvas.paint").boundingBox();
+  ok(!!pc, "кисть поверх кадра");
+  await page.mouse.move(pc.x + pc.width * 0.2, pc.y + pc.height * 0.2); await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(pc.x + pc.width * (0.2 + i * 0.02), pc.y + pc.height * 0.22);
+  await page.mouse.up();
+  await page.locator("[data-erase-go]").click();
+  let er = null;
+  for (let i = 0; i < 120 && !er; i++) { await page.waitForTimeout(300); er = await ed(() => window.__ed.P.clips.find((c) => c.erase?.length)?.erase[0] || null); }
+  await ed(() => window.__ed.seek(0.5)); await page.waitForTimeout(500);
+  const j3 = await ed(() => window.__ed.job());
+  ok(er && er.file && j3.timeline.some((s) => s.erase?.[0]?.file === er.file), "заплатка встала на клип и уходит сборщику " + JSON.stringify(er));
+  // вспышка и толчок — на удар «Ритма»; «На удары»
+  const fx = await ed(() => { const P = window.__ed.P; P.audios.beat = { beats: [1, 1.5, 2, 2.5, 3, 3.5], bpm: 120 }; P.sounds.push({ id: "sb", audio: "beat", start: 0, end: 4, from: 0, volume: 0 });
+    window.__ed.seek(1.62); window.__ed.addFx("zoom"); const f = P.effects.find((x) => x.id === window.__ed.fxSel); const a = { start: f.start, len: +(f.end - f.start).toFixed(3) };
+    window.__ed.fxOnBeats(); return { a, n: P.effects.filter((x) => x.kind === "zoom").length, starts: P.effects.filter((x) => x.kind === "zoom").map((x) => x.start) }; });
+  ok(fx.a.start === 1.5 && Math.abs(fx.a.len - 0.25) < 0.01 && fx.n === 5, "«Толчок» встаёт на удар, длина — половина доли; «На удары» — на каждый следующий " + JSON.stringify(fx));
   // поиск
   await page.keyboard.press("Escape");
   await ed(() => document.querySelector(".find-btn, [data-find]")?.click());
