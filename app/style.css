@@ -643,3 +643,4 @@ button.clip-note { pointer-events: auto; border: 0; color: #fff; background: rgb
 }
 .lut-diag .diag-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line, #333); }
 .lut-diag .diag-row small { word-break: break-all; }
+.diag-self { font-weight: 600; } .diag-self.ok { color: var(--ok); } .diag-self.err { color: var(--danger); }

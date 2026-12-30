@@ -532,6 +532,7 @@ async function run(label, viewport, scale) {
   await page.click('.layers [aria-label="Слой 2"]');
   ok(await page.evaluate((wi) => window.__ed.lines[wi].layer === 1, wi) && await page.locator(".tl-subs .srow").count() === 2, "субтитр отправляется на второй слой — на таймлайне появляется второй этаж");
   const s0 = await page.evaluate((wi) => window.__ed.lines[wi].start, wi);
+  await page.waitForTimeout(300);   // слой сменился — дорожка перестраивается; тянуть после
   const cb2 = await page.locator(".sub.one").boundingBox();
   await page.mouse.move(cb2.x + cb2.width / 2, cb2.y + 10); await page.mouse.down(); await page.mouse.move(cb2.x + cb2.width / 2 + 40, cb2.y + 10, { steps: 4 }); await page.mouse.up();
   const s1 = await page.evaluate((wi) => window.__ed.lines[wi].start, wi);

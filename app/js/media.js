@@ -659,6 +659,7 @@ async function parseCubeOff(blob) {
 // Хранение LUT на устройстве (одно): ключ — содержимое (sha-256 файла .cube), путь в MEGA → sha — "lutmap:<путь>";
 // исходник — "lutsrc:<sha>" (Blob), разобранный — "lut:<sha>" ({n, d, lo, hi, tex, pv, tv}). Битый/старый/неполный разбор
 // удаляется и делается заново из исходника на устройстве, нет исходника — из MEGA. Ход и ошибки — lutInfo (диагностика).
+export const glState = { err: null, lost: 0, lostAt: 0 };   // превью (editor): ошибка шейдера, сколько раз видеокарта сбрасывала контекст
 export const lutInfo = new Map();   // путь → { where: "память"|"устройство"|"MEGA", size, err, sha, up }
 const lutNote = (path, o) => lutInfo.set(path, { ...(lutInfo.get(path) || {}), ...o });
 export const lutSha = (v) => (typeof v === "string" ? v : v && typeof v.sha === "string" ? v.sha : null);   // "lutmap:<путь>" → { sha, name }

@@ -2,7 +2,7 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp, hooks } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, copyFps, upgradeOld, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice, lutPaths, lutInfo } from "./media.js";
+import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, copyFps, upgradeOld, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice, lutPaths, lutInfo, glState } from "./media.js";
 import { CHROMA_DEFAULT, drawOverlays, ovAt, ovPose, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt, masksAt } from "./subs.mjs";
 import { useFont, packFonts, fontReady } from "./fonts.js";
@@ -74,7 +74,7 @@ export async function openEditor(P, onExit) {
   const lutRe = () => { if (panel === "color") renderPanel(); };
   const needCube = (g) => { for (const { path: p } of lutsOn(g)) if (!cubes.has(p) && !cubeWant.has(p) && !cubeErr.has(p)) { cubeWant.add(p);
     ensureCube(p).then(() => { cubeWant.delete(p); draw(); lutRe(); }).catch((e) => { cubeWant.delete(p); cubeErr.set(p, e.message || String(e)); toast("LUT не применён: " + (e.message || e), 5000); lutRe(); }); } return g; };
-  const lutState = (p) => { const e = cubeErr.get(p) || R.lutFail?.get(p); return e ? { err: e } : cubes.has(p) ? { ok: true } : { loading: true }; };
+  const lutState = (p) => { const e = cubeErr.get(p) || R?.lutFail?.get(p); return e ? { err: e } : cubes.has(p) ? { ok: true } : { loading: true }; };
   let lutFails = 0;   // видеокарта отказала новому LUT — перерисовать панель, чтобы появилось ⚠
   const gradeOf = (c) => (gradeCompare ? {} : needCube((c && c.grade) || P.grade));
   // наплыв в момент time: { i — первый клип, b — второй, w — доля второго, localB — время от начала второго }
@@ -149,7 +149,13 @@ export async function openEditor(P, onExit) {
     b.width = canvas.width; b.height = canvas.height; canvas.after(b); blendCvs.set(m, b);
     return b;
   }
-  const R = createRenderer(canvas);
+  // превью видеокартой; шейдер не собрался — сказать (диагностика), а не молчать; потеря контекста (iPhone сбрасывает при нехватке памяти) —
+  // пересоздать и заново загрузить LUT
+  let R = null;
+  const mkR = () => { try { R = createRenderer(canvas); glState.err = R ? null : "нет WebGL"; } catch (e) { R = null; glState.err = e.message || String(e); toast("Превью: " + glState.err, 8000); } };
+  mkR();
+  canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); glState.lost++; glState.lostAt = Date.now(); });
+  canvas.addEventListener("webglcontextrestored", () => { mkR(); for (const p of lutPaths(P)) ensureCube(p).then((L) => R?.warmLut?.(p, L)).catch(() => {}); draw(); });
   const empty = h("div.empty", {},
     h("div.empty-title", {}, "Начните с видео"),
     h("div.muted", {}, "Возьмите его из MEGA или с этого устройства."),
@@ -3253,7 +3259,7 @@ export async function openEditor(P, onExit) {
             const st = card.querySelector(".lut-st"), q = lutState(L.path); if (st) st.textContent = off ? "выкл" : q.err ? "⚠ ошибка" : q.ok ? "✓ применён" : "загружается…"; } }, L.off ? "Выкл" : "Вкл"),
           h("button.chip" + (L.pre ? ".on" : ""), { "data-lut-pre": i, title: "До основной коррекции (перевод из Log) или после кривых (вид)", onclick: () => { const a = stack(); a[i].pre = !a[i].pre || undefined; set(a); } }, L.pre ? "До коррекции" : "После"),
           h("button.icon-btn", { "data-lut-del": i, "aria-label": "Убрать", onclick: () => { const a = stack(); a.splice(i, 1); set(a); } }, "×")),
-        lutState(L.path).err ? h("p.hint.lut-err", {}, "⚠ " + lutState(L.path).err + ". ", h("button.link", { "data-lut-retry": i, onclick: () => { cubeErr.delete(L.path); R.lutFail?.delete(L.path); draw(); renderPanel(); } }, "Повторить")) : null,
+        lutState(L.path).err ? h("p.hint.lut-err", {}, "⚠ " + lutState(L.path).err + ". ", h("button.link", { "data-lut-retry": i, onclick: () => { cubeErr.delete(L.path); R?.lutFail?.delete(L.path); draw(); renderPanel(); } }, "Повторить")) : null,
         slider("Сила", () => lutsOf(cur())[i]?.k ?? 1, (v) => { const a = stack(); if (a[i]) { a[i].k = v; put(a, true); } }, { min: 0, max: 1, def: 1, show: (v) => Math.round(v * 100) + " %" }));
       // перетаскивание за ≡: карточка едет между соседями, на отпускании — новый порядок
       handle.addEventListener("pointerdown", (e) => {
@@ -4384,7 +4390,7 @@ export async function openEditor(P, onExit) {
   for (const c of P.clips) if (c.stab) motionOf(c.media, P.media[c.media]?.name).then(() => alive && draw()).catch(() => {});   // стабилизация после перезапуска
   for (const c of P.clips) if (c.track) trackOf(c.track.req).then(() => alive && draw()).catch(() => {});
   // все LUT проекта (у ролика и у клипов) — сразу в память и в видеокарту: кадр сразу с ними, «Сила» — без ожидания
-  for (const p of lutPaths(P)) ensureCube(p).then((L) => { R.warmLut?.(p, L); draw(); lutRe(); }).catch((e) => { cubeErr.set(p, e.message || String(e)); lutRe(); });
+  for (const p of lutPaths(P)) ensureCube(p).then((L) => { R?.warmLut?.(p, L); draw(); lutRe(); }).catch((e) => { cubeErr.set(p, e.message || String(e)); lutRe(); });
   resumeJobs((k) => P.media[k]?.name).catch(() => {});   // задачи, начатые до перезапуска, продолжают ждать
   // фоновая задача закончилась (даже если панель закрыта или открыта другая) — сообщить и обновить
   const onJob = (e) => {

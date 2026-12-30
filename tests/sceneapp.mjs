@@ -5,7 +5,7 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 const fake = fs.readFileSync(new URL("./fake.js", import.meta.url), "utf8");
 export const browser = () => chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 export async function openApp(br, viewport, scale, opt = {}) {
-  const ctx = await br.newContext({ viewport, deviceScaleFactor: scale, hasTouch: opt.touch ?? true, locale: "ru-RU" });
+  const ctx = await br.newContext({ viewport, deviceScaleFactor: scale, hasTouch: opt.touch ?? true, isMobile: !!opt.mobile, locale: "ru-RU" });
   const page = await ctx.newPage(), errors = [];
   page.on("pageerror", (e) => errors.push(e.message + (process.env.DBG ? " @ " + (e.stack || "").split("\n").slice(1, 3).join(" ") : "")));
   await page.addInitScript(fake); if (opt.init) await page.addInitScript(opt.init);

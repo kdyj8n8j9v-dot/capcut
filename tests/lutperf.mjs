@@ -2,6 +2,10 @@
 import { browser, openApp } from "./sceneapp.mjs";
 export const IPAD_GL = () => { for (const C of [WebGLRenderingContext, window.WebGL2RenderingContext].filter(Boolean)) { const g = C.prototype.getParameter;
   C.prototype.getParameter = function (p) { return p === 0x0D33 ? Math.min(4096, g.call(this, p)) : g.call(this, p); }; } };   // MAX_TEXTURE_SIZE, как у iPad
+// iPhone: предел 4096, во фрагментном шейдере нет highp (приложение берёт mediump)
+export const IPHONE_GL = () => { window.__forceMediump = true; for (const C of [WebGLRenderingContext, window.WebGL2RenderingContext].filter(Boolean)) { const g = C.prototype.getParameter, f = C.prototype.getShaderPrecisionFormat;
+  C.prototype.getParameter = function (p) { return p === 0x0D33 ? Math.min(4096, g.call(this, p)) : g.call(this, p); };
+  C.prototype.getShaderPrecisionFormat = function (sh, t) { const r = f.call(this, sh, t); return sh === this.FRAGMENT_SHADER && t === this.HIGH_FLOAT ? { rangeMin: 0, rangeMax: 0, precision: 0 } : r; }; } };
 export const cube65 = (seed) => { let t = "LUT_3D_SIZE 65\n"; const n = 65;
   for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) t += `${(r / 64 * (0.9 + seed * 0.05)).toFixed(5)} ${(g / 64).toFixed(5)} ${Math.min(1, b / 64 * (1.1 - seed * 0.05)).toFixed(5)}\n`; return t; };
 if (import.meta.url === "file://" + process.argv[1]) {

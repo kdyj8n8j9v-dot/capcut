@@ -6,7 +6,7 @@ import { cloud } from "./cloud.js";
 import { github, REPO } from "./github.js";
 import { openEditor } from "./editor.js";
 import { clipStarts } from "./speed.mjs";
-import { resumePending, resumeJobs, onMedia, uploadsState, lutInfo, clearLutCache, lutUploadsLeft, lutSha } from "./media.js";
+import { resumePending, resumeJobs, onMedia, uploadsState, lutInfo, clearLutCache, lutUploadsLeft, lutSha, glState } from "./media.js";
 import { pullProjects, removeProject } from "./sync.js";
 
 const root = document.getElementById("app");
@@ -122,7 +122,13 @@ async function lutDiag() {
       return h("div.diag-row", { "data-diag": p }, h("b", {}, (m && m.name) || p.split("/").pop()), h("small.muted", {}, p),
         h("span", {}, `${where} · ${L ? fmtSize(L.d.length * 4 + (L.tex?.length || 0)) : i.size ? fmtSize(i.size) : "—"} · ${st}` + (left.has(p) ? " · ещё не в MEGA" : "") + (i.up ? " · " + i.up : "")));
     }));
+    const t = await import("./lutcheck.mjs").then((m) => m.lutSelfTest()).catch((e) => ({ ok: false, err: e.message, tests: [] }));
+    const g = glState;
     body.replaceChildren(
+      h("p.diag-self" + (t.ok ? ".ok" : ".err"), { "data-self": t.ok ? "ok" : "err" }, t.ok ? "✓ Самопроверка: LUT на этом устройстве работает" : "⚠ Самопроверка: LUT на этом устройстве НЕ работает" + (t.err ? " — " + t.err : "")),
+      h("p.muted.small", {}, t.tests.map((x) => `${x.n}³: ${x.ok ? "✓" : "⚠"} отклонение ${x.err ?? "—"}/255, сдвиг ${x.moved ?? "—"}` + (x.fail ? " · " + x.fail : "")).join(" · ") +
+        ` · точность шейдера: ${t.highp == null ? "—" : t.highp ? "highp" : "mediump"} · uniform: ${t.maxFragVec ?? "—"}`),
+      h("p.muted.small", {}, `Превью в редакторе: ${g.err ? "⚠ " + g.err : "ок"} · сбросы видеокарты: ${g.lost}` + (g.lostAt ? " (последний " + new Date(g.lostAt).toLocaleTimeString("ru") + ")" : "")),
       h("p", {}, `Предел текстуры видеокарты: ${mx || "нет WebGL"} · LUT 65³ — плитка ${G.cols}×${G.rows}, ${G.W}×${G.H}` + (mx && (G.W > mx || G.H > mx) ? " — НЕ помещается" : " — помещается")),
       h("p.muted.small", {}, `Версии: разбор ${CUBE_V}, раскладка ${LUT_TEX_V} · ${navigator.userAgent.match(/(iPad|iPhone|Mac OS X|Windows|Android|Linux)[^;)]*/)?.[0] || ""}`),
       ...(rows.length ? rows : [h("p.muted", {}, "На устройстве LUT нет.")]),

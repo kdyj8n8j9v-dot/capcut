@@ -12,7 +12,15 @@ export const FRAME_DEFAULT = { scale: 1, x: 0, y: 0, rot: 0 };
 
 const VS = `attribute vec2 p; varying vec2 v; void main(){ v = p*0.5+0.5; gl_Position = vec4(p,0.,1.); }`;
 // 1. кадр: точка итогового кадра → точка исходника (grade.frame_matrix), вне исходника — чёрный
-const FS_FRAME = `precision highp float; varying vec2 v; uniform sampler2D tex;
+// точность: highp, если видеокарта даёт его во фрагментном шейдере; иначе mediump (LUT и кривые посчитаны так, что числа не выходят за 2¹⁴)
+const PREC = typeof window !== "undefined" && window.__forceMediump ? "\nprecision mediump float;\n" : `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+`;
+const FS_FRAME = `${PREC} varying vec2 v; uniform sampler2D tex;
 uniform vec2 uOut, uSrc, uOff, uC; uniform float uS; uniform vec4 uStab; uniform float uFill; uniform vec2 uFlip;
 // «Фон» клипа (как «Холст» в CapCut Pro): uBg 1 — размытая копия (bgT, тот же кадр «заполнить», ⅛ размера), 2 — цвет uBgC
 uniform sampler2D bgT; uniform float uBg; uniform vec3 uBgC;
@@ -33,19 +41,19 @@ void main(){
   else gl_FragColor = vec4(texture2D(tex, s).rgb, 1.);
 }`;
 // наплыв: смешать два кадра (уже поставленных в кадр) — w от 0 (первый) до 1 (второй)
-const FS_MIX = `precision highp float; varying vec2 v; uniform sampler2D tex, tex2; uniform float w;
+const FS_MIX = `${PREC} varying vec2 v; uniform sampler2D tex, tex2; uniform float w;
 void main(){ gl_FragColor = vec4(mix(texture2D(tex, v).rgb, texture2D(tex2, v).rgb, w), 1.); }`;
-const FS_DOWN = `precision highp float; varying vec2 v; uniform sampler2D tex; uniform vec2 px;
+const FS_DOWN = `${PREC} varying vec2 v; uniform sampler2D tex; uniform vec2 px;
 void main(){ vec3 a = vec3(0.);
   for(int i=0;i<4;i++) for(int j=0;j<4;j++) a += texture2D(tex, v + (vec2(float(i),float(j))-1.5)*2.*px).rgb;
   gl_FragColor = vec4(a/16., 1.); }`;
-const FS_BLUR = `precision highp float; varying vec2 v; uniform sampler2D tex; uniform vec2 dir; uniform float sigma;
+const FS_BLUR = `${PREC} varying vec2 v; uniform sampler2D tex; uniform vec2 dir; uniform float sigma;
 void main(){ vec3 a = vec3(0.); float w = 0.;
   for(int i=-12;i<=12;i++){ float k = exp(-float(i*i)/(2.*sigma*sigma)); a += k*texture2D(tex, v + dir*float(i)).rgb; w += k; }
   gl_FragColor = vec4(a/w, 1.); }`;
 // эффекты по точкам кадра (app/js/effects.mjs PFX, у сборщика — render.py apply_pfx, те же формулы).
 // yy — доля высоты сверху (в рабочих текстурах верх кадра — v.y = 1)
-const FS_FX = `precision highp float; varying vec2 v; uniform sampler2D tex, blr, prev;
+const FS_FX = `${PREC} varying vec2 v; uniform sampler2D tex, blr, prev;
 uniform int k; uniform float a, d, aspect, ph, sx; uniform vec2 px; uniform vec3 bands[6]; uniform mat3 hm;
 vec3 hsv(vec3 c){ vec4 K = vec4(0., -1./3., 2./3., -1.); vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
   vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r)); float dd = q.x - min(q.w, q.y);
@@ -99,7 +107,7 @@ void main(){
   else if (k == 24) { vec2 q = fract(vec2(u.x, yy) * 2.); o = mix(c, S(vec2(q.x, 1. - q.y)), clamp(a, 0., 1.)); }  // четыре экрана
   gl_FragColor = vec4(clamp(o, 0., 1.), 1.);
 }`;
-const FS_GRADE = `precision highp float; varying vec2 v; uniform sampler2D tex, blur;
+const FS_GRADE = `${PREC} varying vec2 v; uniform sampler2D tex, blur;
 uniform float g[${KEYS.length}]; uniform vec3 hsl[8]; uniform float useHsl, aspect, sharpSigma; uniform vec2 px;
 uniform sampler2D crv; uniform float useCrv, useWh; uniform vec3 wL, wG, wK;
 uniform sampler2D lutT0, lutT1, lutT2; uniform float useLut, lutN[3], lutK[3], lutPre[3]; uniform vec3 lutLo[3], lutHi[3]; uniform vec2 lutGs[3];
@@ -112,7 +120,7 @@ vec3 hsv2rgb(vec3 x){ vec3 k = mod(vec3(5.,3.,1.) + x.x*6., 6.); return x.z - x.
 float skinMask(vec3 q){ float d = abs(mod(q.x*360. - 25. + 180., 360.) - 180.);
   return (1.-smoothstep(15.,40.,d)) * smoothstep(0.08,0.2,q.y) * (1.-smoothstep(0.65,0.85,q.y)) * smoothstep(0.12,0.3,q.z); }
 // кривые: таблица 256 × 2 (верхний и нижний байт; r, g, b, яркость), между точками — линейно (как grade.py curve_table)
-vec4 tv(float i){ vec4 hi = texture2D(crv, vec2((i+0.5)/256., 0.25)), lo = texture2D(crv, vec2((i+0.5)/256., 0.75)); return (floor(hi*255.+0.5)*256. + floor(lo*255.+0.5))/65535.; }
+vec4 tv(float i){ vec4 hi = texture2D(crv, vec2((i+0.5)/256., 0.25)), lo = texture2D(crv, vec2((i+0.5)/256., 0.75)); return (floor(hi*255.+0.5) + floor(lo*255.+0.5)/256.)/255.99609375; }
 float cv(float x, vec4 sel){ float f = clamp(x,0.,1.)*255., i = min(254., floor(f)); return dot(mix(tv(i), tv(i+1.), f-i), sel); }
 // LUT .cube: срезы синего плиткой cols × rows (cube.mjs lutBytes); в плитке x = r, y = g; верх — старший байт, низ — младший;
 // трилинейно (как grade.py lut_apply). G = (cols, rows)
@@ -120,7 +128,7 @@ vec2 lutG;
 vec3 lv(sampler2D T, float n, float r, float g, float b){ float by = floor((b + 0.5)/lutG.x), bx = b - by*lutG.x, W = lutG.x*n, H = lutG.y*n;
   float x = (bx*n + r + 0.5)/W, y = by*n + g + 0.5;
   vec3 hi = texture2D(T, vec2(x, y/(2.*H))).rgb, lo = texture2D(T, vec2(x, (y + H)/(2.*H))).rgb;
-  return (floor(hi*255.+0.5)*256. + floor(lo*255.+0.5))/65535.; }
+  return (floor(hi*255.+0.5) + floor(lo*255.+0.5)/256.)/255.99609375; }   // = (ст·256 + мл)/65535, без чисел больше 256 (mediump)
 vec3 lutAt(sampler2D T, float n, vec3 lo3, vec3 hi3, vec3 c){ vec3 f = clamp((c-lo3)/(hi3-lo3), 0., 1.)*(n-1.), i = min(floor(f), vec3(n-2.)), u = f-i;
   vec3 a = mix(mix(lv(T,n,i.r,i.g,i.b), lv(T,n,i.r+1.,i.g,i.b), u.r), mix(lv(T,n,i.r,i.g+1.,i.b), lv(T,n,i.r+1.,i.g+1.,i.b), u.r), u.g);
   vec3 b = mix(mix(lv(T,n,i.r,i.g,i.b+1.), lv(T,n,i.r+1.,i.g,i.b+1.), u.r), mix(lv(T,n,i.r,i.g+1.,i.b+1.), lv(T,n,i.r+1.,i.g+1.,i.b+1.), u.r), u.g);
@@ -194,6 +202,7 @@ export function createRenderer(canvas) {
       gl.attachShader(p, s);
     }
     gl.bindAttribLocation(p, 0, "p"); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("шейдер не собрался: " + (gl.getProgramInfoLog(p) || "без пояснения"));
     const u = {};
     return { p, u: (n) => u[n] ??= gl.getUniformLocation(p, n) };
   };
@@ -220,6 +229,7 @@ export function createRenderer(canvas) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     const d = L.tex && L.tv === LUT_TEX_V ? L.tex : lutBytes(L);   // байты текстуры готовит Worker разбора (media.js), иначе (или старая раскладка) — здесь
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, G.W, G.H, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
+    if (L.tex) delete L.tex;   // байты уже в видеокарте (и на устройстве) — в памяти не держим; понадобятся — соберутся из L.d
     const er = gl.getError(); if (er) { lutFail.set(key, "Видеокарта не приняла таблицу LUT (ошибка " + er + ")"); lutTs.delete(key); gl.deleteTexture(t0); return null; }
     lutFail.delete(key); return t0;
   };
@@ -263,6 +273,8 @@ export function createRenderer(canvas) {
     // заранее в видеокарту (при открытии проекта), чтобы первый кадр с LUT не ждал; свой блок текстур — не мешает кадру
     warmLut(key, L) { gl.activeTexture(gl.TEXTURE7); const t = lutTex(key, L); gl.activeTexture(gl.TEXTURE0); return !!t; },
     lutLimit: () => gl.getParameter(gl.MAX_TEXTURE_SIZE),
+    info() { const f = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
+      return { highp: !!(f && f.precision > 0), maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE), maxFragVec: gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS), lost: gl.isContextLost(), luts: lutTs.size }; },
     // pfx — эффекты по точкам кадра в этот момент (effects.mjs pfxAt): [{ k, a, d?, bands? }]
     // blend — замедление в превью: мс между кадрами исходника при этой скорости; новый кадр плавно проявляется поверх
     // прошлого за это время (как «смешивание кадров» в Resolve), без рывков на 0,25×. 0 — выкл.
