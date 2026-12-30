@@ -36,3 +36,10 @@ export function parsePM(buf, onReady) {
 }
 // «Размыть фон» включён (что-то из размытия, затемнения, обесцвечивания) — у превью, задания и панели одно правило
 export const pbgOn = (b) => !!b && ((b.blur || 0) > 0 || (b.dim || 0) > 0 || (b.desat || 0) > 0);
+// «Выровнять свет» (worker/light.py): множители R, G, B в секунду исходника ts — линейно между замерами, у краёв — крайний;
+// k — сила (0…1). render.py light_gain — та же формула.
+export function lightAt(L, ts, k = 1) {
+  if (!L || !L.g || !L.g.length) return null;
+  const q = Math.min(L.g.length - 1, Math.max(0, (ts - (L.t0 || 0)) * L.fps)), i = Math.floor(q), j = Math.min(L.g.length - 1, i + 1), f = q - i;
+  return [0, 1, 2].map((c) => 1 + ((L.g[i][c] * (1 - f) + L.g[j][c] * f) - 1) * k);
+}

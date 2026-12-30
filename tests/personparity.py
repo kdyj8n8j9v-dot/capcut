@@ -50,5 +50,6 @@ nch = int((np.abs(er - rd("framed")).max(2) > 0.1).sum())
 bad += nch < 300
 print(("  ✓" if nch >= 300 else "  ✗"), "заплатка видна (точек изменилось:", nch, ") и уходит под человека")
 cmp("erase", R.erase_layers(rd("framed"), Mv, W, H, [(pt, j["rect"])], R.person_view(PM(), Mv, 0, W, H, W, H)), 1.5, 12)
+cmp("light", base * R.light_gain({"fps": 10, "g": [[1.25, 0.9, 1.05]]}, 0))
 print("человек и фон: превью = сборщик" if not bad else f"человек и фон: расхождений {bad}")
 sys.exit(1 if bad else 0)

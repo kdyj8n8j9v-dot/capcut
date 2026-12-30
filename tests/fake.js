@@ -101,6 +101,9 @@
         files["10 бит/.studio/" + req + ".erase.png"] = await new Promise((res) => c.toBlob(res, "image/png"));
         files["10 бит/.studio/jobs/" + req + ".erase.json"] = new Blob([JSON.stringify({ x: 0.1, y: 0.1, w: 0.3, h: 0.2, pw: 40, ph: 30, t: j.t, moving: 0.004, model: "lama" })]);
       }
+      if (r.n >= 3 && r.job === "light" && !files["10 бит/.studio/jobs/" + req + ".light.json"]) {   // «Выровнять свет»: на 3-й секунде кадр темнеет — поправка ×1,3
+        files["10 бит/.studio/jobs/" + req + ".light.json"] = new Blob([JSON.stringify({ fps: 10, g: [...Array(100)].map((_, i) => (i >= 30 ? [1.3, 1.3, 1.25] : [1, 1, 1])) })]);
+      }
       if (r.n >= 3 && r.job === "export") { const j = JSON.parse(await files["10 бит/.studio/jobs/" + req + ".json"].text()); files[j.deliver === "device" ? "10 бит/.studio/out/" + req + ".mov" : "10 бит/" + j.name + "-10bit.mov"] = new Blob([new Uint8Array(1000)]); }
       return { phase: ["queued", "setup", "work", "done"][Math.min(3, r.n)] };
     },

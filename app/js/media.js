@@ -570,6 +570,17 @@ export async function requestErase(key, name, job, mask) {
   jobDone("inpaint", key, { req });
   return { file: req + ".erase.png", ...meta };
 }
+// «Выровнять свет» (worker/light.py по копии для монтажа): множители R, G, B файла по времени {fps, g}
+export async function requestLight(key, name) {
+  const req = await runJob("light", key, async (r) => {
+    await cloud.putText(PATHS.jobs, r + ".json", JSON.stringify({ file: "#" + key }));
+    await github.dispatch("light", { req: r });
+  }, { name });
+  if (!req) return null;
+  const d = JSON.parse(await cloud.getText(PATHS.jobs, req + ".light.json"));
+  jobDone("light", key, { req });
+  return d;
+}
 const eraseImgs = new Map();
 export async function eraseImg(file) {
   if (eraseImgs.has(file)) return eraseImgs.get(file);

@@ -56,7 +56,7 @@
 - [x] 2 Размыть фон (`clip.pbg`): gl.js + render.py + панель «Человек и фон» + тест сверки
 - [x] 3 Вспышка — свет к кадру (по точкам, 1 − (1 − c)^(1 + a)), а не белая заливка; «Наезд-рывок» → «Толчок»: сам встаёт на удар, длина — полдоли; «На удары» в строке эффекта
 - [x] 4 Убрать предмет: кисть/рамка (`canvas.paint`) → job `inpaint` (worker/inpaint.py, LaMa ONNX; без неё — Telea) → `clip.erase` [{file, x, y, w, h, moving}] — заплатка до цвета, под человеком (gl.js FS_CUT useSa/usePm = render.py erase_layers), ⚠ «камера двигалась»; inpainttest.py, personparity
-- [ ] 5 Выровнять свет (job `light`)
+- [x] 5 Выровнять свет (job `light`)
 - [ ] 6 Лук соседнего клипа
 - [ ] 7 Весь набор, скриншоты, NOW.md, PROJECT-FORMAT.md, что проверить владельцу
 

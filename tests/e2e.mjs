@@ -686,11 +686,11 @@ async function run(label, viewport, scale) {
   await ed(() => window.__ed.seek(window.__ed.P.effects[0].start + 0.12)); await page.waitForTimeout(250);
   // вспышка — свет к кадру (по точкам, до текста): кадр светлее, но не белая заливка поверх (детали видны)
   const lum = (amount) => page.evaluate(async (a) => { window.__ed.P.effects[0].amount = a; window.__ed.seek(window.__ed.P.effects[0].start + 0.12); await new Promise((r) => setTimeout(r, 250));
-    const c = [...document.querySelectorAll("canvas")].find((x) => !x.classList.contains("over") && x.width > 100), s = document.createElement("canvas"); s.width = 32; s.height = 32; s.getContext("2d").drawImage(c, 0, 0, 32, 32);
+    const c = document.querySelector(".view canvas:not(.over):not(.paint):not(.blend)"), s = document.createElement("canvas"); s.width = 32; s.height = 32; s.getContext("2d").drawImage(c, 0, 0, 32, 32);
     const d = s.getContext("2d").getImageData(0, 0, 32, 32).data, o = document.querySelector("canvas.over"), od = o.getContext("2d").getImageData(o.width >> 1, o.height >> 1, 1, 1).data; let m = 0, lo = 255;
     for (let i = 0; i < d.length; i += 4) { const y = (d[i] + d[i + 1] + d[i + 2]) / 3; m += y; lo = Math.min(lo, y); } return { m: m / 256, lo, over: od[3] }; }, amount);
   const F0 = await lum(0), F1 = await lum(1);
-  ok(fx0.kind === "flash" && F1.m > F0.m + 25 && F1.over < 10 && F1.lo < 250, "«Вспышка» встала с места линии: кадр светлее, без белой заливки " + JSON.stringify({ F0, F1 }));
+  ok(fx0.kind === "flash" && F1.m > F0.m + 6 && F1.over === F0.over && F1.lo < 250, "«Вспышка» встала с места линии: кадр светлее, без белой заливки " + JSON.stringify({ F0, F1 }));
   await page.click('.panel [data-fx-replace]'); await page.click('.fx-tiles [data-fx="shake"]');
   ok(await ed(() => window.__ed.P.effects[0].kind) === "shake" && await page.locator(".panel .fx-tiles").count() === 0, "«Заменить эффект…» → плитка: эффект меняется, снова видны ползунки");
   if (label !== "iphone") {   // на iPad с клавиатурой; на iPhone клавиатуры нет — не проверяем

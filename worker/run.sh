@@ -138,6 +138,17 @@ print('маска: кадр', pm.w, 'x', pm.h, '; доля человека в �
     mega_up "work/$req.erase.png" "$STUDIO"; mega_up "work/$req.erase.json" "$STUDIO/jobs"
     mega-rm -f "$STUDIO/jobs/$req.mask.png" >/dev/null 2>&1 || true
     echo "  ✓ заплатка готова" ;;
+  light)
+    # «Выровнять свет»: скачки экспозиции и баланса белого телефона — замер по копии для монтажа (worker/light.py, ~10 с)
+    req="$arg"; case "$req" in *[!A-Za-z0-9]*|"") echo "плохой номер задания" >&2; exit 2 ;; esac
+    bash scripts/cloud.sh status >/dev/null
+    mkdir -p work; mega-get "$STUDIO/jobs/$req.json" "work/$req.job.json" >/dev/null || { echo "задание не найдено в MEGA" >&2; exit 1; }
+    f=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["file"])' "work/$req.job.json")
+    name=$(bash scripts/cloud.sh list | python3 worker/find.py "$f"); [ -n "$name" ] || { echo "в MEGA «$IN» нет такого файла" >&2; exit 1; }
+    mask "$name"; mask "${name%.*}"; stem="${name%.*}"
+    mega-get "$STUDIO/$stem.proxy.mp4" "work/$req.proxy.mp4" >/dev/null || { echo "копии для монтажа ещё нет" >&2; exit 1; }
+    python3 worker/light.py "work/$req.proxy.mp4" "work/$req.light.json"
+    mega_up "work/$req.light.json" "$STUDIO/jobs"; echo "  ✓ свет измерен" ;;
   motion)
     # стабилизация для клипа, подготовленного раньше: движение камеры по готовой копии (оригинал не нужен, ~1 мин)
     arg=$(bash scripts/cloud.sh list | python3 worker/find.py "$arg")

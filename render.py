@@ -1263,6 +1263,18 @@ def erase_layers(img, Mv, sw, sh, patches, mv):
     return img
 
 
+def light_gain(L, ts):
+    """«Выровнять свет» (worker/light.py, app/js/person.mjs lightAt): множители R, G, B в секунду исходника ts"""
+    g = L.get("g") or []
+    if not g:
+        return None
+    q = min(len(g) - 1, max(0.0, (ts - float(L.get("t0", 0))) * float(L["fps"])))
+    i = int(q)
+    j, f = min(len(g) - 1, i + 1), q - int(q)
+    k = float(L.get("k", 1))
+    return np.array([1 + ((g[i][c] * (1 - f) + g[j][c] * f) - 1) * k for c in range(3)], np.float32)
+
+
 ERASE = {}   # файл заплатки → RGBA float32 (читается один раз)
 
 
@@ -1378,6 +1390,10 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0, cut
             framed = G.apply_frame(frame, fr, out_w, out_h)
             if seg.get("bg"):
                 framed = canvas_bg(frame, m, framed, out_w, out_h, seg["bg"])
+    if seg.get("light"):   # «Выровнять свет»: множители кадра по времени (тот же кадр копии мерил сборщик)
+        gn = light_gain(seg["light"], ts)
+        if gn is not None:
+            framed = framed.astype(np.float32) * gn
     if seg.get("erase"):   # «Убрать предмет»: заплатки на весь клип (камера неподвижна), под человеком
         ps = [(erase_patch(ORIG / e["file"]), (e["x"], e["y"], e["w"], e["h"])) for e in seg["erase"] if e.get("file")]
         ps = [p for p in ps if p[0] is not None]
@@ -1451,7 +1467,7 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
     PERSON["spans"] = [(float(o["start"]), float(o["end"])) for o in project.get("overlays") or [] if o.get("behind")] + scene_behind_spans(project)
     cut_els = {e["id"] for e in (project.get("scene") or {}).get("elements") or [] if e.get("kind") == "video" and (e.get("style") or {}).get("cut")}
     CUT["frames"].clear(); CUT["src"].clear(); CUT["rd"].clear(); CUT["fps"] = float(fps)
-    if PERSON["spans"] or cut_els or any(s.get("pbg") or s.get("erase") for s in segs):
+    if PERSON["spans"] or cut_els or any(s.get("pbg") or s.get("erase") or s.get("light") for s in segs):
         own = True
         for k, c in clips.items():
             if c.get("person") and (ORIG / c["person"]).exists():

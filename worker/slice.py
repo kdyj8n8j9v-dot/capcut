@@ -165,6 +165,8 @@ def rebase(p, offs, names, probes, fps):
             seg["freeze"] = float(seg["freeze"]) - off
         if seg.get("stab"):
             seg["stab"] = {**seg["stab"], "t0": float(seg["stab"].get("t0", 0)) - off}
+        if seg.get("light"):   # «Выровнять свет»: время замеров — от начала куска
+            seg["light"] = {**seg["light"], "t0": float(seg["light"].get("t0", 0)) - off}
     for o in ovideos(q):
         if offs.get(o.get("clip")):
             o["_o"]["from"] = float(o.get("from") or 0) - offs[o["clip"]]

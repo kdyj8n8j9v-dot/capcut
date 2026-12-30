@@ -53,6 +53,13 @@ for (const [label, vp, mob] of [["ipad", { width: 1180, height: 820 }, false], [
   await ed(() => window.__ed.seek(0.5)); await page.waitForTimeout(500);
   const j3 = await ed(() => window.__ed.job());
   ok(er && er.file && j3.timeline.some((s) => s.erase?.[0]?.file === er.file), "заплатка встала на клип и уходит сборщику " + JSON.stringify(er));
+  // «Выровнять свет»: замер у сборщика → множители в превью и в задании
+  if (await ed(() => document.querySelector(".clipbar").hidden)) { await page.locator(".clip").first().click(); await page.waitForTimeout(300); }
+  await ed(() => document.querySelector(".clipbar [data-tool=light]").click());
+  let li = null;
+  for (let i = 0; i < 120 && !li; i++) { await page.waitForTimeout(300); li = await ed(() => window.__ed.P.clips.find((c) => c.light) ? Object.keys(window.__ed.P.lights || {}).length : 0); }
+  const j4 = await ed(() => window.__ed.job());
+  ok(li && j4.timeline.some((s) => s.light && s.light.g.length && s.light.fps === 10), "«Выровнять свет»: измерено, клип выровнен, в задании множители");
   // вспышка и толчок — на удар «Ритма»; «На удары»
   const fx = await ed(() => { const P = window.__ed.P; P.audios.beat = { beats: [1, 1.5, 2, 2.5, 3, 3.5], bpm: 120 }; P.sounds.push({ id: "sb", audio: "beat", start: 0, end: 4, from: 0, volume: 0 });
     window.__ed.seek(1.62); window.__ed.addFx("zoom"); const f = P.effects.find((x) => x.id === window.__ed.fxSel); const a = { start: f.start, len: +(f.end - f.start).toFixed(3) };

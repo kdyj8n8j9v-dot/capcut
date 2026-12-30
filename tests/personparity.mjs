@@ -32,6 +32,7 @@ const res = await pg.evaluate(async () => {
   out.patch = patch.toDataURL("image/png"); out.fr = fr; out.rect = rect;
   R.draw(base, W, H, { w: W, h: H }, fr, null, null, null, null, 0, { erase: [{ video: patch, A: [x1 - x0, y1 - y0, x2 - x0, y2 - y0, x0, y0], a: 1, rect }], pm: m2 }); out.erase = grab();
   R.draw(base, W, H, { w: W, h: H }, fr, null, null, null, null, 0, null); out.framed = grab();
+  R.draw(base, W, H, { w: W, h: H }, { gain: [1.25, 0.9, 1.05] }, null, null, null, null, 0, null); out.light = grab();
   return out;
 });
 await b.close();

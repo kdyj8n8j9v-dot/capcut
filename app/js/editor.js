@@ -2,7 +2,7 @@
 import { h, icon, sheet, toast, ask, askText, fmtTime, clamp, hooks } from "./ui.js";
 import { db, uid, settings } from "./store.js";
 import { createRenderer, GRADE_DEFAULT, FRAME_DEFAULT, HSL_BANDS } from "./gl.js";
-import { requestErase, eraseImg } from "./media.js";
+import { requestErase, eraseImg, requestLight } from "./media.js";
 import { mediaUrl, mediaBlob, library, ensure, onMedia, addFromDevice, lightCopy, copyFps, upgradeOld, busyOf, ensureWords, imageUrl, ensureImage, audioUrl, ensureAudio, motions, motionOf, tracks, trackOf, requestTrack, jobFor, resumeJobs, personOf, requestPerson, persons, addAudioFromDevice, ensureCube, packCubes, addCubeFromDevice, lutPaths, lutInfo, glState } from "./media.js";
 import { CHROMA_DEFAULT, drawOverlays, ovAt, ovPose, OV_DEFAULT, OV_IN, OV_OUT, OV_LOOP, SHAPES, SHAPE_DEFAULT, shapeSize } from "./overlays.mjs";
 import { buildLines, drawSubs, drawClouds, drawMask, drawMaskCached, drawTransitions, TRANSITIONS, textLines, TEXT_DEFAULT, normStyle, PRESETS, CLOUD_DEFAULT, MASK_DEFAULT, MASK_SHAPES, maskAt, masksAt } from "./subs.mjs";
@@ -10,7 +10,7 @@ import { useFont, packFonts, fontReady } from "./fonts.js";
 import { subsPanel, openLine, openSubsTab, colorPicker } from "./subsui.js";
 import { FONTS as SUB_FONTS } from "./subs.mjs";
 import { sceneBlends, sceneVideos, sceneBehinds, drawScene, resolveScene, STYLE_DEFAULT as SCENE_STYLE, sceneGeo, sceneHit, sceneQuad, shiftProp, snapEl, restoreEl, parentDelta, setProp, propOf, copyEl, PATHS as SCENE_PATHS, lifeBars, animBars as scAnimBars, PROP_NAMES, PROP_RANGE, ANIM_PRESETS, addPreset, EASE_NAMES, easeFn, packEls, unpackEls, insertComp, applyParams, timeOf, checkComp, checkScene, migrateClouds, cloudComp, migrateOverlays, migrateTexts, migrateMasks as migrateTrackMasks, clipXf, addKeys, delKeys, keysAt, keyTimes, editProp, keyAnim, valueAt, ovComp, rippleScene, detachClip, hideTracks } from "./scene.mjs";
-import { pbgOn } from "./person.mjs";
+import { pbgOn, lightAt } from "./person.mjs";
 import { SCENE_LIB, libGroups } from "./scenelib.mjs";
 import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
@@ -235,7 +235,7 @@ export async function openEditor(P, onExit) {
     // «Разрезать» и «Удалить» — круглые кнопки у ▶ (всегда под рукой), здесь не повторяются
     tool("back", "back", "Назад", unselect), tool("speed", "speed", "Скорость", () => openPanel("speed")), tool("freeze", "freeze", "Стоп-кадр", () => freezeHere()), tool("reverse", "reverse", "Наоборот", () => toggleReverse()),
     tool("cvol", "sound", "Громкость", () => openPanel("cvol")), tool("extract", "unlink", "Звук отдельно", extractAudio),
-    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("cutout", "person", "Вырезать человека", () => cutPerson()), tool("person", "bgblur", "Человек и фон", () => openPanel("person")), tool("erase", "erase", "Убрать предмет", () => startErase()), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
+    tool("frame", "crop", "Кадр", () => openPanel("frame")), tool("cutout", "person", "Вырезать человека", () => cutPerson()), tool("person", "bgblur", "Человек и фон", () => openPanel("person")), tool("erase", "erase", "Убрать предмет", () => startErase()), tool("light", "sun", "Выровнять свет", () => { openPanel("light"); const c = target(); if (c && !P.lights?.[c.media]) measureLight(c); }), tool("stab", "stab", "Стабилизация", () => openPanel("stab")), tool("replace", "film", "Заменить", replaceClip), tool("mask", "mask", "Маска", () => openPanel("mask")),
     tool("transition", "transition", "Переход", clipTransition), tool("color", "color", "Цвет", () => { colorScope = 1; openPanel("color"); }), tool("baked", "magic", "Кусок", () => openPanel("baked")), tool("to-ov", "layers", "В наложение", clipToOverlay), tool("c-dup", "copy", "Копия", duplicate));
   // строки выбранного объекта (как у клипа): каждая кнопка — сразу нужная панель; «‹» снимает выбор; «Копия» — последняя
   const ctxBars = {
@@ -729,6 +729,8 @@ export async function openEditor(P, onExit) {
     if (fr && loc.clip.bg) fr = { ...fr, bg: loc.clip.bg };   // «Фон» клипа: размытие или цвет вместо чёрных полей
     if (mix && mx.b.bg) mix.fr = { ...mix.fr, bg: mx.b.bg };
     if (st) fr = { ...fr, stab: stabAt(st, playing && rec && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local)) };   // стабилизация — по показанному кадру
+    if (fr && loc.clip.light && P.lights?.[loc.clip.media]) fr = { ...fr, gain: lightAt(P.lights[loc.clip.media], playing && rec && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local), typeof loc.clip.light === "number" ? loc.clip.light : 1) };   // «Выровнять свет»
+    if (mix && mx.b.light && P.lights?.[mx.b.media]) mix.fr = { ...mix.fr, gain: lightAt(P.lights[mx.b.media], srcAt(mx.b, mx.localB), typeof mx.b.light === "number" ? mx.b.light : 1) };
     const px = P.effects.length ? pfxAt(fxOn(), t) : null;   // размытие, глитч, Ч/Б, зеркало… — по точкам кадра
     const ex = personEx(loc, rec, fr);
     if (fz) R.draw(fz.canvas, rec.w, rec.h, out(), fr, gradeOf(loc.clip), ex ? null : fz.timestamp, mix, px, 0, ex);
@@ -2746,6 +2748,17 @@ export async function openEditor(P, onExit) {
       toast(r.moving > 0.03 ? "Предмет убран, но камера двигалась — заплатка может «плыть». Лучше всего — со штатива." : "Предмет убран на весь клип" + (r.model === "lama" ? "" : " (простая дорисовка — нейросеть не загрузилась)"), 6000);
     } catch (e) { if (alive) toast(e.message, 5000); }
   }
+  // «Выровнять свет»: сборщик меряет копию (worker/light.py) — множители по времени файла; клип включает их (сила 0…1)
+  async function measureLight(c) {
+    if (busyOf(c.media)?.text === "Выравниваю свет") return;
+    try {
+      const d = await requestLight(c.media, P.media[c.media]?.name); if (!d || !alive) return;
+      begin(); (P.lights ||= {})[c.media] = d; for (const x of P.clips) if (x.media === c.media && x.id === c.id) x.light = 1;
+      draw(); renderPanel(); save();
+      const g = d.g.flat(), lo = Math.min(...g), hi = Math.max(...g);
+      toast(hi - lo < 0.06 ? "Свет и так ровный — поправка почти не нужна" : `Свет выровнен: поправка от ×${lo.toFixed(2)} до ×${hi.toFixed(2)}`, 4000);
+    } catch (e) { if (alive) toast(e.message, 5000); }
+  }
   // ——— Человек и фон (docs/PERSON-PLAN.md) ———
   // маска человека файла k на секундах rs (job person у сборщика; уже посчитанное — не заново)
   async function ensureMatte(k, rs) {
@@ -3077,7 +3090,7 @@ export async function openEditor(P, onExit) {
       const sk = keySpot();   // одна строка выбрана — её ключи (место и размер во времени)
       if (sk && sk.kind === "sub" && sk.obj.keys?.length) side.querySelector(".panel-head")?.after(curveRow(objKeyAt(sk.obj, sk.tau), sk.obj.keys) || h("p.hint", {}, "◆ У строки есть ключи — поставьте линию на ◆, чтобы настроить движение."));
     } else if (panel === "pilot") {
-      const NAMES = { quick: "Быстро", subs: "Субтитры", text: "Текст", sound: "Звук", fx: "Эффекты", mask: "Маска", color: "Цвет", speed: "Скорость", frame: "Кадр", person: "Человек и фон", erase: "Убрать предмет", stab: "Стабилизация", cvol: "Громкость", overlay: "Наложение" };
+      const NAMES = { quick: "Быстро", subs: "Субтитры", text: "Текст", sound: "Звук", fx: "Эффекты", mask: "Маска", color: "Цвет", speed: "Скорость", frame: "Кадр", person: "Человек и фон", erase: "Убрать предмет", light: "Выровнять свет", stab: "Стабилизация", cvol: "Громкость", overlay: "Наложение" };
       const prov = PROVIDERS.find((x) => x[0] === pilotProvider()) || PROVIDERS[0];
       const provSeg = h("div.seg.pilot-prov", {}, PROVIDERS.map(([id, n]) => h("button" + (id === prov[0] ? ".on" : ""), { "data-ai": id, onclick: () => { setPilotProvider(id); renderPanel(); } }, n)));
       if (!pilotKey()) {
@@ -3205,6 +3218,16 @@ export async function openEditor(P, onExit) {
         mo && lvl !== "off" ? h("div.seg.retime", {}, STAB_MODES.map(([k, n]) => h("button" + (opt.mode === k ? ".on" : ""), { "data-stab-type": k, onclick: () => setOpt(() => { if (k === "sim") delete c.stabMode; else c.stabMode = k; }) }, n))) : null,
         mo && lvl !== "off" ? h("p.hint", {}, "«Только сдвиг» — если широкий объектив и края кадра «плавают» при повороте.") : null,
         h("p.hint", {}, "Не убирает «желе» от быстрого движения (построчная съёмка) и не нужна, если на iPhone уже был режим «Экшн».")].filter(Boolean));
+    } else if (panel === "light") {   // «Выровнять свет»: скачки экспозиции и баланса белого телефона
+      const c = target(); shown = c?.id;
+      if (!c) return side.replaceChildren(head("Выровнять свет"), h("p.muted", {}, "Выберите клип."));
+      const L = P.lights?.[c.media], busy = busyOf(c.media)?.text === "Выравниваю свет", on = !!c.light;
+      side.replaceChildren(head("Выровнять свет", on ? () => { begin(); delete c.light; draw(); renderPanel(); save(); } : null),
+        L ? h("button.check" + (on ? ".on" : ""), { "data-light": "1", onclick: () => { begin(); if (on) delete c.light; else c.light = 1; draw(); renderPanel(); save(); } }, h("i", {}, on ? icon("check", 14) : null), "Убрать скачки света и цвета")
+          : h("button.btn.wide", { "data-light-go": "1", disabled: busy, onclick: () => measureLight(c) }, icon("sun", 16), busy ? " Сборщик меряет свет…" : " Измерить и выровнять"),
+        L && on ? h("div.sliders", {}, slider("Сила", () => (typeof c.light === "number" ? c.light : 1), (v) => { c.light = v > 0 ? +v.toFixed(2) : 0.01; draw(); }, { min: 0, max: 1, def: 1, show: (v) => Math.round(v * 100) + " %" })) : null,
+        h("p.hint", {}, "Телефон сам меняет яркость и баланс белого посреди дубля — кадр темнеет или желтеет скачком. Сборщик меряет каждый кадр и плавно возвращает к ровному уровню (за ~3 с). Видно в превью и в готовом видео; задуманные перемены света (выключили лампу) тоже сгладятся — тогда уменьшите «Силу»."));
+      side.querySelector("input[type=range]")?.addEventListener("change", save);
     } else if (panel === "erase") {   // «Убрать предмет»: кисть/рамка по кадру, заплатки клипа
       const c = target(); shown = c?.id;
       if (!c) return side.replaceChildren(head("Убрать предмет"), h("p.muted", {}, "Выберите клип."));
@@ -4547,6 +4570,7 @@ export async function openEditor(P, onExit) {
         ["Вырезать человека (убрать фон)", "вырезать человека удалить фон убрать фон без хромакея cutout силуэт вырезка отдельно слой маска человека", C + "Вырезать человека", clip(() => cutPerson())],
         ["Смена фона на ударе", "смена фона другой фон заменить фон удар бит ритм сцена комната", C + "Человек и фон → Смена фона", clip(() => bgSwap())],
         ["Убрать предмет (ластик)", "убрать предмет удалить объект ластик стереть лишнее мусор провод inpaint дорисовать", C + "Убрать предмет", clip(() => startErase())],
+        ["Выровнять свет (скачки яркости, баланса белого)", "выровнять свет мерцание экспозиция яркость прыгает баланс белого желтеет темнеет автоэкспозиция", C + "Выровнять свет", clip(() => { show("light")(); const c = target(); if (c && !P.lights?.[c.media]) measureLight(c); })],
         ["Размыть фон за человеком", "размыть фон боке размытие фона портрет затемнить фон обесцветить фон", C + "Человек и фон", clip(show("person"))],
         ["Толчок на ударе", "толчок удар бит рывок наезд-рывок пульс ритм на удары", "Эффекты → Толчок (сам встаёт на удар «Ритма»), строка эффекта → На удары", show("fx")],
         ["Вспышка", "вспышка свет flash белая", "Эффекты → Вспышка", show("fx")],
