@@ -2815,7 +2815,9 @@ export async function openEditor(P, onExit) {
   async function measureLight(c) {
     if (busyOf(c.media)?.text === "Выравниваю свет") return;
     try {
-      const d = await requestLight(c.media, P.media[c.media]?.name); if (!d || !alive) return;
+      const pr = requestLight(c.media, P.media[c.media]?.name);
+      setTimeout(() => { if (alive && panel === "light") renderPanel(); }, 60);   // кнопка сразу показывает «меряет…», без второго нажатия
+      const d = await pr; if (!d || !alive) return;
       begin(); (P.lights ||= {})[c.media] = d; for (const x of P.clips) if (x.media === c.media && x.id === c.id) x.light = 1;
       draw(); renderPanel(); save();
       const g = d.g.flat(), lo = Math.min(...g), hi = Math.max(...g);
@@ -3320,11 +3322,12 @@ export async function openEditor(P, onExit) {
       side.replaceChildren(head("Человек и фон", pbgOn(c.pbg) ? () => { begin(); delete c.pbg; draw(); renderPanel(); save(); } : null),
         h("div.row-btns", {}, h("button.btn", { "data-cutout": "1", onclick: () => cutPerson(c) }, icon("person", 16), " Вырезать человека"),
           h("button.btn", { "data-bgswap": "1", onclick: bgSwap }, icon("split", 16), " Смена фона на ударе")),
-        h("p.hint", {}, "«Вырезать» — человек слоем поверх: фон под ним можно заменить другим клипом, слой — двигать, ◆ ключи, «Анимация → Упасть вниз». «Смена фона» — разрезать на ударе, вырезать, выбрать новый фон."),
+        h("p.hint", {}, "«Вырезать» — человек отдельным слоем (двигать, ◆ ключи, «Упасть вниз»). «Смена фона» — режет на ударе и ставит новый фон."),
         h("div.sl-top.strong", {}, "Фон за человеком"),
         h("div.sliders", {}, slider("Размытие", () => b.blur || 0, (v) => setB("blur", v), { min: 0, max: 1, def: 0, show: pct }),
           slider("Затемнение", () => b.dim || 0, (v) => setB("dim", v), { min: 0, max: 1, def: 0, show: pct }),
           slider("Бледнее", () => b.desat || 0, (v) => setB("desat", v), { min: 0, max: 1, def: 0, show: pct })),
+        h("p.hint", {}, "Ещё с человеком: эффект только на фон или только на человека — «Эффекты» → эффект → «Где»; текст за человеком — «Графика» → «За человеком»."),
         h("p.hint", {}, busy ? "Сборщик вырезает человека нейросетью — пару минут на минуту видео. Можно работать дальше." : pbgOn(c.pbg) && !ready ? "Нужна маска человека этого клипа — нажмите ещё раз, если не началось." : "Размывается только фон — человек остаётся резким, без ореола. Видно в превью и в готовом видео."));
       side.querySelectorAll("input[type=range]").forEach((r) => r.addEventListener("change", () => { save(); if (pbgOn(c.pbg) && !matteOk(c.media, rs) && !matteBusy(c.media)) ensureMatte(c.media, rs); }));
     } else if (panel === "cvol") {
@@ -4643,6 +4646,7 @@ export async function openEditor(P, onExit) {
         ["Размыть фон за человеком", "размыть фон боке размытие фона портрет затемнить фон обесцветить фон", C + "Человек и фон", clip(show("person"))],
         ["Толчок на ударе", "толчок удар бит рывок наезд-рывок пульс ритм на удары", "Эффекты → Толчок (сам встаёт на удар «Ритма»), строка эффекта → На удары", show("fx")],
         ["Вспышка", "вспышка свет flash белая", "Эффекты → Вспышка", show("fx")],
+        ["Текст или графика за человеком", "за человеком позади человека текст за головой надпись за спиной глубина behind человек", "Графика → выбрать → «За человеком»", show("scene")],
         ["Упасть вниз, толчок (анимация)", "упасть вниз падение толчок удар выпасть анимация вырезанного", "Графика → выбрать → Анимация", show("scene")],
         ["Переход между клипами", "переход наплыв затемнение склейка", "значок на стыке клипов или Клип → Переход", clip(() => clipTransition())],
         ["Маска клипа", "маска клипа форма", C + "Маска", clip(show("mask"))],
