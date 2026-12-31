@@ -277,7 +277,7 @@ for s in p.get("timeline") or []:
                 print("заплатка «Убрать предмет» не скачалась — предмет останется", file=sys.stderr)
 # «за человеком»: маски человека для клипов (worker/person.py) — из MEGA «.studio/<имя>.person.pm»
 # (и для «Вырезать человека» — графика style.cut, и «Размыть фон» — клип pbg)
-if any(o.get("behind") for o in p.get("overlays") or []) or any((not e.get("parent") and (e.get("style") or {}).get("behind")) or (e.get("style") or {}).get("cut") for e in (p.get("scene") or {}).get("elements") or []) or any(s.get("pbg") or s.get("erase") for s in p.get("timeline") or []):
+if any(o.get("behind") for o in p.get("overlays") or []) or any((not e.get("parent") and (e.get("style") or {}).get("behind")) or (e.get("style") or {}).get("cut") for e in (p.get("scene") or {}).get("elements") or []) or any(f.get("only") for f in p.get("effects") or []) or any(s.get("pbg") or s.get("erase") for s in p.get("timeline") or []):
     os.makedirs("originals", exist_ok=True)
     for k, c in p["clips"].items():
         st = os.path.splitext(c["file"])[0]

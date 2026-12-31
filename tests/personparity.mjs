@@ -33,6 +33,12 @@ const res = await pg.evaluate(async () => {
   R.draw(base, W, H, { w: W, h: H }, fr, null, null, null, null, 0, { erase: [{ video: patch, A: [x1 - x0, y1 - y0, x2 - x0, y2 - y0, x0, y0], a: 1, rect }], pm: m2 }); out.erase = grab();
   R.draw(base, W, H, { w: W, h: H }, fr, null, null, null, null, 0, null); out.framed = grab();
   R.draw(base, W, H, { w: W, h: H }, { gain: [1.25, 0.9, 1.05] }, null, null, null, null, 0, null); out.light = grab();
+  // эффект «только фон / только человек»: маска = свой человек клипа (m2) + вырезанный (m1 по A)
+  const { PFX } = await import("./js/effects.mjs");
+  const ex2 = { mk: { matte: m2 }, cuts: [{ video: src, matte: m1, A, a: 1 }] };
+  R.draw(base, W, H, { w: W, h: H }, null, null, null, null, [{ k: PFX.indexOf("bw"), a: 1, only: "bg" }], 0, ex2); out.onlybg = grab();
+  R.draw(base, W, H, { w: W, h: H }, null, null, null, null, [{ k: PFX.indexOf("neg"), a: 1, only: "person" }], 0, ex2); out.onlyp = grab();
+  R.draw(base, W, H, { w: W, h: H }, null, null, null, null, [{ k: PFX.indexOf("neg"), a: 1, only: "person" }], 0, { mk: { matte: null } }); out.onlyp0 = grab();
   return out;
 });
 await b.close();

@@ -400,6 +400,7 @@ export function pfxAt(fx, t0) {
       const u = (t - f.start) / Math.max(0.05, f.end - f.start);
       e.a = 2.2 * amt(f) * (u < 0.25 ? ss(u / 0.25) : 1 - ss((u - 0.25) / 0.75));
     }
+    if (f.only === "bg" || f.only === "person") e.only = f.only;   // «Только фон / Только человек» (render.py pfx_at — то же)
     r.push(e);
   }
   return r;

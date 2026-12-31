@@ -914,6 +914,8 @@ def pfx_at(fx, t):
             d = 0.5
         a = float(f.get("amount", 1)) * min(1.0, max(0.0, min((t - f["start"]) / d, (f["end"] - t) / d)))
         e = {"kind": k, "a": a}
+        if f.get("only") in ("bg", "person"):   # «Только фон / Только человек» — по маске человека (gl.js FS_FX only)
+            e["only"] = f["only"]
         if k == "glitch":
             fr = math.floor(t * 15)
             e["bands"] = []
@@ -981,13 +983,14 @@ def _sample(c, ux, uy):
                      cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
-def apply_pfx(img, effects):
+def apply_pfx(img, effects, pmask=None):
     """the preview's FS_FX shader (app/js/gl.js) in numpy, on the graded RGB float frame; trail is done in order in render()"""
     h, w = img.shape[:2]
     lum = lambda x: x[..., 0] * 0.2126 + x[..., 1] * 0.7152 + x[..., 2] * 0.0722
     for e in effects:
         k, a = e["kind"], e["a"]
         c = img
+        prev = img
         if k == "glow":
             b = _blur4(c, h) * (0.6 * a)
             img = 1 - (1 - c) * (1 - b)
@@ -1112,6 +1115,10 @@ def apply_pfx(img, effects):
             elif k == "quad":
                 img = mixa(_sample(c, np.mod(X * 2, 1), np.mod(Y * 2, 1)))
         img = np.clip(img, 0, 1).astype(np.float32)
+        if e.get("only"):   # эффект только на фоне или только на человеке; маски нет — человека нет
+            wm = np.zeros(img.shape[:2], np.float32) if pmask is None else pmask.astype(np.float32)
+            wm = wm if e["only"] == "person" else 1 - wm
+            img = (prev + (img - prev) * wm[..., None]).astype(np.float32)
     return img
 
 
@@ -1219,7 +1226,7 @@ def cut_fetch(n):
     return out
 
 
-def cut_layers(img, cuts):
+def cut_layers(img, cuts, pmask=None):
     """вырезанные люди поверх кадра (gl.js FS_CUT): s = A⁻¹·o, кадр = mix(кадр, исходник(s), маска(s)·a), билинейно, до цвета"""
     H, W = img.shape[:2]
     img = img.astype(np.float32)
@@ -1244,6 +1251,8 @@ def cut_layers(img, cuts):
                                              borderMode=cv2.BORDER_REPLICATE)
         k = (inside * a)[..., None]
         img = img + (src - img) * k
+        if pmask is not None and m is not None:   # маска «человек в кадре» для эффектов «только фон / только человек»
+            np.maximum(pmask, inside * a, out=pmask)
     return img
 
 
@@ -1408,8 +1417,12 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0, cut
         mv = person_view(PERSON["mattes"].get(seg.get("clip")), Mv, ts, frame.shape[1], frame.shape[0], out_w, out_h)
         if mv is not None:
             framed = person_bg(framed, mv, seg["pbg"])
+    pmask = None
+    if own and any(f.get("only") for f in project.get("effects") or []):   # маска человека в кадре: свой человек клипа + вырезанные
+        pmask = person_view(PERSON["mattes"].get(seg.get("clip")), Mv, ts, frame.shape[1], frame.shape[0], out_w, out_h)
+        pmask = np.zeros((out_h, out_w), np.float32) if pmask is None else pmask.astype(np.float32)
     if cuts:   # вырезанные люди (графика style.cut) — часть видео: до цвета, в 10 битах
-        framed = cut_layers(framed, cuts)
+        framed = cut_layers(framed, cuts, pmask)
     img = G.detail(framed, g)
     if img is not framed or own or g.get("vignette"):
         img = np.clip(img, 0, 1, out=img if img is not framed and img.dtype == np.float32 else None)
@@ -1418,7 +1431,7 @@ def process(frame, project, seg, out_w, out_h, uv, own=False, t=0.0, tg=0.0, cut
     if own and project.get("effects"):   # effects on the frame's pixels — after the colour, as in the preview
         pf = [e for e in pfx_at(project["effects"], tg) if e["kind"] != "trail"]
         if pf:
-            img = apply_pfx(img.astype(np.float32), pf)
+            img = apply_pfx(img.astype(np.float32), pf, pmask)
     return img
 
 
@@ -1467,7 +1480,7 @@ def render(project, out, draft=False, part=None, preset="ultrafast", crf=8):
     PERSON["spans"] = [(float(o["start"]), float(o["end"])) for o in project.get("overlays") or [] if o.get("behind")] + scene_behind_spans(project)
     cut_els = {e["id"] for e in (project.get("scene") or {}).get("elements") or [] if e.get("kind") == "video" and (e.get("style") or {}).get("cut")}
     CUT["frames"].clear(); CUT["src"].clear(); CUT["rd"].clear(); CUT["fps"] = float(fps)
-    if PERSON["spans"] or cut_els or any(s.get("pbg") or s.get("erase") or s.get("light") for s in segs):
+    if PERSON["spans"] or cut_els or any(f.get("only") for f in fxp) or any(s.get("pbg") or s.get("erase") or s.get("light") for s in segs):
         own = True
         for k, c in clips.items():
             if c.get("person") and (ORIG / c["person"]).exists():

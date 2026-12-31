@@ -49,6 +49,10 @@ void main(){ vec3 b = texture2D(tex, v).rgb; vec2 s = (Mi*vec3(v.x, 1.-v.y, 1.))
   float m = (s.x<0.||s.y<0.||s.x>1.||s.y>1.) ? 0. : a*(useMt > 0.5 ? texture2D(mt, s).a : 1.)*(useSa > 0.5 ? c.a : 1.);
   if (usePm > 0.5) m *= 1. - texture2D(pm, pmR.xy + s*pmR.zw).a;
   gl_FragColor = vec4(mix(b, c.rgb, m), 1.); }`;
+// маска «человек в кадре» для эффектов «только фон / только человек»: max(маска, маска вырезанного человека(A⁻¹·o)·a)
+const FS_MK = `${PREC} varying vec2 v; uniform sampler2D tex, mt; uniform mat3 Mi; uniform float a;
+void main(){ vec2 s = (Mi*vec3(v.x, 1.-v.y, 1.)).xy; float m = (s.x<0.||s.y<0.||s.x>1.||s.y>1.) ? 0. : a*texture2D(mt, s).a;
+  gl_FragColor = vec4(vec3(max(texture2D(tex, v).r, m)), 1.); }`;
 // «Размыть фон» (render.py person_bg): уменьшение «по площади» до 192 точек по высоте с весом фона (1 − маска),
 // чтобы человек не растекался ореолом; размытие гауссом σ = 6·blur (±18); фон = размытое / вес, темнее, бледнее
 const FS_PDOWN = `${PREC} varying vec2 v; uniform sampler2D tex, mv; uniform vec2 px, fp;
@@ -77,7 +81,7 @@ void main(){ vec3 a = vec3(0.); float w = 0.;
   gl_FragColor = vec4(a/w, 1.); }`;
 // эффекты по точкам кадра (app/js/effects.mjs PFX, у сборщика — render.py apply_pfx, те же формулы).
 // yy — доля высоты сверху (в рабочих текстурах верх кадра — v.y = 1)
-const FS_FX = `${PREC} varying vec2 v; uniform sampler2D tex, blr, prev;
+const FS_FX = `${PREC} varying vec2 v; uniform sampler2D tex, blr, prev, pmk; uniform float only;
 uniform int k; uniform float a, d, aspect, ph, sx; uniform vec2 px; uniform vec3 bands[6]; uniform mat3 hm;
 vec3 hsv(vec3 c){ vec4 K = vec4(0., -1./3., 2./3., -1.); vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
   vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r)); float dd = q.x - min(q.w, q.y);
@@ -130,7 +134,9 @@ void main(){
     o = mix(c, S(vec2(q.x, 1. - q.y)), clamp(a, 0., 1.)); }
   else if (k == 25) o = 1. - pow(1. - clamp(c, 0., 1.), vec3(1. + a));                                            // вспышка: свет к кадру, мягкое плечо
   else if (k == 24) { vec2 q = fract(vec2(u.x, yy) * 2.); o = mix(c, S(vec2(q.x, 1. - q.y)), clamp(a, 0., 1.)); }  // четыре экрана
-  gl_FragColor = vec4(clamp(o, 0., 1.), 1.);
+  vec3 r = clamp(o, 0., 1.);
+  if (only != 0.) { float m = texture2D(pmk, v).r; r = mix(texture2D(tex, v).rgb, r, only > 0. ? m : 1. - m); }   // только человек / только фон
+  gl_FragColor = vec4(r, 1.);
 }`;
 const FS_GRADE = `${PREC} varying vec2 v; uniform sampler2D tex, blur;
 uniform float g[${KEYS.length}]; uniform vec3 hsl[8]; uniform float useHsl, aspect, sharpSigma; uniform vec2 px;
@@ -231,7 +237,7 @@ export function createRenderer(canvas) {
     const u = {};
     return { p, u: (n) => u[n] ??= gl.getUniformLocation(p, n) };
   };
-  const P = { frame: prog(FS_FRAME), mix: prog(FS_MIX), down: prog(FS_DOWN), blur: prog(FS_BLUR), grade: prog(FS_GRADE), fx: prog(FS_FX), cut: prog(FS_CUT), pdown: prog(FS_PDOWN), blur4: prog(FS_BLUR4), pbg: prog(FS_PBG) };
+  const P = { frame: prog(FS_FRAME), mix: prog(FS_MIX), down: prog(FS_DOWN), blur: prog(FS_BLUR), grade: prog(FS_GRADE), fx: prog(FS_FX), cut: prog(FS_CUT), pdown: prog(FS_PDOWN), blur4: prog(FS_BLUR4), pbg: prog(FS_PBG), mk: prog(FS_MK) };
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -279,7 +285,7 @@ export function createRenderer(canvas) {
   const src2 = tex(), A = target(), B = target(), C = target(), D = target(), E = target();
   const F = target(), G = target(), Q1 = target(), Q2 = target(), T1 = target(), T2 = target();
   const BG1 = target(), BG2 = target(), BG3 = target(), BG4 = target(), PB = target(), PM = target();
-  const CU1 = target(), CU2 = target(), MV = target(), PQ1 = target(), PQ2 = target(), cutT = tex(), mtT = tex(), pmT = tex();   // человек и фон
+  const MK1 = target(), MK2 = target(), CU1 = target(), CU2 = target(), MV = target(), PQ1 = target(), PQ2 = target(), cutT = tex(), mtT = tex(), pmT = tex();   // человек и фон
   let tArr = 0, prevOk = false;   // фон клипа (и второго — в наплыве)   // эффекты: кадр, промежуточный, размытый, шлейф
   let trail = [T1, T2];
   let last2 = null, lastFrame2 = null;
@@ -448,6 +454,22 @@ export function createRenderer(canvas) {
           gl.uniform2fv(p.u("lutGs[0]"), z.flatMap((i) => { const G = lutGrid(at(i).L.n); return [G.cols, G.rows]; })); }
       });
       if (!fx) return;
+      let MK = null;
+      if (fx.some((e) => e.only)) {   // маска «человек в кадре»: свой человек клипа + вырезанные люди
+        size(MK1, W, H); size(MK2, W, H); MK = MK1;
+        const mm = ex && ex.mk && ex.mk.matte;
+        if (mm && up(mtT, mm)) framePass(MK1, mtT, { ...fr, bg: null, alpha: true }, sw, sh);
+        else { gl.bindFramebuffer(gl.FRAMEBUFFER, MK1.f); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+        for (const c of (ex && ex.cuts) || []) {
+          if (!c.matte || !c.A || !(c.a > 0.001) || !up(mtT, c.matte)) continue;
+          const [a, b, cc, d, e, f] = c.A, det = a * d - b * cc; if (Math.abs(det) < 1e-9) continue;
+          const ia = d / det, ib = -b / det, ic = -cc / det, id = a / det, ie = -(ia * e + ic * f), iff = -(ib * e + id * f);
+          const to = MK === MK1 ? MK2 : MK1;
+          pass(P.mk, to, W, H, MK.t, (p) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, mtT); gl.uniform1i(p.u("mt"), 1); gl.activeTexture(gl.TEXTURE0);
+            gl.uniformMatrix3fv(p.u("Mi"), false, [ia, ib, 0, ic, id, 0, ie, iff, 1]); gl.uniform1f(p.u("a"), c.a); });
+          MK = to;
+        }
+      }
       let cur = F;
       fx.forEach((e, i) => {
         const lastOne = i === fx.length - 1;
@@ -463,6 +485,8 @@ export function createRenderer(canvas) {
         pass(P.fx, to, W, H, cur.t, (p) => {
           gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, Q1.t); gl.uniform1i(p.u("blr"), 1);
           gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, trail[1].t); gl.uniform1i(p.u("prev"), 2); gl.activeTexture(gl.TEXTURE0);
+          gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, MK ? MK.t : mtT); gl.uniform1i(p.u("pmk"), 3); gl.activeTexture(gl.TEXTURE0);
+          gl.uniform1f(p.u("only"), MK && e.only ? (e.only === "person" ? 1 : -1) : 0);
           gl.uniform1i(p.u("k"), e.k); gl.uniform1f(p.u("a"), e.a); gl.uniform1f(p.u("d"), e.d || 0); gl.uniform1f(p.u("aspect"), H / W);
           gl.uniform2f(p.u("px"), 1 / W, 1 / H); gl.uniform1f(p.u("ph"), e.ph || 0); gl.uniform1f(p.u("sx"), e.sx || 1);
           const m = e.m || [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; gl.uniformMatrix3fv(p.u("hm"), false, [m[0][0], m[1][0], m[2][0], m[0][1], m[1][1], m[2][1], m[0][2], m[1][2], m[2][2]]);

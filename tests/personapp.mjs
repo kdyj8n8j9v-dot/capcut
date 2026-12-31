@@ -75,6 +75,18 @@ for (const [label, vp, mob] of [["ipad", { width: 1180, height: 820 }, false], [
   ok(on?.px > 100 && on.a > 80 && on.a < 200 && j5a === j5b, "«Лук»: кадр соседнего клипа полупрозрачно поверх, проект не меняется " + JSON.stringify(on));
   await ed(() => document.querySelector("[data-onion-side='-1']").click()); await page.waitForTimeout(200);
   ok(await ed(() => document.querySelector("canvas.onion").hidden), "«Лук» выключается той же кнопкой");
+  // эффект «только фон»: ряд «Где» в панели эффекта → f.only, маска человека просится, в задании
+  await ed(() => { window.__ed.seek(0.3); window.__ed.addFx("bw"); }); await page.waitForTimeout(400);
+  const hasRow = await ed(() => !!document.querySelector("[data-fx-only] [data-only=bg]"));
+  if (hasRow) await ed(() => document.querySelector("[data-fx-only] [data-only=bg]").click());
+  await ed(() => window.__ed.seek(0.9)); await page.waitForTimeout(500);
+  await page.screenshot({ path: `tests/shots/fxonly-${label}.png` });
+  const satC = await ed(() => { const c = document.querySelector(".view canvas:not(.over):not(.paint):not(.blend):not(.onion)"), s = document.createElement("canvas"); s.width = 16; s.height = 16; s.getContext("2d").drawImage(c, 0, 0, 16, 16);
+    const d = s.getContext("2d").getImageData(0, 0, 16, 16).data; const sat = (x, y) => { const i = (y * 16 + x) * 4; return Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]); }; return { corner: sat(1, 1), mid: sat(7, 5) }; });
+  ok(satC.corner < 12 && satC.mid > 60, "превью: фон Ч/Б, человек цветной " + JSON.stringify(satC));
+  const fo = await ed(() => { const f = window.__ed.P.effects.find((x) => x.kind === "bw"); const j = window.__ed.job(); return { only: f?.only, job: j.effects?.find((x) => x.kind === "bw")?.only, on: document.querySelector("[data-only=bg]")?.classList.contains("on") }; });
+  ok(hasRow && fo.only === "bg" && fo.job === "bg" && fo.on, "эффект «Только фон»: ряд «Где», сохраняется и уходит сборщику " + JSON.stringify(fo));
+  await ed(() => { const P = window.__ed.P; P.effects = P.effects.filter((x) => x.kind !== "bw"); });
   // вспышка и толчок — на удар «Ритма»; «На удары»
   const fx = await ed(() => { const P = window.__ed.P; P.audios.beat = { beats: [1, 1.5, 2, 2.5, 3, 3.5], bpm: 120 }; P.sounds.push({ id: "sb", audio: "beat", start: 0, end: 4, from: 0, volume: 0 });
     window.__ed.seek(1.62); window.__ed.addFx("zoom"); const f = P.effects.find((x) => x.id === window.__ed.fxSel); const a = { start: f.start, len: +(f.end - f.start).toFixed(3) };

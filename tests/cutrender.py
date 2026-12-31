@@ -51,5 +51,15 @@ p2 = {"id": "pbg", "clips": clips, "timeline": [{"clip": "b", "in": 0, "out": 2,
 f = frame_at(p2, 0.5, "pbg")
 c, e = f[H // 2, W // 2], f[10, 10]
 ok(abs(c[0] - 208) < 20 and e[0] < 0.45 * c[0], f"«Размыть фон»: фон темнее ×0,3, человек как был (центр {c.tolist()}, угол {e.tolist()})")
+# эффект «Ч/Б» только на фоне: маска — свой человек клипа b; и «Негатив» только на человеке
+p3 = {"id": "only", "clips": clips, "timeline": [{"clip": "b", "in": 0, "out": 2}], "audio": {"volume": 1},
+      "effects": [{"kind": "bw", "start": 0, "end": 2, "amount": 1, "only": "bg"}]}
+f = frame_at(p3, 0.5, "only")
+c, e = f[H // 2, W // 2], f[10, 10]
+ok(c[0] > 170 and c[2] < 80 and abs(e[0] - e[2]) < 12, f"«Только фон»: фон Ч/Б, человек цветной (центр {c.tolist()}, угол {e.tolist()})")
+p3["effects"][0].update(kind="neg", only="person")
+f = frame_at(p3, 0.5, "onlyp")
+c, e = f[H // 2, W // 2], f[10, 10]
+ok(c[0] < 80 and e[0] > 170, f"«Только человек»: негатив на человеке, фон как был (центр {c.tolist()}, угол {e.tolist()})")
 print("вырезанный человек и фон у сборщика: всё верно" if not bad else f"ошибок {bad}")
 sys.exit(1 if bad else 0)

@@ -16,7 +16,7 @@ import { speechSpans, duckGain, DUCK } from "./duck.mjs";
 import { cloud, PATHS as CPATHS } from "./cloud.js";
 import { STAB, STAB_CAM, STAB_MODES, STAB_CROPS, stabCorr, stabAt, trackMotion, stabOpt, stabName } from "./stab.mjs";
 import { INTERP, interpName, autoInterp, interpFor, mediaFps as mfpsOf, filmFps as ffpsOf } from "./retime.mjs";
-import { EFFECTS, FX_GROUPS, FX_LEN, fxName, FX_VARIANTS, fxSplit, FX_KEYS, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT, FADE_FX } from "./effects.mjs";
+import { EFFECTS, FX_GROUPS, FX_LEN, fxName, FX_VARIANTS, fxSplit, FX_KEYS, BLENDS, blendOf, blendGroups, drawBlend, drawEffects, withFx, drawDemo, fxDemoLen, pfxAt, ONE_SHOT, FADE_FX, PFX } from "./effects.mjs";
 import { openLibrary, openOverlayPicker, openSoundPicker } from "./library.js";
 import { openExport, buildJob, watchExport } from "./export.js";
 import { LOOKS, scaleLook } from "./looks.js";
@@ -712,8 +712,12 @@ export async function openEditor(P, onExit) {
       } });
       if (cuts.length) ex.cuts = cuts;
     }
+    if (loc && (P.effects || []).some((f) => f.only && f.start <= t && t < f.end)) {   // эффект «только фон / только человек» — нужна маска человека клипа
+      const q = rec && rec.ok ? persons.get(loc.clip.media) : null, ts = q && (playing && rec.v.__mt != null ? rec.v.__mt : srcAt(loc.clip, loc.local));
+      ex.mk = { matte: q ? q.peek(q.index(ts)) : null };
+    }
     window.__pex = { cuts: ex.cuts?.length || 0, matte: !!ex.cuts?.some((c) => c.matte), pbg: !!ex.pbg };   // для тестов
-    return ex.pbg || ex.cuts || ex.erase ? ex : null;
+    return ex.pbg || ex.cuts || ex.erase || ex.mk ? ex : null;
   }
   let lastBlend = 0;
   function draw() {
@@ -2723,6 +2727,19 @@ export async function openEditor(P, onExit) {
     paintOnion();
   }
   // строка «Лук» в панели «Кадр»: соседний кадр полупрозрачно — подогнать место и размер, чтобы сцены совпали
+  // «Где»: эффект по точкам кадра — на весь кадр, только на фон или только на человека (по маске человека; превью = сборщик)
+  function fxOnlyRow(f, ch) {
+    if (!PFX.includes(f.kind === "backdrop" ? "blur" : f.kind) || f.kind === "trail") return [];
+    const set = (v) => ch(() => {
+      if (v) f.only = v; else delete f.only;
+      if (!v) return;
+      tip("fxonly", "Человек находится сам (сборщик считает маску 1–3 мин). Вырезанные люди из «Графики» — тоже человек.");
+      P.clips.forEach((c, i) => { if (f.start < startOf(i) + len(c) && f.end > startOf(i)) { const rs = [[+Math.min(c.in, c.out).toFixed(2), +Math.max(c.in, c.out).toFixed(2)]]; if (!matteOk(c.media, rs) && !matteBusy(c.media)) ensureMatte(c.media, rs); } });
+    });
+    const cur = f.only || "";
+    return [h("div.sl-top", {}, "Где"), h("div.seg", { "data-fx-only": "1" }, [["", "Весь кадр"], ["bg", "Только фон"], ["person", "Только человек"]].map(([k, n]) =>
+      h("button" + (cur === k ? ".on" : ""), { "data-only": k, onclick: () => set(k) }, n)))];
+  }
   function onionBox(c) {
     const i = P.clips.indexOf(c); if (i < 0 || P.clips.length < 2) return [];
     const on = onion?.id === c.id ? onion.side : 0, a = onion?.a ?? 0.5;
@@ -2820,6 +2837,7 @@ export async function openEditor(P, onExit) {
   function matteNeeds(k) {
     const r = [];
     for (const e of P.scene?.elements || []) if (e.kind === "video" && e.style?.cut && e.style.src === k) { const x = sceneEnv().res.els.get(e.id); if (x && x.from != null) r.push([+(e.style.from || 0).toFixed(2), +((e.style.from || 0) + Math.min(x.to, total()) - x.from).toFixed(2)]); }
+    P.clips.forEach((c, i) => { if (c.media === k && !pbgOn(c.pbg) && (P.effects || []).some((f) => f.only && f.start < startOf(i) + len(c) && f.end > startOf(i))) r.push([+Math.min(c.in, c.out).toFixed(2), +Math.max(c.in, c.out).toFixed(2)]); });   // эффект «только фон / человек»
     for (const c of P.clips) if (c.media === k && pbgOn(c.pbg)) r.push([+Math.min(c.in, c.out).toFixed(2), +Math.max(c.in, c.out).toFixed(2)]);
     return r;
   }
@@ -3193,6 +3211,7 @@ export async function openEditor(P, onExit) {
           // «Частота»: разовый эффект повторяется N раз за свою длину, у эффекта с ритмом ритм быстрее или медленнее
           ONE_SHOT.has(f.kind) ? slider("Частота (повторов)", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 1, max: 8, step: 1, def: 1, show: (v) => "×" + v })
             : slider("Частота", () => f.rate ?? 1, (v) => { if (v === 1) delete f.rate; else f.rate = v; }, { min: 0.25, max: 4, step: 0.05, def: 1, show: (v) => "×" + v.toFixed(2).replace(".", ",") }),
+          ...fxOnlyRow(f, ch),
           // длительность числом (как Duration в Resolve): короткий эффект за края на дорожке не ухватить
           slider("Длительность", () => f.end - f.start, (v) => { f.end = Math.min(total(), f.start + v); layoutFx(); }, { min: 0.1, max: Math.max(0.2, total() - f.start), step: 0.05, def: Math.min(1, total() - f.start), show: (v) => v.toFixed(2).replace(".", ",") + " с" }),
           // «Выстрел»: где вспышка (доли кадра); несколько повторов — очередь
@@ -4618,6 +4637,7 @@ export async function openEditor(P, onExit) {
         ["Вырезать человека (убрать фон)", "вырезать человека удалить фон убрать фон без хромакея cutout силуэт вырезка отдельно слой маска человека", C + "Вырезать человека", clip(() => cutPerson())],
         ["Смена фона на ударе", "смена фона другой фон заменить фон удар бит ритм сцена комната", C + "Человек и фон → Смена фона", clip(() => bgSwap())],
         ["Убрать предмет (ластик)", "убрать предмет удалить объект ластик стереть лишнее мусор провод inpaint дорисовать", C + "Убрать предмет", clip(() => startErase())],
+        ["Эффект только на фон / только на человека", "эффект только фон только человек размыть фон ч/б фон человек цветной выделить человека маска человека", "Эффекты → эффект → «Где»", () => { openPanel("fx"); }],
         ["Совместить с соседним клипом (лук)", "лук onion наложить прозрачно совместить сцены соседний клип предыдущий кадр совпадение смена фона", C + "Кадр", clip(() => { show("frame")(); requestAnimationFrame(() => document.querySelector("[data-onion-side='-1']:not([disabled]), [data-onion-side='1']:not([disabled])")?.click()); })],
         ["Выровнять свет (скачки яркости, баланса белого)", "выровнять свет мерцание экспозиция яркость прыгает баланс белого желтеет темнеет автоэкспозиция", C + "Выровнять свет", clip(() => { show("light")(); const c = target(); if (c && !P.lights?.[c.media]) measureLight(c); })],
         ["Размыть фон за человеком", "размыть фон боке размытие фона портрет затемнить фон обесцветить фон", C + "Человек и фон", clip(show("person"))],
